@@ -9,6 +9,24 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- The neck of each stretch of a `path`, measured through all the copper of its net
+  (`pkidl.neck`): the least total width of copper there is to cut to part its two ends,
+  on every layer, through its tracks, arcs, pads, vias and pours as they fill. It is a
+  cut and not the narrowest passage: a pin in a pour on the four 0.5 mm spokes of its
+  relief has a neck of 2 mm. Each `Reading` has `neck`, `across` (each piece of copper
+  the cut goes across, the widest first, as a `pkidl.neck.Piece`), `filled` (KiCad's
+  fill or pkidl's model of it) and `neck_failed`, and says the neck after its figures:
+  `a neck of 2 mm in 4 pieces, the widest 0.5 mm of the relief of J1.2 at (109.17,
+  64.83) on B.Cu, on pkidl's model of the fill`. A neck is held to no width: what a
+  track needs is of a long track, and a neck is often short. The pads of the two ends
+  are each one piece no cut goes through; every other pad, and every via, is copper; a
+  plated hole is its barrel, pi times its drill. A net with a pour says `whose
+  resistance is not measured` where it said `which is not measured`.
+  `pkidl.paths.measured` takes the outline to fill inside as a new last argument.
+  `scripts/corpus.py` prints the necks, and its scorecard has each path measured again
+  on the board as KiCad refilled it. A neck is never narrower than is said; among pads
+  no cut goes through it can be said wider, by up to 5.9 % on 2000 strips reckoned
+  exactly. Arcs of track are copper to `pkidl.fill` as well. (#105)
 - A board a `path` makes tracks wider on, and whose routing leaves connections unmade, is
   routed again with its paths first: each between its own ends alone, at its width, and
   the rest round it, the branches of the same nets at `rules(track=)`. It is the board

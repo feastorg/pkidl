@@ -440,11 +440,46 @@ def _on(items: list[Node], net: str) -> tuple[list[Copper_of], dict[int, tuple[N
         elif head == "segment" and _net(item) == net:
             line = LineString([_xy(item, "start"), _xy(item, "end")])
             nodes.append(("", {_layers(item)[0]: line.buffer(_num(item, "width") / 2)}))
+        elif head == "arc" and _net(item) == net:
+            line = _arc(_xy(item, "start"), _xy(item, "mid"), _xy(item, "end"))
+            nodes.append(("", {_layers(item)[0]: line.buffer(_num(item, "width") / 2)}))
         elif head == "via" and _net(item) == net:
             dot = SPoint(_xy(item, "at")).buffer(_num(item, "size") / 2)
             vias.add(len(nodes))
             nodes.append(("", dict.fromkeys(("F.Cu", "B.Cu"), dot)))
     return nodes, of, vias
+
+
+def _arc(a: Point, m: Point, b: Point) -> LineString:
+    """The middle line of an arc of track from *a* through *m* to *b*, in pieces no more
+    than a tenth of a micrometre off it. Three points in a line are the line."""
+    (ax, ay), (mx, my), (bx, by) = a, m, b
+    turn = (mx - ax) * (by - ay) - (my - ay) * (bx - ax)
+    if abs(turn) < 1e-12:
+        return LineString([a, b])
+    d = 2 * (ax * (my - by) + mx * (by - ay) + bx * (ay - my))
+    cx = ((ax**2 + ay**2) * (my - by) + (mx**2 + my**2) * (by - ay)
+          + (bx**2 + by**2) * (ay - my)) / d  # fmt: skip
+    cy = ((ax**2 + ay**2) * (bx - mx) + (mx**2 + my**2) * (ax - bx)
+          + (bx**2 + by**2) * (mx - ax)) / d  # fmt: skip
+    r = math.hypot(ax - cx, ay - cy)
+    start, end = math.atan2(ay - cy, ax - cx), math.atan2(by - cy, bx - cx)
+    sweep = (end - start) % (2 * math.pi)
+    if turn < 0:  # through *m* the other way round
+        sweep -= 2 * math.pi
+    # A chord of angle t is off the arc by r(1 - cos(t/2)).
+    step = 2 * math.acos(max(-1.0, 1 - 1e-4 / r)) if r > 1e-4 else math.pi
+    n = max(2, math.ceil(abs(sweep) / step))
+    return LineString(
+        [
+            a,
+            *(
+                (cx + r * math.cos(start + sweep * k / n), cy + r * math.sin(start + sweep * k / n))
+                for k in range(1, n)
+            ),
+            b,
+        ]
+    )
 
 
 def _parts(

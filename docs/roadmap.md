@@ -349,10 +349,26 @@ kept (#101), and KiCad finds every connection made. The way round the limiter is
 273 mΩ where it was 318 mΩ and still drops 410 mV at 1.5 A, over about 312 mm of track:
 the width is for heat, and a drop wants a shorter way or a pour, which nothing here
 gives it. Not yet: a track let narrow into a pad, checking a drop against a budget
-and sizing for one, saying which copper two currents may share, measuring or sizing
-a pour, a via sized for the current of its net or counted in a reading, where the
-fit stops holding for a large current, the rules file a build leaves when a board
-stops having a wider net, a rule of one's own beside a build's, and inner layers.
+and sizing for one, saying which copper two currents may share, sizing a pour or
+measuring its resistance, a via sized for the current of its net or counted in a
+reading, where the fit stops holding for a large current, the rules file a build
+leaves when a board stops having a wider net, a rule of one's own beside a build's,
+and inner layers.
+
+**2026-12-13: the neck of a stretch is measured through all its copper.** Each
+reading has the least total width of copper there is to cut to part the two ends of
+its stretch, through the tracks, arcs, pads, vias and pours of its net on every layer
+(`pkidl.neck`, `docs/design/board-files.md`): where it is, what it is of, how many
+pieces of copper the cut goes across, and whether the pours were measured on KiCad's
+fill or on pkidl's model of it. It measures, holds the neck to no width, changes no
+copper and fails no build. First drafted 2026-11-21 (#105) and held for four faults,
+each now a test: a narrower cut thrown away for a wider one, a pad that was no end
+taken for a lump no cut goes through, a via's barrel taken as the way round its pad,
+and arcs of track taken for no copper. On the vendor boards, refilled by KiCad 10.0.8:
+BB-PWR-8009's 1.5 A return has a neck of 1.339 mm, three spokes round P2.2, and the
+Mk2's 2 A return 0.507 mm, its track; an earlier layout of the Mk2 that left the return
+to its pours has 0.2 mm. Not yet: anything held to a neck, which wants a figure for
+what a short neck carries; the resistance of a pour.
 
 **2026-11-22: real products to measure against.** The fifteen corpus boards are mostly
 one person's projects, with no sign that most were made, and only three state a rating
@@ -372,8 +388,8 @@ are now listed beside them, pinned by commit and blob (`corpus/vendors/`, fetche
 None had a board file then, and none had been laid out or scored. What they are for is
 this milestone's evidence: a product's power board, with the ratings its maker
 states, is a bar for copper sized for current, where a hobby board with no rating is
-not. The neck of a pour (#105, parked) waits for that: its comparison of a short neck
-against a width for a long trace is wrong, and it needs a vetted board to be shown on.
+not. The neck of a pour (#105) waited for that: its comparison of a short neck against a
+width for a long trace was wrong, and it needed a vetted board to be shown on.
 Next: choose a few vendor power boards with stated ratings, write their board files
 from circuit and mechanics, and measure their copper and pkidl's.
 
