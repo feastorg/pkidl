@@ -25,7 +25,7 @@ jobs:
     env:
       KICAD_CLI: kicad-cli
       # The autorouter's jar, as the Check workflow pins it: a bump changes both.
-      FREEROUTING_SHA256: f6f51bb02245e8e717f9359bd260cc9c5c0b1bc0acc8b7cb2cd5b8ffeb5de3c7
+      FREEROUTING_SHA256: a2929fe37767a71d119f52ac99a1615a9aa2b0538742fa514ddafd72a7785729
     steps:
       - name: Install git
         run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl

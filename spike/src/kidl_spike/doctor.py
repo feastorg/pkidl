@@ -23,7 +23,7 @@ WANT_KICAD = "10.0.6"
 
 # The autorouter, pinned the same way: a router upgrade changes every routed
 # board. CI downloads this version's jar and checks its sha256.
-WANT_FREEROUTING = "2.5.0"
+WANT_FREEROUTING = "2.6.0"
 
 
 def _kicad_cli() -> list[str]:
