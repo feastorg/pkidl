@@ -846,10 +846,9 @@ def test_a_board_made_whole_is_not_routed_again(tmp_path):
     for now in (left(0), left(None), left(0, Cut("GND", ("R1.3",), "B.Cu", starved=True))):
         router = Scripted()
         assert first(router, job(), tmp_path, now) is now and router.asked == []
-    # Nor is one whose nets are all as wide as each other, or whose wide net has a pour.
+    # Nor is one whose nets are all as wide as each other, or whose wide net has no path.
     router = Scripted()
     assert first(router, job(ONE_CLASS), tmp_path, left(4)) == left(4)
-    assert first(router, job(planes=[HV_POUR]), tmp_path, left(4)) == left(4)
     assert first(router, job(), tmp_path, left(4), ends={}) == left(4)
     assert router.asked == []
 
@@ -907,3 +906,14 @@ def test_what_is_cut_off_from_a_pour_is_a_connection_unmade(tmp_path):
     routed = first(router, job(planes=[GND_POUR]), tmp_path, left(0, off))
     assert [stage for stage, _ in router.asked] == ["path", "path-poured"]
     assert list(router.asked[0][1].planes) == [] and routed.unmade == 0
+
+
+def test_the_path_of_a_net_with_a_pour_is_laid_as_well(tmp_path):
+    """The pour may join its ends by less than a track: a ground return of 2 A went by
+    0.2 mm of it."""
+    router = Scripted(path=Run((HV_ROUTE,), (), 0), **{"path-poured": Run((HV_ROUTE,), (), 0)})
+    routed = first(router, job(planes=[HV_POUR]), tmp_path, left(4))
+    (_, alone), (stage, rest) = router.asked
+    assert alone.only == {"HV"} and list(alone.planes) == []
+    assert stage == "path-poured" and list(rest.planes) == [HV_POUR]
+    assert list(rest.wires) == [HV_ROUTE] and routed.first == (("HV", 3.0),)

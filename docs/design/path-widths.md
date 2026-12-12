@@ -51,8 +51,11 @@ the same net as a second, narrow; a second run joins the two.
 1. **Try as now, and then A.** A board is routed as it is today. Only where that leaves a
    connection unmade is it routed again by A, and A is kept if it leaves fewer unmade. A
    board that routes today is the same bytes.
-2. **A net with a pour is left to its pour.** A does not lay a poured net wide. The
-   reading says its tracks are narrower than the current needs where they are, as now.
+2. **A net with a pour has its path laid as well.** This was first built the other way,
+   with a poured net left to its pour. The Mk2 then routed whole with KiCad finding
+   nothing, and its 2 A return went by copper 0.15 to 0.3 mm wide at its narrowest, where
+   0.507 mm is needed: one battery lead was on no piece of the pour on its face. How much
+   of a pour is between two pads is not measured (#105), so it is not relied on.
 3. **A net on several paths** has the ends of all of them laid together, at the largest of
    their currents, as now.
 4. **KiCad holds the path's tracks and not the net.** Under A the net's class is Default.

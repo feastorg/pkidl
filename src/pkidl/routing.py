@@ -520,14 +520,14 @@ def path_first(
     each between those pads and at its class's width: any other pad of the net is kept
     clear of, as one of another net. The whole board is then ``poured`` round that
     copper, every net in Default, so a branch is as wide as any other track. A net with
-    a pour is left to it, and its tracks are as wide as any other's.
+    a pour has its path laid as well: how much of the pour is between two pads is not
+    known, and it may be less than a track.
 
     It is tried only where *now* leaves a connection unmade and says how many, and is
     dropped where a path is not made whole or where no fewer are left: ``Routed.again``
     says which. A board that *now* makes whole is *now*, and nothing is run."""
-    flat = {net for net, _, _ in job.planes}
     wide = {net: c.track_width for c in job.netclasses[1:]
-            for net in job.members.get(c.name, ()) if net not in flat and net in ends}  # fmt: skip
+            for net in job.members.get(c.name, ()) if net in ends}  # fmt: skip
     if not now.unmade or not wide:
         return now
     off = {f"{_ref(fp)}.{pad[1]}" for fp in job.footprints for pad in find_all(fp, "pad")
