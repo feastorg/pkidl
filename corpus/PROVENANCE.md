@@ -294,6 +294,24 @@ KiCad 10.0.8. Two copper layers, 11.43 mm square. Apache-2.0.
 - In `board.py`, the 1.5 A is the vendor's. The headers 0.3 inch apart, the rules and
   where the buck stands are the board file's own.
 
+**Soft Power Switch Mk2 (t1)**, SparkFun. `Hardware/Soft_Power_Switch.kicad_pcb` of
+`sparkfun/SparkFun_Soft_Power_Switch_Mk2` at `137e85cd` (2026-06-03), blob `3a00d8e5`. Two
+copper layers, 25.4 mm square, sold as PRT-26993.
+
+- **Licence: CC BY-SA 4.0** for the hardware, by the repository's `LICENSE.md`, which is
+  `LICENSE` here. Credit: SparkFun Electronics. Changed from the original:
+  `reference.kicad_pcb` is their file upgraded by KiCad 10.0.8; `circuit.json`,
+  `mechanical.json` and `footprints/` are read out of it; `board.py` is a layout of its
+  own made from those. All of them are CC BY-SA 4.0 as well.
+- The vendor's rating: "Maximum current draw: 2A continuous, 4A peak (fuse protected)".
+  Its fuse's value is "6V/2.0A/4.0A". "Input voltage: 5.5V maximum, 1.8V minimum".
+- The file's stackup has 0.035 mm of outer copper.
+- KiCad 10.0.8 finds 185 errors on the reference, refilled: 168 are signal tracks of
+  0.1778 mm under the 0.2 mm KiCad has for a board that states none, 9 copper near the
+  edge, 6 courtyards that overlap and 2 clearances. Nothing is unconnected.
+- In `board.py`, the 2 A is the vendor's. The rise of 20 °C, the logic on the back, the
+  header in from the edge and where each part of the logic is are the board file's own.
+
 A rating in a README is not always borne out: BB-PWR-8113 says 3 A, and its inductor's
 value says 1.5 A and the bead in its output 2 A. It is not a bar for copper at 3 A.
 

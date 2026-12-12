@@ -34,6 +34,10 @@ BOARDS = sorted(p.parent for p in CORPUS.glob("*/*/reference.kicad_pcb"))
 MANIFEST = json.loads((CORPUS / "manifest.json").read_text())["boards"]
 PLACED_ONLY = ("uuid", "path", "sheetname", "sheetfile", "locked", "placed")
 
+# What a pad has of the board's schematic and not of the package, which ``place`` leaves
+# out, and an item's identity.
+OF_A_SCHEMATIC = ("uuid", "pinfunction", "pintype")
+
 each_board = pytest.mark.parametrize("d", BOARDS, ids=lambda d: d.name)
 
 
@@ -43,7 +47,7 @@ def reference(d: Path) -> Node:
 
 
 def test_the_corpus_is_found():
-    assert len(BOARDS) == 16  # an empty glob would skip every test below
+    assert len(BOARDS) == 17  # an empty glob would skip every test below
 
 
 @each_board
@@ -88,7 +92,8 @@ def _body(fp: Node) -> list[str]:
 
     def bare(n: Node, turn: int) -> Node:
         out = [bare(c, turn) if isinstance(c, list) else c
-               for c in n if not (isinstance(c, list) and c and c[0] == "uuid")]  # fmt: skip
+               for c in n
+               if not (isinstance(c, list) and c and c[0] in OF_A_SCHEMATIC)]  # fmt: skip
         if out and out[0] == "at":
             out[3:] = [str(float(str(out[3])) % turn if len(out) > 3 else 0.0)]
         if out and out[0] == "pad":
@@ -427,8 +432,8 @@ def _is_its_box(d: Path) -> bool:
 PLAIN = [d for d in BOARDS if _is_its_box(d)]
 
 
-def test_eleven_of_the_boards_are_plain_rectangles():
-    assert len(PLAIN) == 11  # an empty list would skip the test below
+def test_twelve_of_the_boards_are_plain_rectangles():
+    assert len(PLAIN) == 12  # an empty list would skip the test below
 
 
 @pytest.mark.parametrize("d", PLAIN, ids=lambda d: d.name)
@@ -716,18 +721,39 @@ def test_the_bench_supplys_board_file_is_routed_with_the_nets_of_its_paths_as_wi
 BUCK = CORPUS / "t1" / "BB-PWR-8009_BB-PWR-8009_revA"
 
 
-def test_a_vendors_board_is_the_one_its_manifest_pins():
+SWITCH = CORPUS / "t1" / "SparkFun_Soft_Power_Switch_Mk2_Soft_Power_Switch"
+
+
+@pytest.mark.parametrize(("d", "vendor"), [(BUCK, "olimex"), (SWITCH, "sparkfun")])
+def test_a_vendors_board_is_the_one_its_manifest_pins(d, vendor):
     """Its reference came from the vendor's repository and not through PCBench."""
-    entry = MANIFEST[BUCK.name]
+    entry = MANIFEST[d.name]
     assert "pcbench" not in entry
-    pinned = json.loads((CORPUS / "vendors" / "olimex.json").read_text())
+    pinned = json.loads((CORPUS / "vendors" / f"{vendor}.json").read_text())
     (row,) = [b for b in pinned["boards"] if b["blob"] == entry["vendor"]["blob"]]
     repository = row["repository"]
     assert entry["vendor"] == {
         "repository": repository, "path": row["path"], "blob": row["blob"],
         "commit": pinned["repositories"][repository]["commit"],
     }  # fmt: skip
-    assert all("vendor" not in e for name, e in MANIFEST.items() if name != BUCK.name)
+    assert {name for name, e in MANIFEST.items() if "vendor" in e} == {BUCK.name, SWITCH.name}
+
+
+def test_a_share_alike_boards_files_say_whose_they_are():
+    """SparkFun's hardware is CC BY-SA 4.0, and what is made from it is too."""
+    assert MANIFEST[SWITCH.name]["licence"] == "CC-BY-SA-4.0"
+    assert "creativecommons.org/licenses/by-sa/4.0" in (SWITCH / "LICENSE").read_text()
+    said = (SWITCH / "board.py").read_text()
+    assert "SPDX-License-Identifier: CC-BY-SA-4.0" in said
+    assert MANIFEST[SWITCH.name]["source"] in said
+
+
+def test_the_soft_power_switchs_board_file_places_every_part():
+    board = runpy.run_path(str(SWITCH / "board.py"))["board"]
+    solution = board.solve()
+    wanted = json.loads((SWITCH / "circuit.json").read_text())
+    assert sorted(solution.poses) == sorted(p["ref"] for p in wanted["parts"])
+    assert solution.free == () and solution.problems == ()
 
 
 def test_the_breadboard_bucks_board_file_places_every_part():

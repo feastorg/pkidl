@@ -400,8 +400,24 @@ and output are 0.562 mm wide. What the board file could not say:
 7. **Two headers on a breadboard's holes.** Each against its edge, they are not a whole
    number of steps apart, and `align` reports it and moves neither: they are at points.
 
-Next is SparkFun's Soft Power Switch Mk2, 2 A, whose tracks are near the pitch of the
-pins they go to.
+**2026-12-12: the second.** SparkFun's Soft Power Switch Mk2, 2 A continuous, has a board
+file. With the library as it stood it could not be routed. One draft placement left 3
+connections unmade with every track 0.2 mm, and 17 with its 2 A said: every track of a
+net was as wide as its path, to a flip-flop's pins 0.65 mm apart among them. Built for it,
+a board left unmade is routed again with its paths laid first and alone (#104,
+`docs/design/path-widths.md`). All thirty parts are placed, KiCad 10.0.8 finds no error,
+and the 2 A goes out and back by 0.507 mm, what it needs at 20 °C. What it could not say:
+
+1. **Where the logic leaves room to route.** Of 60 placements near one another that hold
+   every statement, 1 routed whole. Its six main parts are at points found so.
+2. **That parts are to be spread out.** Nearest to a pin is the rule, and parts end up
+   touching with half the board bare. `pads_apart=` is the one way to say room, and is
+   said of the whole board.
+3. **That two outlines may overlap.** The header is 0.25 mm over the outline of a standoff
+   at each end, on SparkFun's board too. Here it is in from the edge.
+4. **How much of the return the pour carries** (#105). Left to its pours, the ground
+   return was 0.15 to 0.3 mm wide at its narrowest, and nothing said so. It is laid as a
+   track now.
 
 ## Later
 
