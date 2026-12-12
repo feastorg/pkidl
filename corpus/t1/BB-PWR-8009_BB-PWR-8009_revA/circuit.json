@@ -1,0 +1,123 @@
+{
+ "nets": [
+  "GND",
+  "Net-(C1-Pad1)",
+  "Net-(C2-Pad1)",
+  "Net-(C2-Pad2)",
+  "Net-(D1-Pad1)",
+  "Net-(L1-Pad1)"
+ ],
+ "parts": [
+  {
+   "footprint": "kicad_wrk:C_0603",
+   "pads": {
+    "1": "Net-(C1-Pad1)",
+    "2": "GND"
+   },
+   "ref": "C1",
+   "value": "22uF/6.3V"
+  },
+  {
+   "footprint": "kicad_wrk:C_0603",
+   "pads": {
+    "1": "Net-(C2-Pad1)",
+    "2": "Net-(C2-Pad2)"
+   },
+   "ref": "C2",
+   "value": "22pF"
+  },
+  {
+   "footprint": "kicad_wrk:C_0603",
+   "pads": {
+    "1": "Net-(C2-Pad1)",
+    "2": "GND"
+   },
+   "ref": "C3",
+   "value": "22uF/6.3V"
+  },
+  {
+   "footprint": "kicad_wrk:C_0603",
+   "pads": {
+    "1": "Net-(C2-Pad1)",
+    "2": "GND"
+   },
+   "ref": "C4",
+   "value": "22uF/6.3V"
+  },
+  {
+   "footprint": "OLIMEX_LEDs-FP:LED_0603_KA",
+   "pads": {
+    "1": "Net-(D1-Pad1)",
+    "2": "Net-(C1-Pad1)"
+   },
+   "ref": "D1",
+   "value": "LED_RED_0603"
+  },
+  {
+   "footprint": "OLIMEX_RLC-FP:CD32",
+   "pads": {
+    "1": "Net-(L1-Pad1)",
+    "2": "Net-(C2-Pad1)"
+   },
+   "ref": "L1",
+   "value": "2.2uH/1.5A/JCR<0.1R/CD32"
+  },
+  {
+   "footprint": "OLIMEX_Jumpers-FP:HN1x2_Jumper",
+   "pads": {
+    "1": "Net-(C1-Pad1)",
+    "2": "GND"
+   },
+   "ref": "P1",
+   "value": "HN1x2"
+  },
+  {
+   "footprint": "OLIMEX_Jumpers-FP:HN1x2_Jumper",
+   "pads": {
+    "1": "Net-(C2-Pad1)",
+    "2": "GND"
+   },
+   "ref": "P2",
+   "value": "HN1x2"
+  },
+  {
+   "footprint": "OLIMEX_RLC-FP:R_0603_DWS",
+   "pads": {
+    "1": "Net-(C2-Pad1)",
+    "2": "Net-(C2-Pad2)"
+   },
+   "ref": "R1",
+   "value": "4.99K 1%"
+  },
+  {
+   "footprint": "OLIMEX_RLC-FP:R_0603_DWS",
+   "pads": {
+    "1": "Net-(C2-Pad2)",
+    "2": "GND"
+   },
+   "ref": "R2",
+   "value": "1.1K 1%"
+  },
+  {
+   "footprint": "OLIMEX_RLC-FP:R_0603_DWS",
+   "pads": {
+    "1": "GND",
+    "2": "Net-(D1-Pad1)"
+   },
+   "ref": "R3",
+   "value": "2.2K"
+  },
+  {
+   "footprint": "OLIMEX_IC-FP:SOT-23-5",
+   "pads": {
+    "1": "Net-(C1-Pad1)",
+    "2": "GND",
+    "3": "Net-(L1-Pad1)",
+    "4": "Net-(C1-Pad1)",
+    "5": "Net-(C2-Pad2)"
+   },
+   "ref": "U1",
+   "value": "SY8009AAAC(SOT23-5)"
+  }
+ ]
+}

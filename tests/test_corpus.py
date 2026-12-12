@@ -43,7 +43,7 @@ def reference(d: Path) -> Node:
 
 
 def test_the_corpus_is_found():
-    assert len(BOARDS) == 15  # an empty glob would skip every test below
+    assert len(BOARDS) == 16  # an empty glob would skip every test below
 
 
 @each_board
@@ -427,8 +427,8 @@ def _is_its_box(d: Path) -> bool:
 PLAIN = [d for d in BOARDS if _is_its_box(d)]
 
 
-def test_ten_of_the_boards_are_plain_rectangles():
-    assert len(PLAIN) == 10  # an empty list would skip the test below
+def test_eleven_of_the_boards_are_plain_rectangles():
+    assert len(PLAIN) == 11  # an empty list would skip the test below
 
 
 @pytest.mark.parametrize("d", PLAIN, ids=lambda d: d.name)
@@ -711,3 +711,46 @@ def test_the_bench_supplys_board_file_is_routed_with_the_nets_of_its_paths_as_wi
         assert reading.narrowest is not None and reading.needs is not None
         assert reading.narrowest >= reading.needs, str(reading)
     assert {str(r.needs) for r in readings} == {"0.562 mm", "0.084 mm"}
+
+
+BUCK = CORPUS / "t1" / "BB-PWR-8009_BB-PWR-8009_revA"
+
+
+def test_a_vendors_board_is_the_one_its_manifest_pins():
+    """Its reference came from the vendor's repository and not through PCBench."""
+    entry = MANIFEST[BUCK.name]
+    assert "pcbench" not in entry
+    pinned = json.loads((CORPUS / "vendors" / "olimex.json").read_text())
+    (row,) = [b for b in pinned["boards"] if b["blob"] == entry["vendor"]["blob"]]
+    repository = row["repository"]
+    assert entry["vendor"] == {
+        "repository": repository, "path": row["path"], "blob": row["blob"],
+        "commit": pinned["repositories"][repository]["commit"],
+    }  # fmt: skip
+    assert all("vendor" not in e for name, e in MANIFEST.items() if name != BUCK.name)
+
+
+def test_the_breadboard_bucks_board_file_places_every_part():
+    board = runpy.run_path(str(BUCK / "board.py"))["board"]
+    solution = board.solve()
+    wanted = json.loads((BUCK / "circuit.json").read_text())
+    assert sorted(solution.poses) == sorted(p["ref"] for p in wanted["parts"])
+    assert solution.free == () and solution.problems == ()
+    # The headers straddle a breadboard: three of its 2.54 mm steps apart, side by side.
+    supply, load = solution.poses["P1"], solution.poses["P2"]
+    assert (load.x.nm - supply.x.nm, load.y.nm - supply.y.nm) == (3 * 2_540_000, 0)
+
+
+@pytest.mark.slow
+def test_the_breadboard_buck_is_routed_at_the_width_its_rating_needs(tmp_path):
+    try:
+        router_command()
+    except RouterError as e:
+        pytest.skip(str(e))
+    built = runpy.run_path(str(BUCK / "board.py"))["board"].build(tmp_path)
+    assert built.routed is not None
+    assert [(stage, run.unrouted) for stage, run in built.routed.runs] == [("poured", 0)]
+    assert built.routed.cut == () and built.routed.left == ()
+    carrying = {"Net-(C1-Pad1)", "Net-(L1-Pad1)", "Net-(C2-Pad1)"}
+    laid = {w.net: w.width for w in built.routed.wires if w.net in carrying}
+    assert laid == dict.fromkeys(carrying, 0.562)

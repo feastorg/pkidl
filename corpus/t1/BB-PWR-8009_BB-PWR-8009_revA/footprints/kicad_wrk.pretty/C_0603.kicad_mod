@@ -1,0 +1,139 @@
+(footprint "C_0603"
+	(version 20260206)
+	(generator "pkidl")
+	(generator_version "0.1")
+	(layer "F.Cu")
+	(descr "Resistor SMD 0603, reflow soldering, Vishay (see dcrcw.pdf)")
+	(tags "resistor 0603")
+	(property "Reference" "REF**"
+		(at 0 0)
+		(layer "F.SilkS")
+		(uuid "837c4bfb-7fa5-5795-8327-1c00a006ab50")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "C_0603"
+		(at 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "a3a73625-4654-5f5b-b617-b1df46b0a0ef")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "a02f3904-a01a-580c-95f3-df1efe716a2c")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "174c211f-f449-5e1f-af2c-39b6238f5f5a")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start -1.524 -0.635)
+		(end -1.524 0.635)
+		(stroke
+			(width 0.127)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "711dcc49-3e32-58cc-be74-f937ac146b02")
+	)
+	(fp_line
+		(start -1.524 -0.635)
+		(end -0.508 -0.635)
+		(stroke
+			(width 0.127)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "f2fc40b1-f206-54e6-a9e4-30d1035d7e15")
+	)
+	(fp_line
+		(start -1.524 0.635)
+		(end -0.508 0.635)
+		(stroke
+			(width 0.127)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "4bbfc480-5af3-56c7-9bc5-98c6bc073c6b")
+	)
+	(fp_line
+		(start 0.508 -0.635)
+		(end 1.524 -0.635)
+		(stroke
+			(width 0.127)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "fdb5284f-3de5-5c2d-a997-ea4939cbaf16")
+	)
+	(fp_line
+		(start 1.524 -0.635)
+		(end 1.524 0.635)
+		(stroke
+			(width 0.127)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "348d4ca8-cf1b-5d64-b1fb-02ef1c3808a4")
+	)
+	(fp_line
+		(start 1.524 0.635)
+		(end 0.508 0.635)
+		(stroke
+			(width 0.127)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "6b7a34ef-d044-5d38-9c83-cc71bc97c2d4")
+	)
+	(pad "1" smd rect
+		(at -0.889 0)
+		(size 1.016 1.016)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(uuid "62e492f6-36cf-5ae2-8dd7-feec908ef2e9")
+	)
+	(pad "2" smd rect
+		(at 0.889 0)
+		(size 1.016 1.016)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(uuid "2b708f36-e3ea-5032-a0e5-b7c262e0968e")
+	)
+	(embedded_fonts no)
+	(model "Resistors_SMD/R_0603.wrl"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

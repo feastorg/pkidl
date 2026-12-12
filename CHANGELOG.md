@@ -9,6 +9,9 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- `corpus/t1/BB-PWR-8009_BB-PWR-8009_revA`: the first vendor's board in the corpus,
+  Olimex's 3.3 V buck for a breadboard, rated 1.5 A, with its inputs and a board file.
+  `corpus/manifest.json` says of it which commit, path and blob of the vendor's it is.
 - `corpus/vendors/`: a manifest per vendor that pins every board file in Olimex's,
   SparkFun's and Adafruit's GitHub organisations to a commit and a git blob hash, with
   its product, revision, whether it is the current one, its format and what kind of
