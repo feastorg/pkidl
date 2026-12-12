@@ -1599,10 +1599,12 @@ result is measurable; is a threshold stated or only minimised?); whether `path` 
 list of parallel parts means "share the current" (it should, and the check counts each
 branch).
 
-**As built (2026-11-15):** `path` is said and measured, and sizes and checks nothing
-yet ("the way a current goes", above). A string among its stops is a net's name, so a
-part is given as a handle. Parts side by side are one end of a stretch, and the whole
-current is taken through it: no branch is counted by itself.
+**As built (2026-11-20):** `path` is said and measured, and sets how wide the tracks of
+its nets are ("the way a current goes", above). It sizes no pour and measures no neck of
+one, and a stretch narrower than its current needs is said and fails nothing. A string
+among its stops is a net's name, so a part is given as a handle. Parts side by side are
+one end of a stretch, and the whole current is taken through it: no branch is counted by
+itself.
 
 ## T3: `usb2serial-CH340G_USB2TTL-CH340G`
 

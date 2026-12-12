@@ -35,8 +35,7 @@ class SliceFormat:
     """A Slice board format: the mechanical contract a Slice case is built to.
 
     In the board frame a designer reads in KiCad: the bus edge on the left, y down.
-    Values from the fleet's format table (bread-mechanical
-    slice-case/design/synth/formats.yaml, the stand-in for bread-infra's).
+    Values from the fleet's format table (bread-infra spec/slice/formats.yaml).
     """
 
     width: float  # along the bus edge's normal
