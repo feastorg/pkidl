@@ -457,7 +457,9 @@ class Board:
         self.add(statement)
         return statement
 
-    def path(self, *stops: Part | Net | str | Iterable[Part], current: Current) -> intent.Path:
+    def path(
+        self, *stops: Part | Pin | Net | str | Iterable[Part | Pin], current: Current
+    ) -> intent.Path:
         """Say the way a current goes through the board, stop by stop, and get the
         statement back. See ``pkidl.path``."""
         statement = intent.path(*stops, current=current)

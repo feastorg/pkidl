@@ -5,7 +5,7 @@
    "other_footprint_versions": {},
    "sha256": {
     "LICENSE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
-    "board.py": "af7c2735adbc88e135195c814a6b3105646a21d09dc5124b0a2b680a7324849a",
+    "board.py": "242af9cf39e2508b99e0e174eca0a16d61a6ec3df032cf43d399b435ea877b9d",
     "circuit.json": "e7dd4011a4e37e572a64de11798bb8bbee035cfc3c0ca2514f1496d379fddbd6",
     "footprints/OLIMEX_IC-FP.pretty/SOT-23-5.kicad_mod": "8f17c75ebbaa83995ec4ba4bf34ef667ac800a633a220be5604ae314192c002e",
     "footprints/OLIMEX_Jumpers-FP.pretty/HN1x2_Jumper.kicad_mod": "632dcc21dea6365b0ccf4b936fce9e5cf6efcb1cd6bd82e5f374d0023a1c13ad",

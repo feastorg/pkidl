@@ -574,15 +574,26 @@ class Apart(Statement):
 
 @dataclass(frozen=True)
 class Stretch:
-    """One net of a path between two of its stops, and its two ends: each every pin the
-    stop has on the net, taken as one point."""
+    """One net of a path between two of its stops, and its two ends, each taken as one
+    point: the pins the stop names, and every pin on the net of a part it names whole.
+    *whole* is the parts named whole that have several pins on the net."""
 
     net: Net
     ends: tuple[tuple[Pin, ...], tuple[Pin, ...]]
+    whole: tuple[Part, ...] = ()
 
     def __str__(self) -> str:
-        one, two = (_stop(tuple(dict.fromkeys(pin.part for pin in end))) for end in self.ends)
+        one, two = (_stop(self._said(end)) for end in self.ends)
         return f"{self.net}, {one} to {two}"
+
+    def _said(self, end: tuple[Pin, ...]) -> tuple[Part | Pin, ...]:
+        """An end as parts, and as the pins of a part that has others on the net and is
+        not named whole."""
+        said: dict[Part | Pin, None] = {}
+        for pin in end:
+            others = sum(p.net == self.net for p in pin.part.pins()) > 1
+            said[pin if others and pin.part not in self.whole else pin.part] = None
+        return tuple(said)
 
 
 @dataclass(frozen=True)
@@ -590,16 +601,16 @@ class Path(Statement):
     """The way a current goes through the board, stop by stop, and how much of it. Made
     with ``path``."""
 
-    stops: tuple[Part | Net | tuple[Part, ...], ...]
+    stops: tuple[Part | Pin | Net | tuple[Part | Pin, ...], ...]
     current: Current
 
     def __post_init__(self) -> None:
         stops = tuple(tuple(s) if isinstance(s, Iterable) and not isinstance(s, str) else s
                       for s in self.stops)  # fmt: skip
         for stop in stops:
-            if not (isinstance(stop, Part | Net | str)
+            if not (isinstance(stop, Part | Pin | Net | str)
                     or (isinstance(stop, tuple) and stop
-                        and all(isinstance(p, Part) for p in stop))):  # fmt: skip
+                        and all(isinstance(p, Part | Pin) for p in stop))):  # fmt: skip
                 raise TypeError("path() takes parts, nets and lists of parts side by side, "
                                 f'such as board["U1"], "GND" and board.parts("Q1", "Q2"), '
                                 f"not {stop!r}")  # fmt: skip
@@ -617,31 +628,46 @@ class Path(Statement):
         if len(sides) < 2:
             raise ValueError("path() takes two parts or more: a stretch of it is the copper "
                              "between two of them")  # fmt: skip
+        if len(stops) == 2 and _through(*sides):
+            raise ValueError(f"path(): {stops[0]} to {stops[1]} is through {sides[0][0].part} "  # type: ignore[union-attr]
+                             "and has no copper: name what the current comes from or goes "
+                             "to")  # fmt: skip
         # A net said by a name is the net, in the circuit the path's parts are of.
-        named = sides[0][0].circuit.net
+        named = _part_of(sides[0][0]).circuit.net
         object.__setattr__(self, "stops",
                            tuple(named(s) if isinstance(s, str) else s for s in stops))  # fmt: skip
         for side in sides:
-            if twice := [p.ref for p in side if side.count(p) > 1]:
+            if twice := [p for p in side if side.count(p) > 1 or _part_of(p) in side and
+                         isinstance(p, Pin)]:  # fmt: skip
                 raise ValueError(f"path(): {_stop(side)} has {twice[0]} twice")
-        every = [p for side in sides for p in side]
-        if twice := [p.ref for p in every if every.count(p) > 1]:
-            raise ValueError(f"path(): {twice[0]} is at two stops of it: a current that "
-                             "comes back through a part is a second path")  # fmt: skip
+        # A part is at one stop, or at two in a row: in by pins of it and out by others.
+        was: list[set[Part]] = []
+        for i, side in enumerate(sides):
+            parts = {_part_of(p) for p in side}
+            if i and _through(sides[i - 1], side) and not _through(sides[i - 2] if i > 1 else (),
+                                                                    sides[i - 1]):  # fmt: skip
+                continue
+            if twice := sorted((p for p in parts if any(p in at for at in was)), key=_by_ref):
+                raise ValueError(f"path(): {twice[0]} is at two stops of it: a current that "
+                                 "comes back through a part is a second path")  # fmt: skip
+            was.append(parts)
         # A list of one part is the part, and a list is the same list in any order.
         object.__setattr__(self, "stops", tuple(
             s if not isinstance(s, tuple) else s[0] if len(s) == 1
-            else tuple(sorted(s, key=_by_ref)) for s in self.stops))  # fmt: skip
+            else tuple(sorted(s, key=_by_pin)) for s in self.stops))  # fmt: skip
 
     def __str__(self) -> str:
         return f"path({', '.join(map(_stop, self.stops))}, current={self.current})"
 
     def mentions(self) -> tuple[Part, ...]:
-        return tuple(dict.fromkeys(p for stop in self.stops for p in _side(stop)))
+        return tuple(dict.fromkeys(_part_of(p) for stop in self.stops for p in _side(stop)))
 
     def data(self) -> dict[str, Any]:
+        def said(stop: Part | Pin) -> Any:
+            return stop.ref if isinstance(stop, Part) else {"pin": [stop.part.ref, stop.number]}
+
         stops = [{"net": s.name} if isinstance(s, Net)
-                 else s.ref if isinstance(s, Part) else [p.ref for p in s]
+                 else [said(p) for p in s] if isinstance(s, tuple) else said(s)
                  for s in self.stops]  # fmt: skip
         return {"path": stops, "current": self.current.ua}
 
@@ -650,6 +676,9 @@ class Path(Statement):
         for stop in self.stops:
             if isinstance(stop, Net):
                 circuit.net(stop)
+            for pin in _side(stop):
+                if isinstance(pin, Pin):
+                    circuit.part(pin.part.ref).pin(pin.number)
 
     def stretches(
         self, circuit: Circuit
@@ -662,33 +691,49 @@ class Path(Statement):
         the one meant is named between them. A net named between two parts is the net
         of that stretch, and one named first or last says where the path comes in or
         goes out and is no stretch. A part with no pin on a net named beside it is
-        wrong."""
+        wrong.
+
+        A pin is itself alone, on its one net. Pins of a part in a row with others of it
+        are the way through the part, and no stretch."""
         stops = [circuit.net(s) if isinstance(s, Net)
-                 else tuple(circuit.part(p.ref) for p in _side(s)) for s in self.stops]  # fmt: skip
+                 else tuple(circuit.part(p.ref) if isinstance(p, Part)
+                            else circuit.part(p.part.ref).pin(p.number) for p in _side(s))
+                 for s in self.stops]  # fmt: skip
         found: list[Stretch] = []
         wrong: list[tuple[tuple[str, ...], str]] = []
 
-        def end(side: tuple[Part, ...], net: Net) -> tuple[Pin, ...] | None:
-            pins = [[pin for pin in part.pins() if pin.net == net] for part in side]
-            for part, on in zip(side, pins, strict=True):
+        def end(side: tuple[Part | Pin, ...], net: Net) -> tuple[Pin, ...] | None:
+            pins = [[pin for pin in _pins(stop) if pin.net == net] for stop in side]
+            for stop, on in zip(side, pins, strict=True):
                 if not on:
-                    wrong.append(((part.ref,), f"{part.ref} has no pad on {net}"))
+                    why = "has no pad" if isinstance(stop, Part) else "is not"
+                    wrong.append(((_part_of(stop).ref,), f"{stop} {why} on {net}"))
             return tuple(pin for on in pins for pin in on) if all(pins) else None
+
+        def whole(*sides: tuple[Part | Pin, ...], net: Net) -> tuple[Part, ...]:
+            return tuple(p for side in sides for p in side if isinstance(p, Part)
+                         and sum(pin.net == net for pin in p.pins()) > 1)  # fmt: skip
 
         for i, stop in enumerate(stops):
             after = stops[i + 1] if i + 1 < len(stops) else None
             if isinstance(stop, Net):
                 before = stops[i - 1] if i else None
-                ends = [end(side, stop) for side in (before, after) if isinstance(side, tuple)]
+                sides = [side for side in (before, after) if isinstance(side, tuple)]
+                ends = [end(side, stop) for side in sides]
                 if len(ends) == 2 and ends[0] is not None and ends[1] is not None:
-                    found.append(Stretch(stop, (ends[0], ends[1])))
-            elif isinstance(after, tuple):
-                shared = [net for net in stop[0].nets()
-                          if all(net in part.nets() for part in (*stop, *after))]  # fmt: skip
-                refs = tuple(part.ref for part in (*stop, *after))
+                    found.append(Stretch(stop, (ends[0], ends[1]), whole(*sides, net=stop)))
+            elif isinstance(after, tuple) and not _through(stop, after):
+                shared = [net for net in dict.fromkeys(pin.net for pin in _pins(stop[0]))
+                          if net is not None and all(any(pin.net == net for pin in _pins(p))
+                                                     for p in (*stop, *after))]  # fmt: skip
+                refs = tuple(dict.fromkeys(_part_of(p).ref for p in (*stop, *after)))
                 one, two = _stop(stop), _stop(after)
                 if not shared:
-                    wrong.append((refs, f"{one} and {two} share no net"))
+                    way = ""
+                    if any(isinstance(p, Pin) for p in stop) and i:
+                        way = (f": a current that goes in by {one} comes out by another pin, "
+                               "which is named after it")  # fmt: skip
+                    wrong.append((refs, f"{one} and {two} share no net{way}"))
                 elif len(shared) > 1:
                     nets = [str(net) for net in shared]
                     wrong.append((refs, f"{one} and {two} share {', '.join(nets[:-1])} and "
@@ -697,7 +742,8 @@ class Path(Statement):
                 else:
                     ends = end(stop, shared[0]), end(after, shared[0])
                     assert ends[0] is not None and ends[1] is not None
-                    found.append(Stretch(shared[0], (ends[0], ends[1])))
+                    found.append(Stretch(shared[0], (ends[0], ends[1]),
+                                         whole(stop, after, net=shared[0])))  # fmt: skip
         return tuple(found), tuple(wrong)
 
 
@@ -1041,7 +1087,7 @@ def apart(parts: Part | Iterable[Part], thing: Fixed, distance: Length | str) ->
                  length(distance), source=_written_at())  # fmt: skip
 
 
-def path(*stops: Part | Net | str | Iterable[Part], current: Current) -> Path:
+def path(*stops: Part | Pin | Net | str | Iterable[Part | Pin], current: Current) -> Path:
     """Say the way a *current* goes through the board, stop by stop, as ``1 * A`` or
     ``500 * mA``. A stop is a part; a net, itself or its name; or a list of parts side
     by side, which share the current between them. A list of one part is the part, and
@@ -1054,6 +1100,11 @@ def path(*stops: Part | Net | str | Iterable[Part], current: Current) -> Path:
     last says where the path comes into its first part or leaves its last. An end of a
     stretch is every pad the part has on the net, and every pad the parts of a list
     have, taken as one point.
+
+    A stop may be a pin, ``u1.pin("IN")``, or pins among a list, and is then that pin
+    and no other: a converter's enable pin is often on its supply as well, and nearer.
+    Two pins of a part in a row are the way through it, in by the one and out by the
+    other: ``path(jack, u1.pin("IN"), u1.pin("LX"), coil, current=1 * A)``.
 
     A net's name is looked up where it is said, in the circuit the path's parts are of,
     by the circuit's name for it or the one ``name_nets`` gave it: said by the net or
@@ -1163,15 +1214,31 @@ def _part_of(thing: Part | Pin) -> Part:
     return thing.part if isinstance(thing, Pin) else thing
 
 
-def _side(stop: Part | Net | tuple[Part, ...]) -> tuple[Part, ...]:
-    """The parts of a stop of a path: none where it is a net."""
-    return stop if isinstance(stop, tuple) else (stop,) if isinstance(stop, Part) else ()
+def _by_pin(stop: Part | Pin) -> tuple:
+    return (_by_ref(_part_of(stop)), natural(stop.number) if isinstance(stop, Pin) else ())
 
 
-def _stop(stop: Part | Net | tuple[Part, ...]) -> str:
-    """A stop of a path as a sentence has it: parts side by side as a list."""
+def _pins(stop: Part | Pin) -> tuple[Pin, ...]:
+    return (stop,) if isinstance(stop, Pin) else stop.pins()
+
+
+def _through(one: tuple[Part | Pin, ...], two: tuple[Part | Pin, ...]) -> bool:
+    """Whether two stops of a path are the way through what they are of: in by some pins
+    of it and out by others of the same."""
+    return (bool(one) and all(isinstance(p, Pin) for p in (*one, *two))
+            and {_part_of(p) for p in one} == {_part_of(p) for p in two}
+            and not set(one) & set(two))  # fmt: skip
+
+
+def _side(stop: Part | Pin | Net | tuple[Part | Pin, ...]) -> tuple[Part | Pin, ...]:
+    """The parts and pins of a stop of a path: none where it is a net."""
+    return stop if isinstance(stop, tuple) else () if isinstance(stop, Net) else (stop,)
+
+
+def _stop(stop: Part | Pin | Net | tuple[Part | Pin, ...]) -> str:
+    """A stop of a path as a sentence has it: what is side by side as a list."""
     if isinstance(stop, tuple):
-        return stop[0].ref if len(stop) == 1 else f"[{', '.join(p.ref for p in stop)}]"
+        return str(stop[0]) if len(stop) == 1 else f"[{', '.join(map(str, stop))}]"
     return str(stop)
 
 

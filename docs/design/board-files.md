@@ -664,6 +664,21 @@ comes into its first part or leaves its last. A part with no pad on a net named 
 it is a problem (`J1 has no pad on OUT`). An end of a stretch is every pad the part has
 on the net, and every pad the parts of a list have, taken as one point.
 
+A stop may be a pin as well, `u1.pin("IN")`, alone or in a list, and is then that pin and
+none of the part's others. A part named whole that is on the net by several pins is
+measured to all of them as one, which is the way to the nearest where the current goes
+to one: a buck's enable pin, on its supply and nearer the jack, read 2.8 mm where its
+supply pin is 6.3 mm away. Such a reading says which pins it took for one. Pins of a part
+in two stops in a row are the way through it, and no stretch:
+
+```python
+board.path(supply, buck.pin("IN"), buck.pin("LX"), coil, load, current=1.5 * A)
+```
+
+A pin is on one net, so a current that goes in by one comes out by another, which is
+named after it. A pin not on the net it is said to be on is a problem, and a path that
+only goes through a part, with no copper in it, is refused.
+
 A build that routes the board measures each stretch on the board that is written, its
 tracks and vias as they are, and `Built.routed.paths` has what it found: a `Measured`
 for each path, with a `Reading` for each stretch. The paths are in the order
@@ -673,7 +688,7 @@ then by its line there, and two written on one line, in a loop, by what they say
 ```
 path(J1, Q1, J3, current=1 A) (board.py:12): 50.1 mΩ of track, 50.1 mV at 1 A, 1 of its 2 stretches not in it
   IN, J1 to Q1: not joined by track
-  OUT, Q1 to J3: 51 mm of track, 0.5 mm at its narrowest, 50.1 mΩ, 50.1 mV
+  OUT, Q1 to J3: 51 mm of track, 0.5 mm at its narrowest, 50.1 mΩ, 50.1 mV; Q1 is on OUT by pins 2 and 3, taken as one
 ```
 
 What is measured, and what is assumed:
