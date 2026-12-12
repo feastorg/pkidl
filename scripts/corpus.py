@@ -205,6 +205,7 @@ def build(out: Path) -> int:
             "joined": list(built.routed.joined) if built.routed is not None else [],
             "left": [str(c) for c in built.routed.left] if built.routed is not None else [],
             "unjoined": list(built.routed.unjoined) if built.routed is not None else [],
+            "again": built.routed.again if built.routed is not None else "",
             "kept_out": list(built.routed.kept_out) if built.routed is not None else [],
             "paths": [str(m) for m in built.routed.paths] if built.routed is not None else [],
         })  # fmt: skip
@@ -214,6 +215,8 @@ def build(out: Path) -> int:
               + "".join(f", {stage or 'rest'}: {run.unrouted} unrouted" for stage, run in runs)
               + (f"; pours checked by {built.routed.judge}"
                  if built.routed is not None and built.routed.judge else ""))  # fmt: skip
+        if built.routed is not None and built.routed.again:
+            print(f"    {built.routed.again}")
         for c in built.routed.cut if built.routed is not None else ():
             print(f"    {c}")
         for line in built.routed.joined if built.routed is not None else ():

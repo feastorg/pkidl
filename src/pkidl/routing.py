@@ -25,6 +25,12 @@ off alone. The check is asked again of what it lays. Where that does not mend it
 board is routed again with that net carried by tracks, the pour beside them. Either
 way what was cut off is in the result.
 
+``path_first`` routes again a board that was left with connections unmade, where a class
+wider than Default is of nets a current goes through: the copper between the ends of
+each current's way alone, at its class's width, and then all the rest round it at
+Default's, the branches of those nets among it. It is the routing only where it leaves
+fewer connections unmade.
+
 ``relieved`` mends what the board that is written is then found to have wrong where it
 can be mended with no connection changed: a pad starved of its pour that a track joins
 to its net is taken off the pour.
@@ -41,6 +47,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from pkidl.dsn import Via, Wire, via_size
+from pkidl.fill import unnet
 from pkidl.project import NetClass
 from pkidl.sexpr import Node, find, find_all
 
@@ -51,7 +58,7 @@ if TYPE_CHECKING:
 
 Point = tuple[float, float]
 
-POWER, CROSS, POURED, JOIN = "power", "cross", "poured", "join"
+POWER, CROSS, POURED, JOIN, PATH = "power", "cross", "poured", "join", "path"
 TURNS = 5  # the times a board's pours are checked again for pads taken off them
 JOINS = 3  # the times what a run left cut off is joined by track, and checked again
 Plane = tuple[str, str, Sequence[Point]]  # net, layer, hole-free polygon in board mm
@@ -155,6 +162,22 @@ class Routed:
     # The pads taken off their pours for those joins, as ``C5.1``: the pour joined each
     # to nothing, and the track does. Each is a line of ``unjoined``.
     taken_off: tuple[str, ...] = ()
+    # What came of routing it again with its paths first (``path_first``), as a
+    # sentence: empty where that was not tried. Where it is the routing, *first* is the
+    # nets whose paths were laid so, each with the width of it in millimetres: the rest
+    # of each net is no wider than Default.
+    again: str = ""
+    first: tuple[tuple[str, float], ...] = ()
+
+    @property
+    def unmade(self) -> int | None:
+        """How many connections it leaves unmade, at the least: what the last run says it
+        did, or the pieces of poured nets the last check found cut off, where those are
+        more. Not the two together: a pad of a poured net that no track reaches is one of
+        each. None where the run does not say."""
+        if not self.runs or self.runs[-1][1].unrouted is None:
+            return None
+        return max(self.runs[-1][1].unrouted, sum(not c.starved for c in self.left))
 
 
 def staged(router: Router, job: Job, outdir: Path, name: str) -> Routed:
@@ -465,6 +488,81 @@ def relieved(
         off += take
         found = list(check(tuple(off)))
     return replace(routed, left=tuple(found), unjoined=(*routed.unjoined, *said))
+
+
+@dataclass(frozen=True)
+class _Within:
+    """A router whose every stage is one of *stage*, so that what it writes is beside what
+    was written before and not over it."""
+
+    router: Router
+    stage: str
+
+    def route(self, job: Job, outdir: Path, name: str, stage: str = "") -> Run:
+        return self.router.route(job, outdir, name, f"{self.stage}-{stage or 'rest'}")
+
+
+def path_first(
+    router: Router,
+    job: Job,
+    outdir: Path,
+    name: str,
+    ends: Mapping[str, Collection[str]],
+    cut: Callable[..., Sequence[Cut]],
+    refill: Refill | None,
+    now: Routed,
+) -> Routed:
+    """*now*, what ``poured`` made of *job*, or the board routed again with its paths
+    first where that leaves fewer connections unmade.
+
+    *ends* is, for each net of a class wider than Default, the pads (``U1.4``) that the
+    ways of the currents on it end at. A run of the ``path`` stage lays those nets alone,
+    each between those pads and at its class's width: any other pad of the net is kept
+    clear of, as one of another net. The whole board is then ``poured`` round that
+    copper, every net in Default, so a branch is as wide as any other track. A net with
+    a pour is left to it, and its tracks are as wide as any other's.
+
+    It is tried only where *now* leaves a connection unmade and says how many, and is
+    dropped where a path is not made whole or where no fewer are left: ``Routed.again``
+    says which. A board that *now* makes whole is *now*, and nothing is run."""
+    flat = {net for net, _, _ in job.planes}
+    wide = {net: c.track_width for c in job.netclasses[1:]
+            for net in job.members.get(c.name, ()) if net not in flat and net in ends}  # fmt: skip
+    if not now.unmade or not wide:
+        return now
+    off = {f"{_ref(fp)}.{pad[1]}" for fp in job.footprints for pad in find_all(fp, "pad")
+           if (n := find(pad, "net")) is not None and str(n[-1]) in wide
+           and f"{_ref(fp)}.{pad[1]}" not in ends[str(n[-1])]}  # fmt: skip
+    first = router.route(
+        replace(job, footprints=unnet(list(job.footprints), off), only=frozenset(wide),
+                planes=(), neck_down=False),
+        outdir, name, PATH,
+    )  # fmt: skip
+    if first.unrouted != 0:
+        return replace(now, again=f"{now.unmade} connections are unmade, and the board's paths "
+                       "could not be made whole by themselves")  # fmt: skip
+    kept = {(v.net, v.at) for v in first.vias}
+    rest = poured(
+        _Within(router, PATH),
+        replace(job, netclasses=job.netclasses[:1], members={},
+                wires=_with(list(first.wires), list(job.wires)),
+                vias=[*first.vias, *(v for v in job.vias if (v.net, v.at) not in kept)]),
+        outdir, name, cut, refill,
+    )  # fmt: skip
+    if rest.unmade is None or rest.unmade >= now.unmade:
+        return replace(now, again=f"{now.unmade} connections are unmade, and no fewer with the "
+                       f"board's paths routed first: {rest.unmade}")  # fmt: skip
+    runs = tuple((f"{PATH}-{stage or 'rest'}", run) for stage, run in rest.runs)
+    return replace(
+        rest, runs=(*now.runs, (PATH, first), *runs), cut=(*now.cut, *rest.cut),
+        first=tuple(sorted(wide.items())),
+        again=f"routed again with its paths first: {rest.unmade} connections unmade, where "
+        f"{now.unmade} were",
+    )  # fmt: skip
+
+
+def _ref(fp: Node) -> str:
+    return next(str(p[2]) for p in find_all(fp, "property") if p[1] == "Reference")
 
 
 def lay(board: Board, routed: Routed) -> None:

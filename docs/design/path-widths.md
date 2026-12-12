@@ -1,7 +1,8 @@
 # A path's width on the path alone
 
-Proposed 2026-12-12 for #104. Not built: the figures are of a prototype outside the
-library, a router handed to `build(router=)`, with Freerouting 2.5.0.
+Proposed 2026-12-12 for #104, and built as proposed (`pkidl.routing.path_first`), with
+the first of each choice under "Decided". The figures are of a prototype made before it,
+a router handed to `build(router=)`, with Freerouting 2.5.0.
 
 ## The problem
 
@@ -60,7 +61,9 @@ the same net as a second, narrow; a second run joins the two.
    tracks in the group and 47 narrower ones of other widths out of it: the one narrowed by
    hand is an error, and no other is named. A track redrawn by hand is out of the group
    and is not held.
-5. **The result says which way it was routed**, in `Routed.runs` by a stage named `path`.
+5. **The result says which way it was routed**, in `Routed.runs` by a stage named `path`,
+   and as a sentence in `Routed.again`, which also says where A was tried and not kept.
+6. **A path that cannot be laid whole by itself** ends the try: the rest is not routed.
 
 No statement of a board file changes.
 
@@ -76,7 +79,7 @@ No statement of a board file changes.
 A board that does not route today takes A's runs as well: the Mk2 took 227 s and 310 s by
 A, after 259 s and 207 s as now. One that does takes no longer.
 
-## To decide
+## Decided
 
 1. **Whether A is a second try or the only way.** As a second try no board that routes is
    changed, and there are two ways a board can have been routed. As the only way there is

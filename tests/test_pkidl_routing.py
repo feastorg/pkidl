@@ -13,7 +13,18 @@ from pkidl.board import Board
 from pkidl.dsn import Via, Wire
 from pkidl.fill import Cut
 from pkidl.project import NetClass
-from pkidl.routing import JOINS, TURNS, Job, Routed, Run, lay, poured, relieved, staged
+from pkidl.routing import (
+    JOINS,
+    TURNS,
+    Job,
+    Routed,
+    Run,
+    lay,
+    path_first,
+    poured,
+    relieved,
+    staged,
+)
 from pkidl.sexpr import find, find_all, parse
 
 FOOTPRINT = """(footprint "R" (at {x} 10) (property "Reference" "{ref}")
@@ -816,3 +827,83 @@ def test_pads_a_join_took_off_their_pours_stay_off_and_are_not_taken_off_again()
     # With nothing starved it is as it was, and the check is not asked.
     judge = Judge()
     assert relieved(joined, [], judge.check, judge.spare()) == joined and judge.asked == []
+
+
+# The paths first.
+
+ENDS = {"HV": {"R1.2", "R2.2"}}
+
+
+def first(router, whole, tmp_path, now, ends=ENDS, cut=lambda *_: ()):
+    return path_first(router, whole, tmp_path, "b", ends, cut, None, now)
+
+
+def left(unmade: int | None, *cuts: Cut) -> Routed:
+    return Routed((A_ROUTE,), (), (("", Run((A_ROUTE,), (), unmade)),), left=cuts)
+
+
+def test_a_board_made_whole_is_not_routed_again(tmp_path):
+    for now in (left(0), left(None), left(0, Cut("GND", ("R1.3",), "B.Cu", starved=True))):
+        router = Scripted()
+        assert first(router, job(), tmp_path, now) is now and router.asked == []
+    # Nor is one whose nets are all as wide as each other, or whose wide net has a pour.
+    router = Scripted()
+    assert first(router, job(ONE_CLASS), tmp_path, left(4)) == left(4)
+    assert first(router, job(planes=[HV_POUR]), tmp_path, left(4)) == left(4)
+    assert first(router, job(), tmp_path, left(4), ends={}) == left(4)
+    assert router.asked == []
+
+
+def test_the_paths_are_laid_alone_between_their_ends_and_the_rest_round_them(tmp_path):
+    router = Scripted(path=Run((HV_ROUTE,), (STITCH,), 0),
+                      **{"path-rest": Run((HV_ROUTE, A_ROUTE), (STITCH,), 1)})  # fmt: skip
+    whole = job(wires=[AUTHORED], vias=[THERMAL], keepouts=[KEEPOUT], class_clearances=GAPS)
+    now = left(5)
+    routed = first(router, whole, tmp_path, now, ends={"HV": {"R1.2"}, "A": {"R1.1"}})
+    assert [stage for stage, _ in router.asked] == ["path", "path-rest"]
+    (_, alone), (_, rest) = router.asked
+    # Only the wide nets, at their classes, not necked and with no pour; the pad of the
+    # net that no path ends at is on none, and the board's own footprint is as it was.
+    assert alone.only == {"HV"} and alone.netclasses == CLASSES
+    assert how(alone) == (False, True, False) and list(alone.planes) == []
+    nets = [[str(n[-1]) for pad in find_all(fp, "pad") for n in find_all(pad, "net")]
+            for fp in (*alone.footprints, FOOTPRINTS[1])]  # fmt: skip
+    assert nets == [["A", "HV", "GND", ""], ["A", "", "GND", ""], ["A", "HV", "GND", ""]]
+    # The rest is in one class, so there is no power stage, round that copper.
+    assert rest.netclasses == ONE_CLASS and dict(rest.members) == {}
+    assert list(rest.wires) == [HV_ROUTE, AUTHORED] and list(rest.vias) == [STITCH, THERMAL]
+    assert rest.footprints is FOOTPRINTS
+    # It is the routing, and says what it was and what each run was.
+    assert routed.unmade == 1 and routed.first == (("HV", 3.0),)
+    assert routed.wires == (HV_ROUTE, A_ROUTE, AUTHORED)
+    assert [stage for stage, _ in routed.runs] == ["", "path", "path-rest"]
+    assert routed.again == ("routed again with its paths first: 1 connections unmade, where 5 were")
+
+
+@pytest.mark.parametrize("unmade", [5, 6, None])
+def test_a_board_no_better_for_its_paths_first_is_left_as_it_was(tmp_path, unmade):
+    router = Scripted(path=Run((HV_ROUTE,), (), 0), **{"path-rest": Run((HV_ROUTE,), (), unmade)})
+    routed = first(router, job(), tmp_path, left(5))
+    assert replace(routed, again="") == left(5) and routed.first == ()
+    assert routed.again.startswith("5 connections are unmade, and no fewer with the board's paths")
+
+
+@pytest.mark.parametrize("unmade", [1, None])
+def test_a_path_that_is_not_made_whole_alone_is_not_gone_on_with(tmp_path, unmade):
+    router = Scripted(path=Run((), (), unmade))
+    routed = first(router, job(), tmp_path, left(5))
+    assert [stage for stage, _ in router.asked] == ["path"]
+    assert replace(routed, again="") == left(5) and "could not be made whole" in routed.again
+
+
+def test_what_is_cut_off_from_a_pour_is_a_connection_unmade(tmp_path):
+    off = Cut("GND", ("R1.3",), "B.Cu")
+    assert (left(0, off).unmade, left(None, off).unmade) == (1, None)
+    # It is one the router counts as well, where it was to join the pad by a track.
+    assert (left(2, off).unmade, left(1, off, off, off).unmade) == (2, 3)
+    # Made whole by the router's count, and with a pad off its pour: tried, and kept.
+    router = Scripted(path=Run((HV_ROUTE,), (), 0),
+                      **{"path-poured": Run((HV_ROUTE, A_ROUTE), (), 0)})  # fmt: skip
+    routed = first(router, job(planes=[GND_POUR]), tmp_path, left(0, off))
+    assert [stage for stage, _ in router.asked] == ["path", "path-poured"]
+    assert list(router.asked[0][1].planes) == [] and routed.unmade == 0
