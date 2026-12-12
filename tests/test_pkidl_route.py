@@ -81,6 +81,18 @@ def test_both_router_stages_run_on_one_thread(tmp_path, stub):
     assert args[-1] == "--x=1"  # the caller's options come last
 
 
+def test_the_router_is_not_to_finish_a_board_with_tracks_narrower_than_their_class(tmp_path, stub):
+    """Freerouting 2.6.0 laid 12 paths of two 1.4 mm classes at 0.15 mm, with neck-down off,
+    by the last of the fallbacks it has for a routing left unfinished."""
+    ran_with = stub()
+    for neck_down in (False, True):
+        job = Job(FOOTPRINTS, OUTLINE, CLASSES, {}, neck_down=neck_down)
+        Freerouting().route(job, tmp_path, "b")
+        (said,) = [a for a in ran_with() if "fallback_strategies=" in a]
+        assert said.startswith("--router.autorouter.") and "no-fanout" in said
+        assert "neck" not in said
+
+
 NECK = "--router.automatic_neckdown=false"
 OBSTACLE = "--router.plane_as_obstacle=true"
 FANOUT = "--router.fanout.enabled=false"

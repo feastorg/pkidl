@@ -389,7 +389,10 @@ Unreleased. History before this file was reconstructed from the git log.
   controller's ground keeps its pour, where 2.5.0 left part of it cut off and ground
   went to tracks: 797 mm of track and 42 vias, where it was 1085 mm and 23. The bench
   supply's way round its limiter is 223 mΩ, where it was 273 mΩ. Another version can be
-  run through `$FREEROUTING`, as before, and lays other tracks.
+  run through `$FREEROUTING`, as before, and lays other tracks. `pkidl.route` names the
+  fallbacks 2.6.0 may try on a routing it could not finish and leaves out
+  `continue-auto-neck`, which laid tracks of 1.4 mm classes at 0.15 mm with neck-down
+  off; 2.5.0 has no such setting, and warns of it in its log.
 - A net in a class is in it alone, whatever its name. `write_project` wrote each
   member's name as its `netclass_patterns` entry, and KiCad reads an entry as a
   pattern: as a regular expression and as a wildcard, taking a net that either

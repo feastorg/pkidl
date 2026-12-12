@@ -36,6 +36,11 @@ from pathlib import Path
 from pkidl.dsn import read_ses, write_dsn
 from pkidl.routing import Job, Run
 
+# What Freerouting 2.6.0 tries in turn on a routing it could not finish: its own list but
+# for ``continue-auto-neck``, which lays what is left 0.15 mm wide whatever its class and
+# whatever ``automatic_neckdown`` is. 2.5.0 has no such setting, and says so in its log.
+FALLBACKS = "direct-first,fanout-retry,short-escape,open-escape,no-fanout"
+
 
 class RouterError(RuntimeError):
     pass
@@ -65,6 +70,7 @@ def freerouting(
     env = dict(os.environ, FREEROUTING__USER_DATA_PATH=str(ses.parent.resolve() / "freerouting"))
     result = subprocess.run(
         [*cmd, "-de", str(dsn), "-do", str(ses), "-mp", str(passes), "-mt", "1",
+         f"--router.autorouter.fallback_strategies={FALLBACKS}",
          "--router.optimizer.max_threads=1", *options],
         capture_output=True, text=True, env=env,
     )  # fmt: skip
