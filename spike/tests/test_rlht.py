@@ -168,8 +168,8 @@ def test_board_follows_slice_format(rlht_board):
     from kidl_spike.boards.common import SLICE_S
     from kidl_spike.boards.rlht_layout import ORIGIN
 
-    # Format S as the fleet's format table states it (bread-mechanical
-    # slice-case/design/synth/formats.yaml).
+    # Format S as the fleet's format table states it (bread-infra
+    # spec/slice/formats.yaml).
     assert (SLICE_S.width, SLICE_S.height, SLICE_S.corner_r) == (70.0, 100.0, 5.0)
     assert (SLICE_S.bus_inset, SLICE_S.bus_from_bottom) == (3.6, 50.0)
     assert (SLICE_S.hole_inset, SLICE_S.hole_d) == (5.0, 5.0)
