@@ -14,7 +14,8 @@ Each board lives in corpus/<tier>/<board_id>/ with reference.kicad_pcb (the orig
 upgraded to KiCad 10: compared against, never copied from) and its LICENSE. One that
 pkidl builds has a board.py there too: it makes a ``board`` from the inputs beside it.
 
-The boards Olimex, SparkFun and Adafruit publish are not kept here. corpus/vendors/ has
+The boards Olimex, SparkFun and Adafruit publish are not kept here, but for the ones
+FROM_VENDORS names. corpus/vendors/ has
 one manifest per vendor that pins each board file to a commit and a git blob hash, and
 ``fetch`` downloads the ones asked for.
 """
@@ -55,6 +56,7 @@ BOARDS = {
     "DualLM317BenchSupply_DualLM317BenchSupply": ("t1", "MIT", "https://github.com/pepaslabs/DualLM317BenchSupply"),
     "free-of-charge_BMS": ("t1", "MIT", "https://github.com/hosier/free-of-charge"),
     "OpenMPPT_OpenMPPT": ("t1", "MIT", "https://github.com/Ralim/OpenMPPT"),
+    "BB-PWR-8009_BB-PWR-8009_revA": ("t1", "Apache-2.0", "https://github.com/OLIMEX/BB-PWR-8009"),
     "UProgrammer-Hardware_Programmer": ("t2", "MIT", "https://github.com/MackPI/UProgrammer-Hardware"),
     "bldc-gimbal-1d_gimbal-board": ("t2", "MIT", "https://github.com/swedishhat/bldc-gimbal-1d"),
     "fan_controller_fan_controller": ("t2", "MIT", "https://github.com/slightlynybbled/fan_controller"),
@@ -65,6 +67,24 @@ BOARDS = {
     "rxadc_14_rxadc_14": ("t4", "MIT", "https://github.com/emeb/rxadc_14"),
     "a123-battery-integration_BCM": ("t4", "MIT", "https://github.com/MITEVT/a123-battery-integration"),
 }  # fmt: skip
+
+# Of those, the ones that come from a vendor and not through PCBench: the manifest in
+# corpus/vendors/ that pins each, and its repository and path there.
+FROM_VENDORS = {
+    "BB-PWR-8009_BB-PWR-8009_revA": ("olimex", "OLIMEX/BB-PWR-8009", "BB-PWR-8009_revA.kicad_pcb"),
+}
+
+
+def _came_from(board_id: str) -> dict:
+    """Where a board's reference was taken from: its file in PCBench, or a vendor's at the
+    commit and git blob hash the vendor's manifest pins."""
+    if board_id not in FROM_VENDORS:
+        return {"pcbench": f"scripts/benchmark/fixtures/PCBench/{board_id}/raw.kicad_pcb"}
+    vendor, repository, path = FROM_VENDORS[board_id]
+    pinned = json.loads((CORPUS / "vendors" / f"{vendor}.json").read_text())
+    (row,) = [b for b in pinned["boards"] if (b["repository"], b["path"]) == (repository, path)]
+    return {"vendor": {"repository": repository, "path": path, "blob": row["blob"],
+                       "commit": pinned["repositories"][repository]["commit"]}}  # fmt: skip
 
 
 def board_dir(board_id: str) -> Path:
@@ -103,7 +123,7 @@ def extract() -> None:
         files = [d / n for n in FILES] + written + [p for p in [d / "board.py"] if p.is_file()]
         manifest["boards"][board_id] = {
             "tier": tier, "licence": licence, "source": source,
-            "pcbench": f"scripts/benchmark/fixtures/PCBench/{board_id}/raw.kicad_pcb",
+            **_came_from(board_id),
             "sha256": {p.relative_to(d).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                        for p in files},
             # Parts whose footprint on the reference is not the version footprints/ holds.

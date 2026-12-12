@@ -279,6 +279,24 @@ These are boards their vendors sell, which the fifteen mostly are not. That says
 product was made; it does not say that the file at this commit is the layout that
 shipped, and nothing read here settles it.
 
+### Those in the corpus
+
+**BB-PWR-8009 (t1)**, Olimex. `BB-PWR-8009_revA.kicad_pcb` of `OLIMEX/BB-PWR-8009` at
+`7212aa31` (2015-12-18), blob `e82155ed`; `reference.kicad_pcb` is that file upgraded by
+KiCad 10.0.8. Two copper layers, 11.43 mm square. Apache-2.0.
+
+- The vendor's one sentence of rating: "Power board for breadboarding Input 3-5.5V output
+  3.3V / 1.5A". Its parts bear it out: the inductor's value is "2.2uH/1.5A/JCR<0.1R/CD32".
+- The file states no copper weight and has no stackup. 35 µm is pkidl's.
+- KiCad 10.0.8 finds 18 errors on the reference, refilled: 16 of copper nearer the edge
+  than 0.5 mm, which is KiCad's setting for a board that states none, one ring of
+  0.069 mm, and one pad of C4 with one spoke. Nothing is unconnected.
+- In `board.py`, the 1.5 A is the vendor's. The headers 0.3 inch apart, the rules and
+  where the buck stands are the board file's own.
+
+A rating in a README is not always borne out: BB-PWR-8113 says 3 A, and its inductor's
+value says 1.5 A and the bead in its output 2 A. It is not a bar for copper at 3 A.
+
 ### Not known
 
 - Which revision a vendor now sells. `current` is the highest the paths name.

@@ -369,13 +369,38 @@ are now listed beside them, pinned by commit and blob (`corpus/vendors/`, fetche
 | Adafruit, KiCad | 16, not read yet | |
 | SparkFun and Adafruit, EAGLE | not read yet | |
 
-None has a board file yet, and none has been laid out or scored. What they are for is
+None had a board file then, and none had been laid out or scored. What they are for is
 this milestone's evidence: a product's power board, with the ratings its maker
 states, is a bar for copper sized for current, where a hobby board with no rating is
 not. The neck of a pour (#105, parked) waits for that: its comparison of a short neck
 against a width for a long trace is wrong, and it needs a vetted board to be shown on.
 Next: choose a few vendor power boards with stated ratings, write their board files
 from circuit and mechanics, and measure their copper and pkidl's.
+
+**2026-12-12: the first vendor board.** Olimex's BB-PWR-8009, a 3.3 V buck its maker rates
+at 1.5 A, has a board file, written with the library as it stood. All twelve parts are
+placed on its 11.43 mm square, every connection is made in one run, and KiCad 10.0.8
+finds no error where it finds 18 on the reference. The tracks of its supply, switch node
+and output are 0.562 mm wide. What the board file could not say:
+
+1. **Where a part leaves room to route.** Of 440 places and ways round tried for the
+   buck, 134 hold every statement, and 2 of those route with nothing left. Nothing but
+   building tells them apart, so its place is a point found by trying.
+2. **Which pin a current goes to.** The buck's enable pin is on its supply and nearer the
+   header: said to the buck, the way in read 2.8 mm and 1.7 mΩ. Said to the capacitor at
+   its supply pin it is 7.3 mm and 6.4 mΩ (#94).
+3. **What a via carries.** The whole 1.5 A goes in by one via, which no reading counts
+   (#104).
+4. **The way back.** It is the ground pour, which is not measured (#105).
+5. **That the output is sensed at the output.** The feedback divider's track leaves by
+   whatever copper the router gave it: `kelvin` is not built (#10).
+6. **A capacitor across two pins.** The input capacitor is near the supply pin, and that
+   its other end is by the ground pin cannot be said beside it (#14).
+7. **Two headers on a breadboard's holes.** Each against its edge, they are not a whole
+   number of steps apart, and `align` reports it and moves neither: they are at points.
+
+Next is SparkFun's Soft Power Switch Mk2, 2 A, whose tracks are near the pitch of the
+pins they go to.
 
 ## Later
 

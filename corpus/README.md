@@ -11,9 +11,10 @@ every change to pkidl is judged by (`docs/charter.md`, "How success is measured"
 | `t3`: USB | differential pairs, impedance, length matching |
 | `t4`: four layers | stackup, inner planes, fanout, via types |
 
-The boards come from PCBench, through Freerouting's fixtures at `842ad83`; each keeps
-its `LICENSE`. `manifest.json` records each board's tier, licence, source and the sha256
-of its files.
+Fifteen of the boards come from PCBench, through Freerouting's fixtures at `842ad83`,
+and one from its vendor, at the commit `vendors/` pins; each keeps its `LICENSE`.
+`manifest.json` records each board's tier, licence, source and the sha256 of its files,
+and of a vendor's board the commit, path and blob it was taken from.
 
 **`PROVENANCE.md` says where each board comes from and what it is evidence of**: its
 author's repository and commit, whether it was ever made, and the ratings its author
@@ -22,8 +23,8 @@ for nothing its author did not state: read it before holding a board file to one
 
 Which boards are here is the owner's to say, and none is left out for its licence.
 Boards that Olimex, SparkFun and Adafruit make and sell are being added beside these:
-so far they are pinned and can be fetched, and none has a tier or inputs yet
-([Vendor boards](#vendor-boards)).
+they are pinned and can be fetched ([Vendor boards](#vendor-boards)), and the first with
+a tier, inputs and a board file is Olimex's BB-PWR-8009, in `t1`.
 
 ## Each board
 
