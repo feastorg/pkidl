@@ -289,7 +289,7 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 # A class's track width is its minimum: a track that necks into a pin
                 # is narrower than the rules allow, and so is a fan-out stub.
                 neck_down=False,
-                fan_out=False,
+                fan_out=True,
                 # Each pour as it fills round the parts before there is a track, sized
                 # as it is built: a net with a pour is joined through it where the
                 # routed board shows it still is.
