@@ -3,21 +3,23 @@
 ``Freerouting`` is the ``pkidl.routing.Router``; ``freerouting`` runs the command.
 
 Freerouting is run single-threaded, the mode in which 2.5.0 is deterministic for
-a given input. ``-mt 1`` limits only the autorouter: the optimizer has its own thread
-count (one fewer than the cores by default), and with several threads the same DSN
-routed six times gave three different sessions. Both are set to one.
+a given input, and in which 2.6.0 gave three corpus boards the same bytes in two runs.
+``-mt 1`` limits only the autorouter: the optimizer has its own thread count (one fewer
+than the cores by default), and with several threads the same DSN routed six times gave
+three different sessions. Both are set to one.
 
 ``$FREEROUTING`` overrides the command (default ``freerouting``, the pinned wrapper that
-runs the 2.5.0 jar headless).
+runs the pinned jar headless).
 
 In 2.5.0 the fan-out stage narrows its stubs out of SMD pads to three quarters of the
 track width whatever ``automatic_neckdown`` is: on the fan controller, 13 paths at
 0.1874 mm under a 0.25 mm minimum with neck-down off, and none with fan-out off as
 well. A job says each on its own (``neck_down``, ``fan_out``): two boards with wide
-power tracks leave connections unmade when their power stage has no fan-out.
+power tracks leave connections unmade when their power stage has no fan-out. Whether
+2.6.0 still narrows them has not been measured on that board.
 
 What the router says of its own work is read from its log: the last
-``(N unrouted and M violations)`` of its auto-routing stage, as 2.5.0 writes it.
+``(N unrouted and M violations)`` of its auto-routing stage, as 2.5.0 and 2.6.0 write it.
 """
 
 from __future__ import annotations

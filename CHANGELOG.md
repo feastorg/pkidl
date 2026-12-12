@@ -384,6 +384,12 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Changed
 
+- CI routes with Freerouting 2.6.0, where it was 2.5.0. The four corpus boards with a
+  board file have the DRC errors and warnings they had and nothing unconnected. The fan
+  controller's ground keeps its pour, where 2.5.0 left part of it cut off and ground
+  went to tracks: 797 mm of track and 42 vias, where it was 1085 mm and 23. The bench
+  supply's way round its limiter is 223 mΩ, where it was 273 mΩ. Another version can be
+  run through `$FREEROUTING`, as before, and lays other tracks.
 - A net in a class is in it alone, whatever its name. `write_project` wrote each
   member's name as its `netclass_patterns` entry, and KiCad reads an entry as a
   pattern: as a regular expression and as a wildcard, taking a net that either
