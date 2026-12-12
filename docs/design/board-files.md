@@ -1225,6 +1225,8 @@ Q3.2, the other pad on its piece, and cannot lay one from that piece to the rest
 the join is kept, and the next run, with ground by tracks, is the routing it had: 204
 wires and 23 vias. A build of it takes about seven and a half minutes for the three
 runs, 2.6, 3.5 and 1.1 minutes, where it took under two before the pour was known.
+That is of Freerouting 2.5.0. With 2.6.0 (2026-12-12) the first run leaves nothing cut
+off and is the routing: 797 mm of track and 42 vias, where it was 1085 mm and 23.
 
 A build routes with `neck_down` and `fan_out` off: a class's track width is
 the least its rules allow, so a track that narrows into a pin is an error, and in
