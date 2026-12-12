@@ -586,6 +586,84 @@ def test_every_pad_a_part_has_on_the_net_is_one_end(board, tmp_path):
     assert str(both).startswith("OUT, Q1 to J3: 50 mm of track, 0.5 mm at its narrowest, ")
 
 
+def test_a_pin_is_a_stop_by_itself_and_the_parts_other_pins_on_the_net_are_not(board, tmp_path):
+    """A buck's enable pin is on its supply too, and nearer the jack than the pin the
+    current goes in by: the way to the part was the way to the nearer."""
+    q1, j3 = board.parts("Q1", "J3")
+    near, far = q1.pin(3), q1.pin(2)
+    for stop in (q1, near, far):
+        board.path(stop, j3, current=1 * A)
+    # J3.1 at (172, 80) to Q1.3 at (122, 81), and on round to Q1.2 at (122, 79).
+    wires = (
+        Wire("OUT", F, 0.5, [(172.0, 80.0), (172.0, 81.0), (122.0, 81.0)]),
+        Wire("OUT", F, 0.5, [(122.0, 81.0), (110.0, 81.0), (110.0, 79.0), (122.0, 79.0)]),
+    )
+    read = {m.path.stops[0]: m.stretches[0] for m in measure(board, tmp_path / "out", *wires)}
+    whole, to_near, to_far = read[q1], read[near], read[far]
+    assert whole.ohms == to_near.ohms == pytest.approx(ohms(51, 0.5), rel=1e-9)
+    assert to_far.ohms == pytest.approx(ohms(51 + 26, 0.5), rel=1e-9)
+    # Said to the part, the reading says it has taken two pins for one.
+    assert str(whole).endswith("50.1 mV; Q1 is on OUT by pins 2 and 3, taken as one")
+    assert str(to_near).startswith("OUT, Q1.3 to J3: 51 mm") and "taken as" not in str(to_near)
+    assert str(to_far).startswith("OUT, Q1.2 to J3: 77 mm") and "taken as" not in str(to_far)
+
+
+def test_two_pins_of_a_part_in_a_row_are_the_way_through_it(board):
+    j1, q1, j3 = board.parts("J1", "Q1", "J3")
+    said = board.path(j1, q1.pin(1), q1.pin(2), j3, current=1 * A)
+    assert str(said) == "path(J1, Q1.1, Q1.2, J3, current=1 A)"
+    assert said.mentions() == (j1, q1, j3)
+    assert said.data() == {"path": ["J1", {"pin": ["Q1", "1"]}, {"pin": ["Q1", "2"]}, "J3"],
+                           "current": 1_000_000}  # fmt: skip
+    json.dumps(said.data())
+    found, wrong = said.stretches(board.circuit)
+    assert wrong == () and [str(s) for s in found] == ["IN, J1 to Q1", "OUT, Q1.2 to J3"]
+    assert [[[str(p) for p in end] for end in s.ends] for s in found] == [
+        [["J1.1"], ["Q1.1"]], [["Q1.2"], ["J3.1"]]]  # fmt: skip
+    # Out by both, in either order, as parts side by side are.
+    both = path(j1, q1.pin(1), [q1.pin(3), q1.pin(2)], j3, current=1 * A)
+    assert both == path(j1, q1.pin(1), q1.pins(2, 3), j3, current=1 * A)
+    out = both.stretches(board.circuit)[0][1]
+    assert [str(p) for p in out.ends[0]] == ["Q1.2", "Q1.3"] and out.whole == ()
+    # A pin has the one net, so parts that share two with it need none named.
+    (only,), none = path(j1.pin(1), board["J2"], current=1 * A).stretches(board.circuit)
+    assert str(only) == "IN, J1 to J2" and none == ()
+    # A pin named by the board file is the pin.
+    board.annotate(q1, pins={"DRAIN": 2})
+    assert path(q1.pin("DRAIN"), j3, current=1 * A) == path(q1.pin(2), j3, current=1 * A)
+
+
+def test_pins_that_are_no_way_are_refused_or_are_a_problem(board):
+    j1, j3, q1 = board.parts("J1", "J3", "Q1")
+    for stops in (
+        (j1, q1.pin(1), q1, j3),  # a part is all its pins, the one before it too
+        (j1, q1.pin(1), q1.pin(2), q1.pin(3), j3),
+        (q1.pin(1), j1, "GND", j3, q1.pin(2)),
+        (j1, q1.pins(1, 2), q1.pins(2, 3), j3),
+    ):
+        with pytest.raises(ValueError, match="Q1 is at two stops of it"):
+            path(*stops, current=1 * A)
+    with pytest.raises(ValueError, match=r"\[Q1, Q1.2\] has Q1.2 twice"):
+        path([q1, q1.pin(2)], j3, current=1 * A)
+    with pytest.raises(ValueError, match="Q1.1 to Q1.2 is through Q1 and has no copper"):
+        path(q1.pin(1), q1.pin(2), current=1 * A)
+    board.path(j1, q1.pin(1), j3, current=1 * A)
+    first = _line_no() - 1
+    board.path(q1.pin(1), "OUT", j3, current=2 * A)
+    second = _line_no() - 1
+    assert sorted(str(p) for p in board.solve().problems) == [
+        "path(J1, Q1.1, J3, current=1 A): Q1.1 and J3 share no net: a current that goes in by "
+        f"Q1.1 comes out by another pin, which is named after it ({HERE}:{first})",
+        f"path(Q1.1, OUT, J3, current=2 A): Q1.1 is not on OUT ({HERE}:{second})",
+    ]
+    # A board whose part has not got the pin does not take the statement.
+    other = Board(circuit=Circuit({"nets": ["OUT"], "parts": [
+        {"ref": ref, "value": "", "footprint": "", "pads": {"1": "OUT"}} for ref in ("J3", "Q1")
+    ]}))  # fmt: skip
+    with pytest.raises(LookupError, match="Q1 has no pin 3"):
+        other.add(path(q1.pin(3), j3, current=1 * A))
+
+
 def test_parts_side_by_side_are_one_end_and_the_whole_current_is_taken_through(board, tmp_path):
     sides = board.parts("R1", "R2")
     board.path(board["J3"], sides, board["J4"], current=2 * A)
@@ -628,7 +706,8 @@ def test_ends_that_no_track_joins_are_said_to_be_not_joined_and_are_not_in_the_t
         f"path(J1, Q1, J3, current=1 A) ({HERE}:{line}): 50.1 mΩ of track, 50.1 mV at 1 A, "
         "1 of its 2 stretches not in it\n"
         "  IN, J1 to Q1: not joined by track\n"
-        "  OUT, Q1 to J3: 51 mm of track, 0.5 mm at its narrowest, 50.1 mΩ, 50.1 mV"
+        "  OUT, Q1 to J3: 51 mm of track, 0.5 mm at its narrowest, 50.1 mΩ, 50.1 mV; "
+        "Q1 is on OUT by pins 2 and 3, taken as one"
     )
     # With no track at all there is no figure.
     (measured,) = measure(board, tmp_path / "bare")
@@ -917,7 +996,7 @@ def test_tracks_of_one_net_that_cross_on_one_layer_are_joined_where_they_cross(b
 
 
 def test_a_figure_is_printed_plainly_whatever_its_size(board):
-    (stretch,) = path(board["Q1"], board["J3"], current=1 * A).stretches(board.circuit)[0]
+    (stretch,) = path(board["J4"], board["R1"], current=1 * A).stretches(board.circuit)[0]
 
     def shown(ohms: float, volts: float) -> str:
         return str(Reading(stretch, ohms, 10 * mm, 0.5 * mm, volts)).partition("narrowest, ")[2]

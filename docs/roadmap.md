@@ -387,8 +387,9 @@ and output are 0.562 mm wide. What the board file could not say:
    buck, 134 hold every statement, and 2 of those route with nothing left. Nothing but
    building tells them apart, so its place is a point found by trying.
 2. **Which pin a current goes to.** The buck's enable pin is on its supply and nearer the
-   header: said to the buck, the way in read 2.8 mm and 1.7 mΩ. Said to the capacitor at
-   its supply pin it is 7.3 mm and 6.4 mΩ (#94).
+   header: said to the buck, the way in read 2.8 mm and 1.7 mΩ. To the supply pin it is
+   6.3 mm and 5.5 mΩ. Built since (2026-12-12, #94): a stop may be a pin, and the board
+   file says this one.
 3. **What a via carries.** The whole 1.5 A goes in by one via, which no reading counts
    (#104).
 4. **The way back.** It is the ground pour, which is not measured (#105).

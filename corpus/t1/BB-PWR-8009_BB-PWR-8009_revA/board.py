@@ -37,10 +37,8 @@ board.place(board["R3"], near=board["D1"].pin(1), within=6 * mm)
 
 # The maker's rating: 1.5 A out. The input carries less, but for a supply near 3.3 V, and
 # the return is the output's. It goes by the pour.
-# The way in is said to the input capacitor, which is at the buck's supply pin: its enable
-# pin is on the supply too and nearer the header, and would be taken for where it ends.
-board.path(supply, "VIN", board["C1"], current=1.5 * A)
-board.path(buck, coil, load, current=1.5 * A)
+# It goes in by the buck's supply pin, and not its enable pin, which is on the supply too.
+board.path(supply, buck.pin("IN"), buck.pin("LX"), coil, load, current=1.5 * A)
 board.path(load, "GND", supply, current=1.5 * A)
 
 board.rules(track=0.25 * mm, clearance=0.2 * mm)

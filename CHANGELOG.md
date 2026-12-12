@@ -9,6 +9,13 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- A stop of a `path` may be a pin, `path(jack, u1.pin("IN"), u1.pin("LX"), coil, ...)`,
+  or pins in a list, and is then that pin alone. Two stops in a row that are pins of one
+  part are the way through it. A part named whole is every pin it has on the net, as it
+  was, and where those are several a reading now says so: `U1 is on VIN by pins 1 and 4,
+  taken as one`. Such a reading can be of the way to a pin the current does not go to: a
+  buck's enable pin, on its supply and nearer, read 2.8 mm where the supply pin is 6.3 mm
+  away. (#94)
 - `corpus/t1/BB-PWR-8009_BB-PWR-8009_revA`: the first vendor's board in the corpus,
   Olimex's 3.3 V buck for a breadboard, rated 1.5 A, with its inputs and a board file.
   `corpus/manifest.json` says of it which commit, path and blob of the vendor's it is.

@@ -12,12 +12,15 @@ Before the board is routed, a path's current says how wide the tracks of its net
 ``rules(track=)``. Each reading has what its own path's current needs, and says so
 where the narrowest of the tracks it found is narrower.
 
-A stretch is one net between two ends, each end every pad its part has on the net,
-taken as one point. Its resistance is that of the net's tracks between them, as a
-network: a track of length L and width w is ρ·L/(w·t), with ρ of copper at 20 °C and t
-the thickness the board's ``rules`` give its copper, and tracks in parallel count as in
-parallel. A via joins its two layers and a pad everything joined to it, each with no
-resistance of its own.
+A stretch is one net between two ends, each end every pad its part has on the net, taken
+as one point, or the pads of the pin alone where the path names a pin. A part named
+whole that is on the net by several pins is said to be in the reading: the figure is for
+a current that all of them share, and is less than the one for the pin it goes to where
+that is farther than another. Its resistance is that of the net's tracks between them,
+as a network: a track of length L and width w is ρ·L/(w·t), with ρ of copper at 20 °C
+and t the thickness the board's ``rules`` give its copper, and tracks in parallel count
+as in parallel. A via joins its two layers and a pad everything joined to it, each with
+no resistance of its own.
 
 A track is where its middle line is, and is as long as that line; one no longer than a
 tenth of a micrometre is no copper. Two points of a layer are one place where they are
@@ -129,8 +132,13 @@ class Reading:
         short = ""
         if self.needs is not None and self.narrowest < self.needs:
             short = f" where {self.current} needs {self.needs}"
+        several = "".join(
+            f"; {part} is on {net} by pins {', '.join(on[:-1])} and {on[-1]}, taken as one"
+            for part in self.stretch.whole
+            if (on := [p.number for end in self.stretch.ends for p in end if p.part == part])
+        )
         return (f"{self.stretch}: {round(self.length.mm, 1):g} mm of track, {self.narrowest} "
-                f"at its narrowest{short}, {most}{figures}{pour}")  # fmt: skip
+                f"at its narrowest{short}, {most}{figures}{pour}{several}")  # fmt: skip
 
 
 @dataclass(frozen=True)
