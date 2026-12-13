@@ -42,6 +42,7 @@ from pkidl.intent import Rules, canonical
 from pkidl.measure import regions
 from pkidl.paths import measured as read_paths
 from pkidl.sexpr import Node, dumps, find, find_all, parse
+from pkidl.units import Length
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "corpus"
@@ -252,7 +253,9 @@ def paths(board_py: Path, board: Node) -> list[str]:
     if rules is None or not ways:
         return []
     items = [node for node in board if isinstance(node, list)]
-    return [str(m) for m in read_paths(items, ways, said.circuit, rules.copper, rules.rise)]
+    return [str(m) for m in read_paths(items, ways, said.circuit, rules.copper, rules.rise,
+                                       thickness=Length(round(said.thickness * 1_000_000)),
+                                       plating=rules.plating)]  # fmt: skip
 
 
 def _built(d: Path, c: dict, board_py: Path) -> dict | None:

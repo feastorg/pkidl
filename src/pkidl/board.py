@@ -471,13 +471,14 @@ class Board:
               pads_apart: Length | str | None = None,
               bodies_apart: Length | str | None = None,
               copper: Length | str = intent.OUNCE,
-              rise: Rise = intent.RISE) -> Rules:  # fmt: skip
+              rise: Rise = intent.RISE,
+              plating: Length | str = intent.PLATING) -> Rules:  # fmt: skip
         """Say the widths the board's copper is held to, how far apart its parts are
-        kept for the way it is assembled, how thick its copper is and how much a track
-        may warm, and get the statement back. See ``pkidl.intent.rules``."""
+        kept for the way it is assembled, how thick its copper and a via's plating are
+        and how much a track may warm, and get the statement back. See ``pkidl.intent.rules``."""
         statement = intent.rules(track=track, clearance=clearance, edge=edge, assembly=assembly,
                                  pads_apart=pads_apart, bodies_apart=bodies_apart,
-                                 copper=copper, rise=rise)  # fmt: skip
+                                 copper=copper, rise=rise, plating=plating)  # fmt: skip
         self.add(statement)
         return statement
 

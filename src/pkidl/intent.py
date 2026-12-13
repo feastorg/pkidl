@@ -846,13 +846,14 @@ BOARD = "the board"
 ASSEMBLED = {"hand": (Length(1_270_000), Length(500_000)), "machine": (Length(0), Length(0))}
 OUNCE = Length(35_000)  # how thick the outer copper is where nothing says: 1 oz
 RISE = Rise(10_000)  # how much a track may warm with its current where nothing says
+PLATING = Length(20_000)  # how thick a via's plating is where nothing says
 
 
 @dataclass(frozen=True)
 class Rules(Statement):
     """The widths the board's copper is held to, how far apart its parts are kept for
-    the way it is assembled, how thick its outer copper is, and how much a track may
-    warm with the current it carries. Made with ``rules``."""
+    the way it is assembled, how thick its outer copper and a via's plating are, and
+    how much a track may warm with the current it carries. Made with ``rules``."""
 
     track: Length
     clearance: Length
@@ -862,6 +863,7 @@ class Rules(Statement):
     bodies_apart: Length | None = None
     copper: Length = OUNCE
     rise: Rise = RISE
+    plating: Length = PLATING
 
     def __post_init__(self) -> None:
         for name, value in (("track", self.track), ("clearance", self.clearance)):
@@ -880,6 +882,8 @@ class Rules(Statement):
                 raise ValueError(f"rules(): {name}= {value} is not a distance")
         if self.copper <= Length(0):
             raise ValueError(f"rules(): copper= {self.copper} is not a thickness")
+        if self.plating <= Length(0):
+            raise ValueError(f"rules(): plating= {self.plating} is not a thickness")
         if not isinstance(self.rise, Rise):
             raise TypeError("rules(): rise= takes a rise in temperature, such as 10 * degC, "
                             f"not {self.rise!r}")  # fmt: skip
@@ -891,7 +895,8 @@ class Rules(Statement):
                 "assembly": self.assembly, "pads_apart": self.pads_apart,
                 "bodies_apart": self.bodies_apart,
                 "copper": None if self.copper == OUNCE else self.copper,
-                "rise": None if self.rise == RISE else self.rise}  # fmt: skip
+                "rise": None if self.rise == RISE else self.rise,
+                "plating": None if self.plating == PLATING else self.plating}  # fmt: skip
         return f"rules({', '.join(f'{k}={_shown(v)}' for k, v in said.items() if v is not None)})"
 
     def mentions(self) -> tuple[Part, ...]:
@@ -912,13 +917,15 @@ class Rules(Statement):
                 (BOARD, "distance between the pads of different parts"): pads,
                 (BOARD, "distance between parts"): bodies,
                 (BOARD, "copper thickness"): self.copper,
-                (BOARD, "temperature rise"): self.rise}  # fmt: skip
+                (BOARD, "temperature rise"): self.rise,
+                (BOARD, "plating thickness"): self.plating}  # fmt: skip
 
     def data(self) -> dict[str, Any]:
         said = {"assembly": self.assembly, "pads_apart": self.pads_apart,
                 "bodies_apart": self.bodies_apart,
                 "copper": None if self.copper == OUNCE else self.copper,
-                "rise": None if self.rise == RISE else self.rise}  # fmt: skip
+                "rise": None if self.rise == RISE else self.rise,
+                "plating": None if self.plating == PLATING else self.plating}  # fmt: skip
         return {"rules": {"track": self.track.nm, "clearance": self.clearance.nm,
                           "edge": self.edge.nm,
                           **{k: _data(v) for k, v in said.items() if v is not None}}}  # fmt: skip
@@ -1127,7 +1134,8 @@ def path(*stops: Part | Pin | Net | str | Iterable[Part | Pin], current: Current
 def rules(*, track: Length | str, clearance: Length | str, edge: Length | str = 0.5 * mm,
           assembly: str | None = None, pads_apart: Length | str | None = None,
           bodies_apart: Length | str | None = None,
-          copper: Length | str = OUNCE, rise: Rise = RISE) -> Rules:  # fmt: skip
+          copper: Length | str = OUNCE, rise: Rise = RISE,
+          plating: Length | str = PLATING) -> Rules:  # fmt: skip
     """Say the widths the board's copper is held to: how wide a *track* is, the
     *clearance* between copper of two nets, and how far copper stays from the board's
     *edge*. They are the rules the router is given and the ones written into the
@@ -1149,11 +1157,16 @@ def rules(*, track: Length | str, clearance: Length | str, edge: Length | str = 
     *rise* is how much warmer than the board around it a track may be with the current
     it carries: ``10 * degC`` where nothing says. The tracks of a net a ``path`` goes
     through are as wide as keeps them within it, and nothing is written to the project
-    for the rise itself."""
+    for the rise itself.
+
+    *plating* is how thick the copper of a via's barrel is: 0.02 mm where nothing says,
+    the least average IPC-6012 asks of a Class 2 board as fabricators give it. A via's
+    resistance is reckoned with it (``path``), and nothing is written to the project
+    for it."""
     return Rules(length(track), length(clearance), length(edge), assembly,
                  None if pads_apart is None else length(pads_apart),
                  None if bodies_apart is None else length(bodies_apart),
-                 length(copper), rise, source=_written_at())  # fmt: skip
+                 length(copper), rise, length(plating), source=_written_at())  # fmt: skip
 
 
 def route() -> Route:
