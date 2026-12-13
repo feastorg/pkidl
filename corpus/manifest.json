@@ -121,6 +121,40 @@
    "source": "https://github.com/Ralim/OpenMPPT",
    "tier": "t1"
   },
+  "SparkFun_Soft_Power_Switch_Mk2_Soft_Power_Switch": {
+   "licence": "CC-BY-SA-4.0",
+   "other_footprint_versions": {},
+   "sha256": {
+    "LICENSE": "c4bb8dd8929b432a08bf75c4d1fa3e427ba6f3168e345cb2e521c098dfaf9cf5",
+    "board.py": "80e6a871e4c61e247a3849871d0c76b7e2ae2f620933d8f47451c20f792ce293",
+    "circuit.json": "03fba567ba52bb4b39e2cbd2bdd234506c00f4b5194d64c342e6f2524f17b6f4",
+    "footprints/SparkFun-Capacitor.pretty/C_0603_1608Metric.kicad_mod": "5a8aac8eea873a7fd5d6f95cb92b2341625fd77352208c642d5587f0dda5a2ba",
+    "footprints/SparkFun-Capacitor.pretty/EIA-3528.kicad_mod": "962df227aa7a7d9510c872af49366a2ee46363367926365633b0e92de3d4eeb0",
+    "footprints/SparkFun-Connector.pretty/1x06.kicad_mod": "fe5d794cd9ad6960db40f5ed1b3c2a3f51ab291de41ce2f9fc5f11d392c0d849",
+    "footprints/SparkFun-Connector.pretty/JST_SMD_2.0mm-2.kicad_mod": "71823b0732d492f4bfc612bcc47db018702f2aed9a0f29bb1c2c5bccf851da19",
+    "footprints/SparkFun-Fuse.pretty/1210.kicad_mod": "9cd62feeb2efef87f1cf8c9c3ee4834faa5f32ff19e5c041a2e8b1b086f2dec1",
+    "footprints/SparkFun-Hardware.pretty/Standoff.kicad_mod": "44a600afc5ac122747876b32a15e79dee1769b53bab66fcadc83584e8ec342a3",
+    "footprints/SparkFun-Jumper.pretty/Jumper_2_NC_Trace.kicad_mod": "e61b83a88eff6a778f909ee4d14685374347874f34fd378dc4b2bc0a8a8ce012",
+    "footprints/SparkFun-LED.pretty/LED_0603_1608Metric_Red.kicad_mod": "424a527e51079d90913e8885dd7cacd66f9266be7143b360bac201a5da1c0a15",
+    "footprints/SparkFun-Resistor.pretty/R_0603_1608Metric.kicad_mod": "268c450277dfcff283bbe025e3df97039bf503357cd8fdbbd3897fd939d5fe04",
+    "footprints/SparkFun-Semiconductor-Standard.pretty/SOD-323.kicad_mod": "937a5e28021d1d126268bcaac8b4f015adb249e72cc5750db73b4eedd5a0a406",
+    "footprints/SparkFun-Semiconductor-Standard.pretty/SOT-323.kicad_mod": "0552ce488d0f157aa67547fd4186fcc68bdf98237cc067e79fe91e787e5ea3d1",
+    "footprints/SparkFun-Semiconductor-Standard.pretty/SOT-353.kicad_mod": "59e06c1dd824393cf314d2761c4026823305ee2bb031207a3addf8efc7ed1639",
+    "footprints/SparkFun-Semiconductor-Standard.pretty/SOT23-3.kicad_mod": "181122f4794a3b0d24be54e344876a0ce72c91428057a15615d75ff6d0d49c53",
+    "footprints/SparkFun-Semiconductor-Standard.pretty/SOT23-6-Tight.kicad_mod": "803d658e9caeac1dd238efc50cdc4a0cf070268721e1fdfaa7888f47b510e249",
+    "footprints/SparkFun-Switch.pretty/Push_SMD_5.2x5.2mm_h2.5mm.kicad_mod": "8dfd2ddad74a28365c359b8131198db18eca8ec9b145434c4858381782398c0b",
+    "mechanical.json": "e936cf1ee6cb1f753157bcc682f1e9cfd7ff5c6a5035772acd4457b34935aae8",
+    "reference.kicad_pcb": "7a3f348bd8a0bcb4880d03056fc489c392c2e1436d9bb812c0aace595873e01e"
+   },
+   "source": "https://github.com/sparkfun/SparkFun_Soft_Power_Switch_Mk2",
+   "tier": "t1",
+   "vendor": {
+    "blob": "3a00d8e55440314869ca09b34e45ec8122dd94b0",
+    "commit": "137e85cd49428727dc839a2050e442ce9ad49f77",
+    "path": "Hardware/Soft_Power_Switch.kicad_pcb",
+    "repository": "sparkfun/SparkFun_Soft_Power_Switch_Mk2"
+   }
+  },
   "UProgrammer-Hardware_Programmer": {
    "licence": "MIT",
    "other_footprint_versions": {

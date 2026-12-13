@@ -57,6 +57,7 @@ BOARDS = {
     "free-of-charge_BMS": ("t1", "MIT", "https://github.com/hosier/free-of-charge"),
     "OpenMPPT_OpenMPPT": ("t1", "MIT", "https://github.com/Ralim/OpenMPPT"),
     "BB-PWR-8009_BB-PWR-8009_revA": ("t1", "Apache-2.0", "https://github.com/OLIMEX/BB-PWR-8009"),
+    "SparkFun_Soft_Power_Switch_Mk2_Soft_Power_Switch": ("t1", "CC-BY-SA-4.0", "https://github.com/sparkfun/SparkFun_Soft_Power_Switch_Mk2"),
     "UProgrammer-Hardware_Programmer": ("t2", "MIT", "https://github.com/MackPI/UProgrammer-Hardware"),
     "bldc-gimbal-1d_gimbal-board": ("t2", "MIT", "https://github.com/swedishhat/bldc-gimbal-1d"),
     "fan_controller_fan_controller": ("t2", "MIT", "https://github.com/slightlynybbled/fan_controller"),
@@ -72,7 +73,11 @@ BOARDS = {
 # corpus/vendors/ that pins each, and its repository and path there.
 FROM_VENDORS = {
     "BB-PWR-8009_BB-PWR-8009_revA": ("olimex", "OLIMEX/BB-PWR-8009", "BB-PWR-8009_revA.kicad_pcb"),
-}
+    "SparkFun_Soft_Power_Switch_Mk2_Soft_Power_Switch": (
+        "sparkfun", "sparkfun/SparkFun_Soft_Power_Switch_Mk2",
+        "Hardware/Soft_Power_Switch.kicad_pcb",
+    ),
+}  # fmt: skip
 
 
 def _came_from(board_id: str) -> dict:

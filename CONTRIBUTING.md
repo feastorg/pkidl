@@ -53,6 +53,7 @@ see [`SECURITY.md`](SECURITY.md) instead.
 pkidl is Apache-2.0 and `spike/` is GPL-3.0-or-later; a contribution is made under the
 licence of the part it changes. A board from another project keeps its own `LICENSE`
 beside it. Which boards are in the corpus is the owner's to say, and none is left out
-for its licence: its source and licence are recorded in `corpus/PROVENANCE.md`.
+for its licence: its source and licence are recorded in `corpus/PROVENANCE.md`. Where a
+board's licence is share-alike, everything in its directory is under it.
 
 `AGENTS.md` holds the same rules for coding agents.

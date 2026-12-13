@@ -1,0 +1,202 @@
+(footprint "SOT23-6-Tight"
+	(version 20260206)
+	(generator "pkidl")
+	(generator_version "0.1")
+	(layer "F.Cu")
+	(descr "Footprint for SOT-26 part DMP2240UDM")
+	(tags "SparkFun")
+	(property "Reference" "REF**"
+		(at 0 0)
+		(layer "F.SilkS")
+		(uuid "d2f63b5d-e68b-5626-bc6d-35c54f367db4")
+		(effects
+			(font
+				(size 0.5 0.5)
+				(thickness 0.1)
+				(bold yes)
+			)
+		)
+	)
+	(property "Value" "SOT23-6-Tight"
+		(at 0 0)
+		(layer "F.Fab")
+		(uuid "f7dbe21d-5d40-5d81-8b3d-aaf35f6e981f")
+		(effects
+			(font
+				(size 0.5 0.5)
+				(thickness 0.1)
+				(bold yes)
+			)
+		)
+	)
+	(property "Datasheet" "https://www.mccsemi.com/pdf/Products/SIL2308(SOT-23-6L)-A.pdf"
+		(at 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "61a72793-fe9e-5ac3-9fff-8117ae7aef09")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" "Dual N-Channel P-Channel MOSFET"
+		(at 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "1740437b-fab1-50f0-9c06-4681645393f9")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start -0.4294 -1.27)
+		(end 0.4294 -1.27)
+		(stroke
+			(width 0.2032)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "daf851bc-16bb-5ca3-be85-eece1147e823")
+	)
+	(fp_line
+		(start 0.4294 1.27)
+		(end -0.4294 1.27)
+		(stroke
+			(width 0.2032)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "24739a79-63ba-51cb-bb37-edea2c81cdae")
+	)
+	(fp_circle
+		(center -1.016 -1.6002)
+		(end -1.016 -1.5002)
+		(stroke
+			(width 0.2)
+			(type solid)
+		)
+		(fill yes)
+		(layer "F.SilkS")
+		(uuid "27cfaec2-6825-524e-9036-87fd47baf2db")
+	)
+	(fp_rect
+		(start 1.8 -1.55)
+		(end -1.8 1.55)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(fill no)
+		(layer "F.CrtYd")
+		(uuid "f6998af1-dc4c-516e-9d3e-0732ab00a809")
+	)
+	(fp_line
+		(start -0.8 1.4)
+		(end -0.8 -1.4)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "5439b474-1517-5fdb-b8c7-51962175dd37")
+	)
+	(fp_line
+		(start 0.8 -1.4)
+		(end -0.8 -1.4)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "0dbab84a-ff3e-569f-9bbf-7e9d7ed2b828")
+	)
+	(fp_line
+		(start 0.8 -1.4)
+		(end 0.8 1.4)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "16e2557b-b331-536c-b9c6-265a66121d6c")
+	)
+	(fp_line
+		(start 0.8 1.4)
+		(end -0.8 1.4)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "c0e55020-cf03-577d-82ad-107e7db4fe11")
+	)
+	(pad "1" smd rect
+		(at -1.2 -0.95 -90)
+		(size 0.55 0.8)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "ae03331e-225c-5a92-a441-68c094d75cfa")
+	)
+	(pad "2" smd rect
+		(at -1.2 0 -90)
+		(size 0.55 0.8)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "16f71cb4-595b-5b6d-a377-cb16e1a829d0")
+	)
+	(pad "3" smd rect
+		(at -1.2 0.95 -90)
+		(size 0.55 0.8)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "eb0bed26-06b9-58a6-88e3-74f388f04d71")
+	)
+	(pad "4" smd rect
+		(at 1.2 0.95 -90)
+		(size 0.55 0.8)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "152f1d53-03c1-53d6-a325-ea6665e57b63")
+	)
+	(pad "5" smd rect
+		(at 1.2 0 90)
+		(size 0.55 0.8)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "aef63ca0-97b4-5161-b9c6-aad49311b0d6")
+	)
+	(pad "6" smd rect
+		(at 1.2 -0.95 -90)
+		(size 0.55 0.8)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "b974bece-2e66-5f52-a8f1-8836437c713a")
+	)
+	(embedded_fonts no)
+	(model "${SPARKFUN_KICAD_LIBRARY}/Footprints/SparkFun-3D-models/Semiconductor-Standard/SOT-23-6.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

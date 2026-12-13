@@ -23,6 +23,8 @@ Unreleased. History before this file was reconstructed from the git log.
   taken as one`. Such a reading can be of the way to a pin the current does not go to: a
   buck's enable pin, on its supply and nearer, read 2.8 mm where the supply pin is 6.3 mm
   away. (#94)
+- `corpus/t1/SparkFun_Soft_Power_Switch_Mk2_Soft_Power_Switch`: SparkFun's 2 A soft power
+  switch, with its inputs and a board file. Its directory is CC BY-SA 4.0.
 - `corpus/t1/BB-PWR-8009_BB-PWR-8009_revA`: the first vendor's board in the corpus,
   Olimex's 3.3 V buck for a breadboard, rated 1.5 A, with its inputs and a board file.
   `corpus/manifest.json` says of it which commit, path and blob of the vendor's it is.

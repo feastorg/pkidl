@@ -1,0 +1,290 @@
+(footprint "SOT-323"
+	(version 20260206)
+	(generator "pkidl")
+	(generator_version "0.1")
+	(layer "F.Cu")
+	(descr "\"http://www.onsemi.com/pub_link/Collateral/MBT3904DW1T1-D.PDF")
+	(tags "SparkFun SC-88 SC70-6 SOT-363 TSSOP6")
+	(property "Reference" "REF**"
+		(at 0 0)
+		(layer "F.SilkS")
+		(uuid "4def0316-8daf-55e7-b86f-48ab4af8c442")
+		(effects
+			(font
+				(size 0.5 0.5)
+				(thickness 0.1)
+			)
+		)
+	)
+	(property "Value" "SOT-323"
+		(at 0 0)
+		(layer "F.Fab")
+		(uuid "aafce2b4-3da0-521a-8383-568b9cab8570")
+		(effects
+			(font
+				(size 0.5 0.5)
+				(thickness 0.1)
+			)
+		)
+	)
+	(property "Datasheet" "https://www.ti.com/lit/gpn/SN74LVC1G175"
+		(at 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "b0c7233c-b155-5fdd-9534-a90ae5fd45ca")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" "Single D-Type Flip-Flop With Asynchronous Clear, 1.65V to 5.5V, SOT-323 (SC70)"
+		(at 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "94e52509-88d1-5711-9da8-620ae658e5b3")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start 0.508 -1.016)
+		(end -0.508 -1.016)
+		(stroke
+			(width 0.2032)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "46dea9ea-d0f3-5401-9837-023cd4d4c7ab")
+	)
+	(fp_line
+		(start 0.508 1.016)
+		(end -0.508 1.016)
+		(stroke
+			(width 0.2032)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "e6e084af-84e1-53eb-9499-e913b2c01703")
+	)
+	(fp_circle
+		(center -1.016 -1.3335)
+		(end -0.916 -1.3335)
+		(stroke
+			(width 0.2)
+			(type solid)
+		)
+		(fill yes)
+		(layer "F.SilkS")
+		(uuid "3176d098-1c62-500a-93d2-2970dfd3d43f")
+	)
+	(fp_rect
+		(start 1.27 -1.122797)
+		(end -1.27 1.143753)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(fill no)
+		(layer "F.CrtYd")
+		(uuid "9643bc72-1c16-599a-b472-cd0603f61449")
+	)
+	(fp_line
+		(start -0.625 -1)
+		(end -0.625 1)
+		(stroke
+			(width 0.127)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "839150b5-282a-5dbf-9090-385d9884cda7")
+	)
+	(fp_line
+		(start -0.625 1)
+		(end 0.625 1)
+		(stroke
+			(width 0.127)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "15b8eabd-26fa-5b51-9f87-e864e9ddb739")
+	)
+	(fp_line
+		(start 0.625 -1)
+		(end -0.625 -1)
+		(stroke
+			(width 0.127)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "9ebee52c-fc28-5916-afb2-7d7c8dc3f952")
+	)
+	(fp_line
+		(start 0.625 1)
+		(end 0.625 -1)
+		(stroke
+			(width 0.127)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "52e08f06-c7f1-5574-864b-69f579643492")
+	)
+	(fp_poly
+		(pts
+			(xy -1.0414 -0.7516)
+			(xy -1.0414 -0.5484)
+			(xy -0.6858 -0.5484)
+			(xy -0.6858 -0.7516)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(fill yes)
+		(layer "F.Fab")
+		(uuid "0d9c6b3d-1f31-5e50-bf37-0b862f82dff9")
+	)
+	(fp_poly
+		(pts
+			(xy -1.0414 -0.1016)
+			(xy -1.0414 0.1016)
+			(xy -0.6858 0.1016)
+			(xy -0.6858 -0.1016)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(fill yes)
+		(layer "F.Fab")
+		(uuid "29b151b5-8484-54b1-ba35-1b13640876f6")
+	)
+	(fp_poly
+		(pts
+			(xy -1.0414 0.5484)
+			(xy -1.0414 0.7516)
+			(xy -0.6858 0.7516)
+			(xy -0.6858 0.5484)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(fill yes)
+		(layer "F.Fab")
+		(uuid "9c2d29cd-883b-5b6e-ad98-2256a06f0916")
+	)
+	(fp_poly
+		(pts
+			(xy 0.6858 -0.7516)
+			(xy 0.6858 -0.5484)
+			(xy 1.0414 -0.5484)
+			(xy 1.0414 -0.7516)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(fill yes)
+		(layer "F.Fab")
+		(uuid "a2956ffd-7e23-5f6b-8c6a-d63f5ed123a0")
+	)
+	(fp_poly
+		(pts
+			(xy 0.6858 -0.1016)
+			(xy 0.6858 0.1016)
+			(xy 1.0414 0.1016)
+			(xy 1.0414 -0.1016)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(fill yes)
+		(layer "F.Fab")
+		(uuid "c40e0b06-f0f1-542a-9af9-d20ef0071e24")
+	)
+	(fp_poly
+		(pts
+			(xy 0.6858 0.5484)
+			(xy 0.6858 0.7516)
+			(xy 1.0414 0.7516)
+			(xy 1.0414 0.5484)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(fill yes)
+		(layer "F.Fab")
+		(uuid "e16d2add-e42f-5f61-9b86-3d66d159602d")
+	)
+	(pad "1" smd rect
+		(at -0.92 -0.65 90)
+		(size 0.3 0.66)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "0c4aa32a-b97c-5313-857b-20e5efe7edda")
+	)
+	(pad "2" smd rect
+		(at -0.92 0 90)
+		(size 0.3 0.66)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "cf61dfda-e771-5702-a998-85cf4c0e2b2a")
+	)
+	(pad "3" smd rect
+		(at -0.92 0.65 90)
+		(size 0.3 0.66)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "a605c8d7-6dc6-5dcd-9bcd-608dcb7fd8c4")
+	)
+	(pad "4" smd rect
+		(at 0.92 0.65 90)
+		(size 0.3 0.66)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "daa32ad1-7170-5587-8ab5-1a8c8d3701d2")
+	)
+	(pad "5" smd rect
+		(at 0.92 0 90)
+		(size 0.3 0.66)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "0039d116-75ae-5e2d-8941-ff45ded12951")
+	)
+	(pad "6" smd rect
+		(at 0.92 -0.65 90)
+		(size 0.3 0.66)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(solder_mask_margin 0.1016)
+		(thermal_bridge_angle 0)
+		(uuid "751b803a-0ac9-5dbb-aea0-5098ec5ee233")
+	)
+	(embedded_fonts no)
+	(model "${SPARKFUN_KICAD_LIBRARY}/Footprints/SparkFun-3D-models/Semiconductor-Standard/SOT-363_SC-70-6.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)
