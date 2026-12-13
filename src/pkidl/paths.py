@@ -70,9 +70,10 @@ they fill among it (``pkidl.neck``): the least total width of copper there is to
 to part its two ends, on every layer, which for one chain of tracks is the narrowest
 of them. A reading has it, the pieces of copper the cut goes across with where each
 is and what it is of, and what the pours were measured on, and says where the neck
-is narrower than the path's current needs. The barrel of a via is not counted in it.
-A neck whose measuring raises is said to be not measured, with what was raised
-(``Reading.neck_failed``), and the rest of the reading is as it is without one.
+is narrower than the path's current needs. A via's barrel is in it, cut round at pi
+times its drill. A neck whose measuring raises is said to be not measured, with what
+was raised (``Reading.neck_failed``), and the rest of the reading is as it is without
+one.
 """
 
 from __future__ import annotations
@@ -120,14 +121,14 @@ class Reading:
     *neck* is the least total width of copper there is to cut to part its two ends,
     through all the copper of its net on every layer, tracks, pads, vias and pours as
     they fill (``pkidl.neck``): nothing wide where no copper joins the ends, and None
-    where the ends are one piece of copper or it was not measured. The barrel of a
-    via is not counted in it. *across* is each piece of copper its cut goes across,
-    the widest first, with where it is and what it is of, and *filled* what the pours
-    among it were measured on: KiCad's fill, pkidl's model of it, or nothing where the
-    net has no pour or the board no fill of it. Where the neck is narrower than
-    *needs*, that is said. *neck_failed* is why the neck could not be measured, where
-    measuring it raised: the neck is then None, and every other figure is what it is
-    without a neck."""
+    where the ends are one piece of copper or it was not measured. A via's barrel is
+    in it, cut round at pi times its drill. *across* is each piece of copper its cut
+    goes across, the widest first, with where it is and what it is of, and *filled*
+    what the pours among it were measured on: KiCad's fill, pkidl's model of it, or
+    nothing where the net has no pour or the board no fill of it. Where the neck is
+    narrower than *needs*, that is said. *neck_failed* is why the neck could not be
+    measured, where measuring it raised: the neck is then None, and every other figure
+    is what it is without a neck."""
 
     stretch: Stretch
     ohms: float | None = None
