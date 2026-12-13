@@ -26,7 +26,7 @@ from pkidl.intent import Path, Rules, Stretch, path, rules
 from pkidl.paths import Measured, Reading, needed, widths
 from pkidl.project import NetClass
 from pkidl.routing import Job, Run
-from pkidl.sexpr import dumps, find_all, parse
+from pkidl.sexpr import Node, dumps, find_all, parse
 from pkidl.units import Length, Rise
 
 HERE = "test_pkidl_paths.py"
@@ -1608,6 +1608,55 @@ def test_kicad_is_held_to_the_width_of_each_class_as_the_least(board, tmp_path):
     )
     assert sorted(f.name for f in (tmp_path / "out").iterdir()) == [
         "carrier.kicad_dru", "carrier.kicad_pcb", "carrier.kicad_pro"]  # fmt: skip
+
+
+def test_a_board_routed_with_its_paths_first_holds_the_path_to_its_width_and_not_the_net(
+    board, tmp_path
+):
+    """What is laid for the path is in a group KiCad is held to the width of. The branch
+    to Q1 on the same net is as wide as any other track, in no group and in no class."""
+    board.path(board["J1"], "IN", board["J2"], current=2 * A)
+    wide = Wire("IN", F, 0.926, [(110.0, 60.0), (160.0, 60.0), (210.0, 60.0)])
+    branch = Wire("IN", F, 0.5, [(110.0, 60.0), (110.0, 80.0), (118.0, 80.0)])
+
+    @dataclass
+    class Stages(Scripted):
+        def route(self, job: Job, outdir: File, name: str, stage: str = "") -> Run:
+            super().route(job, outdir, name, stage)
+            return {"path": Run((wide,), (), 0), "path-rest": Run((wide, branch), (), 0)}.get(
+                stage, Run((), (), 3))  # fmt: skip
+
+    built = board.build(tmp_path / "out", router=(router := Stages()))
+    assert [stage for stage, *_ in router.asked] == ["power", "", "path", "path-rest"]
+    assert built.routed is not None and built.project is not None
+    assert built.routed.first == (("IN", 0.926),) and built.routed.unmade == 0
+    written = parse(built.board.read_text())
+
+    def said(node: Node, key: str) -> list:
+        (found,) = find_all(node, key)
+        return found[1:]
+
+    ids: dict[str, list[str]] = {}
+    for s in find_all(written, "segment"):
+        ids.setdefault(str(said(s, "width")[0]), []).append(str(said(s, "uuid")[0]))
+    assert {width: len(of) for width, of in ids.items()} == {"0.926": 2, "0.5": 2}
+    (group,) = find_all(written, "group")
+    assert group[1] == "0.926 mm path" and said(group, "members") == sorted(ids["0.926"])
+    assert _classes(built.project) == ([("Default", 0.5, 0.2)], [])
+    assert (
+        built.project.with_suffix(".kicad_dru").read_text()
+        == """(version 1)
+
+# a path's 2 A needs 0.926 mm to warm by no more than 10 °C in 0.035 mm copper
+(rule "0.926 mm path"
+  (severity error)
+  (condition "A.memberOfGroup('0.926 mm path')")
+  (constraint track_width (min 0.926mm)))
+"""
+    )
+    # The same board twice is the same bytes, the group among them.
+    again = board.build(tmp_path / "twice", router=Stages())
+    assert again.board.read_bytes() == built.board.read_bytes()
 
 
 def test_a_board_that_is_not_routed_has_its_wider_nets_in_the_project_all_the_same(tmp_path):

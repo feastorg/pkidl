@@ -29,6 +29,13 @@ is lost to the next such build. A board with no such net has the one class, and 
 build writes no such file and leaves that path alone: it is not opened, and a file
 an earlier build left there stays, holding to a class no net is in.
 
+A board with such nets that is left with connections unmade is routed again with the
+paths laid first and alone, and the branches of their nets no wider than any other track
+(``pkidl.routing.path_first``). Where that leaves fewer unmade it is the board, and
+``Routed.again`` says so. Its nets are then all in the one class: the tracks as wide as a
+path are in a group named for the width (``0.562 mm path``), and the rules file holds
+KiCad to the width of the group. A track drawn again by hand is in no group.
+
 A router is given the box around the board's outline. The placement keeps parts inside
 the outline as it is drawn; the routing does not yet.
 """
@@ -51,10 +58,11 @@ from pkidl.intent import Path as Said
 from pkidl.kicad import kicad_command, unconnected
 from pkidl.paths import carried, measured, widths
 from pkidl.placement import Solution
-from pkidl.project import NetClass, width_rules, write_project, write_rules
+from pkidl.project import DruRule, NetClass, width_rules, write_project, write_rules
 from pkidl.route import Freerouting
-from pkidl.routing import Job, Routed, Router, lay, poured, relieved
-from pkidl.sexpr import Node, find, num
+from pkidl.routing import Job, Routed, Router, lay, path_first, poured, relieved
+from pkidl.sexpr import Node, Sym, find, num
+from pkidl.units import Length
 
 if TYPE_CHECKING:
     from pkidl.board import Board
@@ -148,6 +156,26 @@ def kept_out(
     return tuple(said)
 
 
+def _grouped(board: Board, wide: Mapping[str, float]) -> set[str]:
+    """Put each track of *board* that is as wide as its net's path (*wide*, in millimetres
+    by net) in a group with the others of that width, ``0.926 mm path``, and say which
+    widths there are, as ``0.926 mm``."""
+    groups: dict[str, list[str]] = {}
+    for item in board.items:
+        if str(item[0]) != "segment":
+            continue
+        net, width, uid = find(item, "net"), find(item, "width"), find(item, "uuid")
+        assert net is not None and width is not None and uid is not None
+        path = wide.get(str(net[-1]))
+        if path is not None and float(str(width[1])) >= path - 1e-6:
+            groups.setdefault(str(Length(round(path * 1_000_000))), []).append(str(uid[1]))
+    for width, ids in groups.items():
+        name = f"{width} path"
+        board.items.append([Sym("group"), name, [Sym("uuid"), board._uuid("group", name)],
+                            [Sym("members"), *sorted(ids)]])  # fmt: skip
+    return set(groups)
+
+
 def build(board: Board, outdir: Path, name: str, router: Router | None = None) -> Built:
     """Write *board*'s KiCad files into *outdir* as ``<name>.kicad_pcb`` and
     ``<name>.kicad_pro``, with what the router read and wrote beside them. *router*
@@ -198,6 +226,7 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
 
     outdir.mkdir(parents=True, exist_ok=True)
     project = routed = None
+    grouped: set[str] = set()
     if rules is not None:
         classes = [NetClass("Default", rules.clearance.mm, rules.track.mm)]
         # A net a path makes wider is in a class of its width, named for the width.
@@ -295,7 +324,13 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 # routed board shows it still is.
                 planes=prefill(unrouted, *fill_as),
             )
-            routed = poured(router or Freerouting(), job, outdir, name, cut, refill)
+            router = router or Freerouting()
+            routed = poured(router, job, outdir, name, cut, refill)
+            ends: dict[str, set[str]] = {}
+            for stretch in (s for path in paths for s in path.stretches(board.circuit)[0]):
+                ends.setdefault(stretch.net.name, set()).update(
+                    str(pin) for end in stretch.ends for pin in end)  # fmt: skip
+            routed = path_first(router, job, outdir, name, ends, cut, refill, routed)
             if judged:
                 # The board to be written: as routed with its pours where that run
                 # stood, which the check passed, with any pad a join took off its pour
@@ -314,6 +349,11 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                                   lambda: spare(laid(wires, vias).items))  # fmt: skip
                 built.items = unjoin(built.items, off)
             lay(built, routed)
+            if routed.first:
+                # The paths are wide and the rest of their nets is not: no class of a net
+                # says so. KiCad is held to the width of the tracks in a group.
+                classes, members = classes[:1], {}
+                grouped = _grouped(built, dict(routed.first))
             areas = [(spoken, layer, box) for spoken, (layer, box)
                      in zip(called, keepouts, strict=True)]  # fmt: skip
             routed = replace(routed, judge=judged[-1] if judged else "",
@@ -324,4 +364,9 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
         if members:
             # A class's width is what KiCad draws a track at, and no minimum: this is.
             write_rules(outdir / f"{name}.kicad_dru", width_rules(classes[1:], "error", why))
+        elif grouped:
+            write_rules(outdir / f"{name}.kicad_dru", [
+                DruRule(f"{wide} path", "track_width", why[wide][0],
+                        f"A.memberOfGroup('{wide} path')", "error", why[wide][1])
+                for wide in why if wide in grouped])  # fmt: skip
     return Built(built.write(outdir / f"{name}.kicad_pcb"), project, solution, routed)

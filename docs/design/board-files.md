@@ -793,6 +793,12 @@ gives a width for any current, 45.7 m of it for 1000 A, and what it gives for a
 current beyond that data is the fit's and nobody's measurement. A current, a rise or
 a thickness that is not more than nothing is refused.
 
+- **The whole net, or the path alone.** The net is laid at the width, branches and all. A
+  branch to a fine-pitch part may not fit so. A board left with connections unmade is
+  routed again with each path laid first, between its own ends, and everything else round
+  it at `rules(track=)`, and that is the board where it leaves fewer unmade
+  (`docs/design/path-widths.md`). The path's tracks are then a KiCad group the rules file
+  holds to the width, in place of a class.
 - **Never narrower than a track.** A net whose current needs no more than
   `rules(track=)` is laid at that, in the Default class, as a net no path goes
   through is.

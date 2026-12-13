@@ -9,6 +9,13 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- A board a `path` makes tracks wider on, and whose routing leaves connections unmade, is
+  routed again with its paths first: each between its own ends alone, at its width, and
+  the rest round it, the branches of the same nets at `rules(track=)`. It is the board
+  where fewer connections are left unmade, and `Routed.again` says which it was.
+  `Routed.unmade` counts them. The tracks as wide as a path are then a KiCad group,
+  `0.926 mm path`, that `<name>.kicad_dru` holds to the width. A board routed whole is
+  the same files as before. (#104)
 - A stop of a `path` may be a pin, `path(jack, u1.pin("IN"), u1.pin("LX"), coil, ...)`,
   or pins in a list, and is then that pin alone. Two stops in a row that are pins of one
   part are the way through it. A part named whole is every pin it has on the net, as it
