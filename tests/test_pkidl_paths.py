@@ -17,7 +17,7 @@ import pytest
 
 import pkidl
 from pkidl import A, Board, Edge, degC, mA, mm
-from pkidl.build import BuildError
+from pkidl.build import WRITTEN, BuildError
 from pkidl.circuit import Circuit
 from pkidl.dsn import Via, Wire
 from pkidl.footprint import footprint_path, pad_xy
@@ -1810,7 +1810,8 @@ def test_kicad_is_held_to_the_width_of_each_class_as_the_least(board, tmp_path):
     assert built.project is not None
     assert (
         built.project.with_suffix(".kicad_dru").read_text()
-        == """(version 1)
+        == f"""(version 1)
+# {WRITTEN}
 
 # a path's 2 A needs 0.926 mm to warm by no more than 10 °C in 0.035 mm copper
 (rule "0.926 mm width"
@@ -1864,7 +1865,8 @@ def test_a_board_routed_with_its_paths_first_holds_the_path_to_its_width_and_not
     assert _classes(built.project) == ([("Default", 0.5, 0.2)], [])
     assert (
         built.project.with_suffix(".kicad_dru").read_text()
-        == """(version 1)
+        == f"""(version 1)
+# {WRITTEN}
 
 # a path's 2 A needs 0.926 mm to warm by no more than 10 °C in 0.035 mm copper
 (rule "0.926 mm path"
@@ -2002,25 +2004,33 @@ def test_a_rule_says_the_most_a_path_carries_on_a_net_of_its_class(tmp_path):
         [{"netclass": "0.926 mm", "pattern": "IN"}, {"netclass": "0.926 mm", "pattern": "OUT"}],
     )
     said = built.project.with_suffix(".kicad_dru").read_text().splitlines()
-    assert said[2:4] == [
+    assert said[3:5] == [
         "# a path's 4 A needs 0.926 mm to warm by no more than 20 °C in 0.07 mm copper",
         '(rule "0.926 mm width"',
     ]
 
 
-def test_a_board_with_no_wider_net_leaves_what_is_at_the_path_of_its_rules_file_alone(tmp_path):
+def test_a_board_with_no_wider_net_deletes_the_rules_file_an_earlier_build_wrote(tmp_path):
     out = tmp_path / "out"
     wide = carrier(tmp_path / "wide")
     wide.path(wide["J1"], "IN", wide["J2"], current=2 * A)
     wide.build(out, name="carrier", router=Scripted(Run((STRAIGHT,), (), 0)))
-    left = (out / "carrier.kicad_dru").read_bytes()
-    assert b'(rule "0.926 mm width"' in left
-    # The same board with the path taken out of its board file, built where it was:
-    # the file the earlier build wrote stays, with a class no net is in now.
+    assert b'(rule "0.926 mm width"' in (out / "carrier.kicad_dru").read_bytes()
+    # The same board with the path taken out of its board file, built where it was.
     built = carrier(tmp_path / "plain").build(out, name="carrier",
                                               router=Scripted(Run((STRAIGHT,), (), 0)))  # fmt: skip
-    assert (out / "carrier.kicad_dru").read_bytes() == left
+    assert not (out / "carrier.kicad_dru").exists()
     assert built.project is not None and _classes(built.project) == ([("Default", 0.5, 0.2)], [])
+
+
+def test_a_build_writes_its_rules_file_again_over_the_one_it_wrote(board, tmp_path):
+    out = tmp_path / "out"
+    board.path(board["J1"], "IN", board["J2"], current=2 * A)
+    for _ in range(2):
+        board.build(out, name="carrier", router=Scripted(Run((STRAIGHT,), (), 0)))
+    said = (out / "carrier.kicad_dru").read_text().splitlines()
+    assert said[:2] == ["(version 1)", f"# {WRITTEN}"]
+    assert said.count('(rule "0.926 mm width"') == 1
 
 
 @pytest.mark.parametrize("routed", [True, False])
@@ -2043,16 +2053,36 @@ def test_a_board_with_no_wider_net_is_built_whatever_is_at_the_path_of_its_rules
         "carrier.kicad_dru", "carrier.kicad_pcb", "carrier.kicad_pro"]  # fmt: skip
 
 
-def test_a_board_with_a_wider_net_writes_its_rules_file_over_what_is_at_its_path(board, tmp_path):
+def test_a_board_with_a_wider_net_is_not_built_over_a_rules_file_no_build_wrote(board, tmp_path):
     out = tmp_path / "out"
     out.mkdir()
-    (out / "carrier.kicad_dru").write_bytes(
-        '(version 1)\n# 5 \xb0C\n(rule "mine"\n)\n'.encode("latin-1")
-    )
+    own = '(version 1)\n# 5 \xb0C\n(rule "mine"\n)\n'.encode("latin-1")
+    (out / "carrier.kicad_dru").write_bytes(own)
     board.path(board["J1"], "IN", board["J2"], current=2 * A)
-    board.build(out, name="carrier", router=Scripted(Run((STRAIGHT,), (), 0)))
-    wrote = (out / "carrier.kicad_dru").read_text()
-    assert '(rule "0.926 mm width"' in wrote and "mine" not in wrote
+    with pytest.raises(BuildError) as raised:
+        board.build(out, name="carrier", router=Scripted(Run((STRAIGHT,), (), 0)))
+    assert raised.value.problems == (
+        f"{out / 'carrier.kicad_dru'} is not a rules file a build wrote, and this board's "
+        "build writes one there: move it out of the way",
+    )
+    assert (out / "carrier.kicad_dru").read_bytes() == own
+    assert [f.name for f in out.iterdir()] == ["carrier.kicad_dru"]
+
+
+@pytest.mark.parametrize("wide", [True, False])
+def test_a_rules_file_that_is_a_link_is_neither_written_through_nor_deleted(board, tmp_path, wide):
+    out, kept = tmp_path / "out", tmp_path / "kept.kicad_dru"
+    out.mkdir()
+    kept.write_text(f"(version 1)\n# {WRITTEN}\n")
+    (out / "carrier.kicad_dru").symlink_to(kept)
+    if wide:
+        board.path(board["J1"], "IN", board["J2"], current=2 * A)
+        with pytest.raises(BuildError, match="is not a rules file a build wrote"):
+            board.build(out, name="carrier", router=Scripted(Run((STRAIGHT,), (), 0)))
+    else:
+        board.build(out, name="carrier", router=Scripted(Run((STRAIGHT,), (), 0)))
+    assert (out / "carrier.kicad_dru").is_symlink()
+    assert kept.read_text() == f"(version 1)\n# {WRITTEN}\n"
 
 
 def test_a_reading_that_could_not_be_measured_has_its_current_and_what_that_needs(

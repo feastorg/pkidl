@@ -76,9 +76,7 @@ Unreleased. History before this file was reconstructed from the git log.
   written only where there is such a class, makes each class's width the least KiCad's
   DRC allows a track of it, as an error, with the reason above each rule (`a path's
   1.5 A needs 0.562 mm to warm by no more than 10 °C in 0.035 mm copper`). The file
-  is written whole over whatever is at its path, so a rule of one's own put there is
-  lost to the next such build; a build of a board with no wider net leaves that path
-  alone, and a file an earlier build left there stays. Each `Reading` has its path's current and
+  is the build's, by a line in it (see Changed). Each `Reading` has its path's current and
   what that needs (`Reading.needs`), and says `0.5 mm at its narrowest where 1.5 A
   needs 0.562 mm` where the copper on the way is narrower; nothing fails for it. A
   board with no `path`, or none whose current needs more than `rules(track=)`, is
@@ -420,6 +418,15 @@ Unreleased. History before this file was reconstructed from the git log.
   stays a separate project. (#2)
 
 ### Changed
+
+- A build owns `<name>.kicad_dru`. The file it writes has a line under its version,
+  `# pkidl's build of this board writes this file, and deletes it when no rule is
+  left` (`pkidl.build.WRITTEN`), and a build of a board with no rule to write deletes
+  a file with that line where it left one before: that file held to a class no net
+  was in, and KiCad said nothing of it. A board with a rule to write is not built over
+  a file without that line, or a link, where a build wrote it over before and the
+  rules in it were lost: `BuildError` says to move it. A file a build wrote before
+  this has no such line, and is refused as well. `write_rules` takes a `note=`. (#104)
 
 - A net in a class is in it alone, whatever its name. `write_project` wrote each
   member's name as its `netclass_patterns` entry, and KiCad reads an entry as a

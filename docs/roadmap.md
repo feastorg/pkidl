@@ -351,9 +351,8 @@ the width is for heat, and a drop wants a shorter way or a pour, which nothing h
 gives it. Not yet: a track let narrow into a pad, checking a drop against a budget
 and sizing for one, saying which copper two currents may share, sizing a pour or
 measuring its resistance, a via sized for the current of its net or counted in a
-reading, where the fit stops holding for a large current, the rules file a build
-leaves when a board stops having a wider net, a rule of one's own beside a build's,
-and inner layers.
+reading, where the fit stops holding for a large current, a rule of one's own beside
+a build's, and inner layers.
 
 **2026-12-13: the neck of a stretch is measured through all its copper.** Each
 reading has the least total width of copper there is to cut to part the two ends of

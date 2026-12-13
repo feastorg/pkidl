@@ -37,6 +37,11 @@ def test_rules_file_format(tmp_path):
     )
 
 
+def test_rules_file_says_its_note_under_its_version(tmp_path):
+    path = write_rules(tmp_path / "b.kicad_dru", [DruRule("w", "track_width", 0.5)], note="ours")
+    assert path.read_text().splitlines()[:3] == ["(version 1)", "# ours", ""]
+
+
 # A net's name, the pattern it is written as, and names the name itself takes when it
 # is read as a pattern: each as KiCad 10.0.8's DRC had it, 2026-11-20.
 NAMED = [
