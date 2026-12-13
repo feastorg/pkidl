@@ -64,7 +64,7 @@ Under thirty lines, blank ones counted; no coordinates except the outline's (fro
 | `keepout(area, copper=True)` | an area kept clear | yes: placement keeps other parts out of it and says where it is, the build draws it as a rule area on each face it holds on, and the router is told to keep out of it |
 | `keepout(board.fixed(name), copper=True)` | no copper under something fixed on the board | yes: the box round the thing's outline, on its face or on both, drawn as a rule area and told to the router; pads are let be, and a track or via the routed board has in it is in the build's result |
 | `apart(parts, board.fixed(name), 5 * mm)` | parts kept a distance from something fixed | yes: a place that is looked for keeps it, and a place that is given and breaks it is a problem |
-| `path(jack, switch, regulator, current=1 * A)` | the way a current goes through the board, and how much of it | sized by heating, and measured: each stretch between two stops is one net, whose tracks are as wide as the current needs where that is wider than `rules(track=)`, and the build's result has what its tracks come to on the routed board |
+| `path(jack, switch, regulator, current=1 * A)` | the way a current goes through the board, and how much of it | sized by heating, and measured: each stretch between two stops is one net, whose tracks are as wide as the current needs where that is wider than `rules(track=)`, and the build's result has what its tracks come to on the routed board, and the neck of the stretch through all its copper, pours among it |
 | `u1.pin_on(net)`, `r.signal_net` | pins and nets as objects; "the net that isn't a rail" | yes, with `board.rails(...)` declared first |
 | `place(near=, within=)` | proximity placement | yes: the nearest clear place, looked for in 0.1 mm steps |
 | `3 * mm`, `0.1 * inch` | lengths with their unit | yes (`pkidl.units`); the calls that draw copper directly still take millimetres as numbers |
@@ -738,11 +738,12 @@ What is measured, and what is assumed:
 - **Length and narrowest width** are of the way of least resistance between the ends.
 - **The drop** is the resistance times the path's current. For parts side by side the
   whole current is taken through the stretch, their pads being one end.
-- **A pour is not measured, and neither is what it reaches.** Ends that no track
-  joins have no figure and read `not joined by track`, with `GND has a pour, which is
-  not measured` where the net has a pour anywhere on the board: the pour may join
-  them, and that is not looked at. Where tracks join the ends and the net has a pour
-  as well, the figure is given as `at most`, which it is whatever the pour reaches.
+- **The resistance of a pour is not measured.** Ends that no track joins have no
+  figure in ohms and read `not joined by track`, with `GND has a pour, whose
+  resistance is not measured` where the net has a pour. Where tracks join the ends
+  and the net has a pour as well, the figure is given as `at most`, which it is
+  whatever the pour carries. What a pour is measured for is the neck of the stretch
+  ("the neck of a stretch", below).
 - **A figure is printed to three figures**, written out with no exponent: in mΩ and
   mV where that is under a thousand of them, in Ω and V where that is, and in kΩ and kV
   otherwise.
@@ -900,13 +901,94 @@ over width, and the width a current needs for heat does not shorten its path: a 
 that matters wants a shorter way, a wider track than heat asks, or a pour, and
 nothing here chooses one.
 
+**The neck of a stretch** (2026-12-13) is the least total width of copper there is to
+cut to part its two ends, through all the copper of its net on every layer: tracks,
+arcs, pads, vias, and its pours as they fill (`pkidl.neck`). It is measured and nothing
+is changed for it. It is a cut, and not the narrowest passage: a pin in a pour on the
+four 0.5 mm spokes of its relief has a neck of 2 mm, the current dividing among them,
+and two tracks side by side between the same two places are the sum of their widths.
+Where one chain of tracks is all that joins the ends it is the narrowest of them,
+which the reading says already, and the reading is as it was.
+
+```
+GND, J1 to J2: not joined by track; GND has a pour, whose resistance is not measured; a neck of 2 mm in 4 pieces, the widest 0.5 mm of the relief of J1.2 at (109.17, 64.83) on B.Cu, on pkidl's model of the fill
+LOAD, [R1, R2] to J4: 31 mm of track, 0.5 mm at its narrowest where 2 A needs 0.926 mm, 15.2 mΩ, 30.5 mV; a neck of 1 mm in 2 pieces, the widest 0.5 mm of track at (191.5, 78) on F.Cu
+```
+
+- **A reading has it.** `Reading.neck` is the width, nothing wide where no copper
+  joins the ends and None where the ends are one piece of copper. `Reading.across` is
+  each piece of copper the cut goes across (`pkidl.neck.Piece`), the widest first:
+  how wide it is there, the middle of the cut across it in board millimetres, its
+  layer, and what it is of, `track`, `pour`, `the relief of J1.2`, `the copper round
+  J1.2`, `the barrel of J1.2` or `the barrel of a via`. `Reading.filled` is what the
+  pours were measured on. The reading says the neck, how many pieces it is in, and the
+  widest of them with where it is, so that it can be found on the board. A neck whose
+  measuring raises is `Reading.neck_failed`, what was raised, and reads `; its neck
+  could not be measured: ...` after figures that are what they are without a neck.
+- **It is held to nothing.** What a track needs for a current (`needed`) is of a long
+  track of an outer layer with no plane near. A neck is often a millimetre long, between
+  a pad and a pour, and how warm it runs goes with its length and with what it joins.
+  Nothing here reckons what a short neck may carry, so a neck is said and not set
+  against a width.
+- **The pads of the two ends are each one piece that no cut goes through.** A cut may
+  fall round them, across the copper that meets them: for a pad on a relief that is its
+  spokes, and for a pad joined all round it is all round its edge. Ends whose copper
+  touches have no neck. **Every other pad, and every via, is copper** a cut can go
+  across: a pad that bridges a slot in a pour is as wide as the pad is across.
+- **A plated hole is its barrel.** A via, and a pad with a hole, has its copper on every
+  layer of the net's, with its hole in it. The barrel joins the layers, and a cut can go
+  round it on each layer at the edge of the hole: pi times the drill, the barrel's
+  plating round, as drawn. Tracks 3 mm wide through one via with a hole 0.4 mm across
+  have a neck of 1.256 mm, `of the barrel of a via`. How thick the plating is is not
+  known, and a barrel is taken to be as thick as the copper of a face.
+- **Which fill.** A zone the board has KiCad's fill of, as a board KiCad refilled and
+  saved has, is measured on that fill. A zone with none, as on the board a build has
+  just written, is measured on pkidl's model of how KiCad fills it (`pkidl.fill`),
+  each piece cut back round each pad that has a relief and the spokes that have their
+  copper put in. The reading says which: `on KiCad's fill` or `on pkidl's model of
+  the fill`. `just corpus` scores a built board on KiCad's refill of it, and the
+  scorecard has each path measured on that.
+- **It is never narrower than is said.** The copper of a layer, less the pads of the
+  ends and the holes, is cut into triangles whose corners are all on its edge, and the
+  least cut along their sides is found as the most that flows from one end to the
+  other. A side is a chord the copper has, so what is found is a cut that can be made.
+  For it to be the least there is, the chords a least cut is of are put in as sides,
+  the cut found is pulled tight, and the narrowest cut of every round is kept. On
+  shapes whose neck is known, strips at any angle, strips with a hole, an hourglass,
+  pads on spokes, a slotted plane, a plane with holes in rows, chains of track, two
+  layers through a via, and strips with holes scattered in them against the shortest
+  way through the holes, turned and moved off any grid, it is the neck to within 0.1
+  µm (`tests/test_pkidl_neck.py`).
+- **It can be said wider than it is where the least cut bends round a lump.** Among
+  pads that no cut goes through, scattered with holes in a strip and each reckoned
+  exactly, the least cut may go by the corner of one that the cut found does not go by.
+  Of 2000 such strips, 9 are said wider than they are by more than 2.3 % and 3 by more
+  than 5 %, the most 5.9 %, and none is said narrower. On a board the lumps are the two
+  ends' pads and the holes, and every other pad is copper.
+- **What it assumes.** A pad's copper is the box, oval or circle of its size, and an arc
+  of track is its middle line in pieces no more than a tenth of a micrometre off it. A
+  track that stops short of a pad with its round end over it is `not joined by track`,
+  its middle line staying off the pad, and has a neck, its copper touching: both are
+  said.
+
+On the bench supply (2026-11-21, the build of that board alone, its pours checked by
+pkidl's model) each of the eleven stretches of its five paths is one chain of tracks,
+and its neck is its narrowest track: nine of 0.562 mm and two of 0.5 mm, each one
+piece, of track. On the two vendor boards, as built and refilled by KiCad 10.0.8
+(2026-12-13): BB-PWR-8009's 1.5 A ground return has a neck of 1.339 mm, three spokes of
+the relief of P2.2, and the Soft Power Switch Mk2's 2 A return one of 0.507 mm, its
+track. An earlier layout of the Mk2, that left its return to its pours, has one of
+0.2 mm, of track, where the board as routed had been taken to be whole.
+
 Not yet: a track let narrow into a pad it does not fit, a drop checked against one
 that is allowed and copper sized for it, which copper two currents may share, a pour
-measured or sized, where the fit stops holding for a large current, and inner layers.
+sized or its resistance measured, where the fit stops holding for a large current,
+what a current needs of a pour or of an inner layer, and inner layers.
 Nor a via: every class has the one via, 0.8 mm with a 0.4 mm hole, so a via on a net
 sized for its current is not sized for it, and a reading counts a via as no
 resistance and leaves it out of the narrowest width. At some current the barrel of a
-via is the neck of its net, and nothing here measures it. Nor the rules file a build
+via is the neck of its net: the neck measures it as pi times its hole, and nothing
+sizes it. Nor the rules file a build
 leaves when a board stops having a wider net, which stays; nor a rule of one's own
 beside a build's, which the next build writes over.
 
@@ -1626,6 +1708,7 @@ one, and a stretch narrower than its current needs is said and fails nothing. A 
 among its stops is a net's name, so a part is given as a handle. Parts side by side are
 one end of a stretch, and the whole current is taken through it: no branch is counted by
 itself.
+
 
 ## T3: `usb2serial-CH340G_USB2TTL-CH340G`
 
