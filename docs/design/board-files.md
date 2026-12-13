@@ -987,11 +987,10 @@ Not yet: a track let narrow into a pad it does not fit, a drop checked against o
 that is allowed and copper sized for it, which copper two currents may share, a pour
 sized or its resistance measured, where the fit stops holding for a large current,
 what a current needs of a pour or of an inner layer, and inner layers.
-Nor a via: every class has the one via, 0.8 mm with a 0.4 mm hole, so a via on a net
-sized for its current is not sized for it, and a reading counts a via as no
-resistance and leaves it out of the narrowest width. At some current the barrel of a
-via is the neck of its net: the neck measures it as pi times its hole, and nothing
-sizes it. Nor a rule of one's own beside a build's: a build is not made over it, and
+Nor a via sized: every class has the one via, 0.8 mm with a 0.4 mm hole, so a via on
+a net sized for its current is not sized for it. A reading counts its barrel as a
+resistance and says where it has less copper across than a track for the current
+needs, and the neck goes round it at pi times its hole (`docs/design/via-sizing.md`). Nor a rule of one's own beside a build's: a build is not made over it, and
 nothing merges the two.
 
 **As built, the outline and the holes:** a part lies inside the board's outline as it

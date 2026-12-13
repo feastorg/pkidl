@@ -19,8 +19,14 @@ a current that all of them share, and is less than the one for the pin it goes t
 that is farther than another. Its resistance is that of the net's tracks between them,
 as a network: a track of length L and width w is ρ·L/(w·t), with ρ of copper at 20 °C
 and t the thickness the board's ``rules`` give its copper, and tracks in parallel count
-as in parallel. A via joins its two layers and a pad everything joined to it, each with
-no resistance of its own.
+as in parallel. A pad joins everything joined to it with no resistance of its own. A
+via joins its two layers through its barrel, a resistance of ρ·L/(π·(d + t)·t), with L
+the board's thickness, d its hole and t the thickness ``rules(plating=)`` gives its
+plating: the copper across the barrel as KiCad's via calculator has it. A reading has
+the via on the way of least resistance with the least copper across (``Reading.via``),
+and says where that is less than the copper across a track the path's current needs,
+which IPC-2152 asks of a via; nothing is changed for it. A barrel is no length of track
+and not in the narrowest width.
 
 A track is where its middle line is, and is as long as that line; one no longer than a
 tenth of a micrometre is no copper. Two points of a layer are one place where they are
@@ -81,7 +87,7 @@ from __future__ import annotations
 import heapq
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
@@ -93,7 +99,7 @@ from shapely.ops import nearest_points
 from pkidl.circuit import Circuit
 from pkidl.fill import _layers, _net, _num, _on, _pours, _xy
 from pkidl.footprint import pad_at
-from pkidl.intent import Path, Rules, Stretch
+from pkidl.intent import PLATING, Path, Rules, Stretch
 from pkidl.neck import Necks, Piece
 from pkidl.sexpr import Node
 from pkidl.units import Current, Length, Rise, mil
@@ -104,6 +110,24 @@ _NEAR = 1e-6  # millimetres: a point this near copper is within it
 # copper. A router's file is in tenths of a micrometre, and two points of it one tenth
 # apart are that far apart here to within the arithmetic, which the picometre is for.
 _SAME = 1e-4 + 1e-9
+THICK = Length(1_600_000)  # how thick a board is where nothing says, as pkidl's boards are
+
+
+@dataclass(frozen=True)
+class Barrel:
+    """A via's barrel: where the via is, its hole, and the copper across the barrel in
+    square millimetres (``rules(plating=)``). *needs* is the copper across a track
+    that a path's current needs, the width it needs times the copper's thickness:
+    IPC-2152 asks at least that of a via."""
+
+    at: tuple[Length, Length]
+    hole: Length
+    area: float
+    needs: float | None = None
+
+    def __str__(self) -> str:
+        x, y = (round(v.mm, 3) for v in self.at)
+        return f"the via at ({x:g}, {y:g}), its hole {self.hole}, has {self.area:.3g} mm² across"
 
 
 @dataclass(frozen=True)
@@ -143,6 +167,7 @@ class Reading:
     across: tuple[Piece, ...] = ()
     filled: str = ""
     neck_failed: str = ""
+    via: Barrel | None = None
 
     def __str__(self) -> str:
         net = self.stretch.net
@@ -157,7 +182,8 @@ class Reading:
             return f"{self.stretch}: not joined by track{pour}{self._necked()}"
         figures = f"{_figure(self.ohms, 'Ω')}, {_figure(self.volts, 'V')}"
         if self.narrowest is None:
-            return (f"{self.stretch}: joined at one place, with no track between: {figures}"
+            how = "through the barrel of a via" if self.via else "at one place"
+            return (f"{self.stretch}: joined {how}, with no track between: {figures}"
                     f"{self._necked()}")  # fmt: skip
         most, pour = "", ""
         if self.poured:
@@ -173,8 +199,16 @@ class Reading:
             if (on := [p.number for end in self.stretch.ends for p in end if p.part == part])
         )
         return (f"{self.stretch}: {round(self.length.mm, 1):g} mm of track, {self.narrowest} "
-                f"at its narrowest{short}, {most}{figures}{pour}"
+                f"at its narrowest{short}, {most}{figures}{pour}{self._through()}"
                 f"{'' if said else self._necked()}{several}")  # fmt: skip
+
+    def _through(self) -> str:
+        """What is said of the via with the least copper on the way: nothing where there
+        is none, or where it has as much as a track for the current needs."""
+        via = self.via
+        if via is None or via.needs is None or via.area >= via.needs:
+            return ""
+        return f"; {via} where {self.current} needs {via.needs:.3g} mm²"
 
     def _necked(self) -> str:
         """What is said of its neck, after the rest: nothing where it has none."""
@@ -308,12 +342,14 @@ def _plain(shown: float) -> str:
 class _Tracks:
     """The tracks of one net as resistors: each piece of track between two places
     something joins it, as (node, node, length, width) in millimetres; which node each
-    pad is, by its name, a name once for each pad that has it; and the node a node is
-    one with."""
+    pad is, by its name, a name once for each pad that has it; the node a node is one
+    with; and the barrel of each via, as its node on the front, its node on the back,
+    where it is and its hole, in millimetres."""
 
     pieces: list[tuple[int, int, float, float]]
     pads: dict[str, list[int]]
     group: list[int]
+    barrels: list[tuple[int, int, float, float, float]] = field(default_factory=list)
 
     def root(self, i: int) -> int:
         while self.group[i] != i:
@@ -332,12 +368,24 @@ def _tracks(items: list[Node], net: str) -> _Tracks:
     found = _Tracks([], {}, group)
     for i in of:
         found.pads.setdefault(nodes[i][0], []).append(i)
+    # A via is a node on each face, and its barrel joins the two.
+    back: dict[int, int] = {}
+    drilled = [item for item in items if str(item[0]) == "via" and _net(item) == net]
+    for i, item in zip(sorted(vias), drilled, strict=True):
+        back[i] = len(group)
+        group.append(len(group))
+        found.barrels.append((i, back[i], *_xy(item, "at"), _num(item, "drill")))
+
+    def face(i: int, layer: str) -> int:
+        """The node of pad or via *i* on *layer*."""
+        return back.get(i, i) if layer == "B.Cu" else i
+
     # Each pad and via: its node, its own place and its copper on each layer.
     lumps = [(i, SPoint(pad_at(*of[i])) if i in of else next(iter(nodes[i][1].values())).centroid,
               nodes[i][1]) for i in sorted({*of, *vias})]  # fmt: skip
     # Two of them are joined where their copper touches on a layer both have.
     for layer in sorted({layer for _, _, copper in lumps for layer in copper}):
-        there = [(i, copper[layer]) for i, _, copper in lumps if layer in copper]
+        there = [(face(i, layer), copper[layer]) for i, _, copper in lumps if layer in copper]
         shapes = np.array([shape for _, shape in there])
         for n, (i, shape) in enumerate(there):
             for m in np.flatnonzero(shapely.distance(shapes[n + 1 :], shape) <= _NEAR):
@@ -476,35 +524,44 @@ def _tracks(items: list[Node], net: str) -> _Tracks:
             for m in np.flatnonzero(within):
                 if (h := head(was[m])) not in nearest or off[m] < off[nearest[h]]:
                     nearest[h] = int(m)
-            joins += [(marks[m][0], i) for m in nearest.values()]
+            joins += [(marks[m][0], face(i, layer)) for m in nearest.values()]
     for one, two in joins:
         found.join(one, two)
     return found
 
 
 def _between(
-    tracks: _Tracks, one: Sequence[int], two: Sequence[int], thick: float
-) -> tuple[float, float, float] | None:
+    tracks: _Tracks, one: Sequence[int], two: Sequence[int], thick: float,
+    through: float = 1.6, plating: float = PLATING.mm,
+) -> tuple[float, float, float, int | None] | None:  # fmt: skip
     """What the tracks are between two ends, each the nodes of its pads taken as one
     point: the resistance in ohms with copper *thick* millimetres thick, and the
-    length and the narrowest width, in millimetres, of the way of least resistance.
-    Nothing of each where the ends are one piece of copper with no track between
-    them. None where the tracks do not join them."""
+    length and the narrowest width, in millimetres, of the way of least resistance,
+    and which of the barrels on that way has the least copper across (``_barrel``),
+    None where it goes through none. A barrel is *through* millimetres long, the
+    board's thickness, plated *plating* thick. Nothing of each where the ends are one
+    piece of copper with no track or barrel between them. None where the tracks do
+    not join them."""
     first, last = -1, -2  # the two ends, each as one node
     if {tracks.root(i) for i in one} & {tracks.root(i) for i in two}:
-        return 0.0, 0.0, 0.0
+        return 0.0, 0.0, 0.0, None
     ends = {tracks.root(i): first for i in one} | {tracks.root(i): last for i in two}
-    # Each resistor as (node, node, ohms, length, narrowest width), and at each node
-    # the resistors that end there.
-    ways: dict[int, tuple[int, int, float, float, float]] = {}
+    # Each resistor as (node, node, ohms, length, narrowest width, (the least area of a
+    # barrel in it, which barrel)), and at each node the resistors that end there. A
+    # barrel is no length of track and no width.
+    ways: dict[int, tuple[int, int, float, float, float, tuple[float, int]]] = {}
     at: dict[int, set[int]] = {}
-    for a, b, long, wide in tracks.pieces:
+    resistors = [(a, b, RHO * (long / 1000) / ((wide / 1000) * (thick / 1000)), long, wide,
+                  (math.inf, -1)) for a, b, long, wide in tracks.pieces]  # fmt: skip
+    for k, (a, b, _, _, hole) in enumerate(tracks.barrels):
+        area = _barrel(hole, plating)
+        resistors.append((a, b, RHO * (through / 1000) / (area / 1e6), 0.0, math.inf, (area, k)))
+    for a, b, ohms, long, wide, least in resistors:
         a, b = (ends.get(r, r) for r in (tracks.root(a), tracks.root(b)))
         if a != b:
             at.setdefault(a, set()).add(len(ways))
             at.setdefault(b, set()).add(len(ways))
-            ways[len(ways)] = (a, b, RHO * (long / 1000) / ((wide / 1000) * (thick / 1000)),
-                               long, wide)  # fmt: skip
+            ways[len(ways)] = (a, b, ohms, long, wide, least)
     # Less of it, and the same between the ends: a dead end carries nothing and is
     # taken off, and two resistors that meet at a node nothing else is on are one.
     count, spare = len(ways), [x for x in at if x >= 0]
@@ -518,24 +575,27 @@ def _between(
         for y in far:
             at[y] -= gone
         if len(far) == 2 and far[0] != far[1]:
-            (_, _, r0, long0, wide0), (_, _, r1, long1, wide1) = over
-            ways[count] = (far[0], far[1], r0 + r1, long0 + long1, min(wide0, wide1))
+            (_, _, r0, long0, wide0, least0), (_, _, r1, long1, wide1, least1) = over
+            ways[count] = (far[0], far[1], r0 + r1, long0 + long1, min(wide0, wide1),
+                           min(least0, least1))  # fmt: skip
             for y in far:
                 at[y].add(count)
             count += 1
         spare += far
     # The way of least resistance from the first end, to everything it reaches.
-    best: dict[int, tuple[float, float, float]] = {}
-    queue: list[tuple[float, float, float, int]] = [(0.0, 0.0, math.inf, first)]
+    best: dict[int, tuple[float, float, float, tuple[float, int]]] = {}
+    queue: list[tuple[float, float, float, tuple[float, int], int]] = [
+        (0.0, 0.0, math.inf, (math.inf, -1), first)]  # fmt: skip
     while queue:
-        r, long, narrow, here = heapq.heappop(queue)
+        r, long, narrow, least, here = heapq.heappop(queue)
         if here in best:
             continue
-        best[here] = (r, long, narrow)
-        for a, b, more, further, wide in (ways[w] for w in at.get(here, ())):
+        best[here] = (r, long, narrow, least)
+        for a, b, more, further, wide, less in (ways[w] for w in at.get(here, ())):
             to = a if b == here else b
             if to not in best:
-                heapq.heappush(queue, (r + more, long + further, min(narrow, wide), to))
+                heapq.heappush(queue, (r + more, long + further, min(narrow, wide),
+                                       min(least, less), to))  # fmt: skip
     if last not in best:
         return None
     # The resistance of the network between the ends: one amp in at the first and out
@@ -543,18 +603,27 @@ def _between(
     index = {x: n for n, x in enumerate(x for x in best if x != last)}
     g = np.zeros((len(index), len(index)))
     for x in index:
-        for a, b, r, _, _ in (ways[w] for w in at[x]):
+        for a, b, r, *_ in (ways[w] for w in at[x]):
             g[index[x], index[x]] += 1 / r
             if (to := a if b == x else b) != last:
                 g[index[x], index[to]] -= 1 / r
     amps = np.zeros(len(index))
     amps[index[first]] = 1.0
-    return float(np.linalg.solve(g, amps)[index[first]]), best[last][1], best[last][2]
+    _, long, narrow, (_, k) = best[last]
+    return float(np.linalg.solve(g, amps)[index[first]]), long, narrow, None if k < 0 else k
+
+
+def _barrel(hole: float, plating: float) -> float:
+    """The copper across a via's barrel, in square millimetres, as KiCad's via
+    calculator has it: pi times the hole and the plating, times the plating, the hole
+    being the finished one."""
+    return math.pi * (hole + plating) * plating
 
 
 def measured(
     items: list[Node], paths: Sequence[Path], circuit: Circuit, copper: Length, rise: Rise,
-    fill: tuple | None = None,
+    fill: tuple | None = None, *, thickness: Length = THICK,
+    plating: Length = PLATING,
 ) -> tuple[Measured, ...]:  # fmt: skip
     """Each of *paths* as a routed board's *items* have it (see the module), their
     stretches found in *circuit* and the board's copper *copper* thick. Each reading
@@ -574,7 +643,7 @@ def measured(
             nets[net] = _tracks(items, net)
         one, two = ([i for pin in end for i in nets[net].pads.get(str(pin), ())]
                     for end in stretch.ends)  # fmt: skip
-        between = _between(nets[net], one, two, copper.mm)
+        between = _between(nets[net], one, two, copper.mm, thickness.mm, plating.mm)
         # The neck is measured by itself: where measuring it raises, whatever it is,
         # the figures for the tracks are what they are without it.
         cut: dict[str, Any] = {}
@@ -586,12 +655,17 @@ def measured(
             cut = {"neck_failed": f"{type(e).__name__}: {e}"}
         if between is None:
             return Reading(stretch, poured=net in poured, **cut)
-        ohms, long, narrow = between
-        if not all(math.isfinite(v) for v in between):
+        ohms, long, narrow, k = between
+        if not math.isfinite(ohms) or (long and not math.isfinite(narrow)):
             raise ArithmeticError(f"its resistance comes out as {ohms:g}")
+        via = None
+        if k is not None:
+            *_, x, y, hole = nets[net].barrels[k]
+            via = Barrel((Length(round(x * 1_000_000)), Length(round(y * 1_000_000))),
+                         Length(round(hole * 1_000_000)), _barrel(hole, plating.mm))  # fmt: skip
         return Reading(stretch, ohms, Length(round(long * 1_000_000)),
                        Length(round(narrow * 1_000_000)) if long else None,
-                       ohms * amps, net in poured, **cut)  # fmt: skip
+                       ohms * amps, net in poured, **cut, via=via)  # fmt: skip
 
     found = []
     for path in paths:
@@ -603,6 +677,7 @@ def measured(
             except Exception as e:  # whatever it is, the board is still written
                 reading = Reading(stretch, poured=stretch.net.name in poured,
                                   failed=f"{type(e).__name__}: {e}")  # fmt: skip
-            readings.append(replace(reading, current=path.current, needs=needs))
+            via = None if reading.via is None else replace(reading.via, needs=needs.mm * copper.mm)
+            readings.append(replace(reading, current=path.current, needs=needs, via=via))
         found.append(Measured(path, tuple(readings)))
     return tuple(found)

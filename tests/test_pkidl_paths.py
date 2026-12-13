@@ -9,6 +9,7 @@ here hands back what a test wrote, so each track is where the test put it.
 
 import hashlib
 import json
+import math
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path as File
@@ -101,6 +102,12 @@ STRAIGHT = Wire("IN", F, 0.5, [(110.0, 60.0), (210.0, 60.0)])
 def ohms(long: float, wide: float, thick: float = 0.035) -> float:
     """A track *long*, *wide* and *thick* in millimetres, of copper at 20 degrees."""
     return 1.72e-8 * (long / 1000) / ((wide / 1000) * (thick / 1000))
+
+
+def barrel(hole: float = 0.4, plating: float = 0.02, through: float = 1.6) -> float:
+    """The barrel of a via, its finished *hole* plated *plating* thick through a board
+    *through* thick, in millimetres, of copper at 20 degrees."""
+    return 1.72e-8 * (through / 1000) / (math.pi * (hole + plating) * plating / 1e6)
 
 
 def carrier(
@@ -537,8 +544,14 @@ def test_a_route_through_a_via_is_the_sum_of_its_two_parts(board, tmp_path):
     front = Wire("IN", F, 0.5, [(110.0, 60.0), (160.0, 60.0)])
     back = Wire("IN", B, 1.0, [(160.0, 60.0), (210.0, 60.0)])
     reading = one(board, tmp_path / "via", front, back, vias=(Via("IN", VIA, (160.0, 60.0)),))
-    assert reading.ohms == pytest.approx(ohms(50, 0.5) + ohms(50, 1.0), rel=1e-9)
+    # The via's barrel is a resistance of its own: 1.04 mOhm for its 0.4 mm hole plated
+    # 0.02 mm through a board 1.6 mm thick.
+    assert barrel() == pytest.approx(1.0428e-3, rel=1e-4)
+    assert reading.ohms == pytest.approx(ohms(50, 0.5) + barrel() + ohms(50, 1.0), rel=1e-9)
     assert (reading.length, reading.narrowest) == (100 * mm, 0.5 * mm)
+    assert reading.via is not None
+    assert (reading.via.at, reading.via.hole) == ((160 * mm, 60 * mm), 0.4 * mm)
+    assert reading.via.area == pytest.approx(math.pi * 0.42 * 0.02, rel=1e-12)
     # With no via the two meet on different faces, and are not joined.
     reading = one(board, tmp_path / "none", front, back)
     assert reading.ohms is None
@@ -979,7 +992,7 @@ def test_a_via_part_way_along_a_track_joins_it_there(board, tmp_path):
     front = Wire("IN", F, 0.5, [(110.0, 60.0), (200.0, 60.0)])
     back = Wire("IN", B, 1.0, [(160.0, 60.0), (210.0, 60.0)])
     reading = one(board, tmp_path / "out", front, back, vias=(Via("IN", VIA, (160.0, 60.0)),))
-    assert reading.ohms == pytest.approx(ohms(50, 0.5) + ohms(50, 1.0), rel=1e-9)
+    assert reading.ohms == pytest.approx(ohms(50, 0.5) + barrel() + ohms(50, 1.0), rel=1e-9)
     assert reading.length == 100 * mm
     assert one(board, tmp_path / "none", front, back).ohms is None
 
@@ -1111,7 +1124,7 @@ def test_a_measurement_that_fails_is_a_reading_that_says_so_and_the_board_is_bui
     assert {r.failed for r in built.routed.paths[0].stretches} == {"RuntimeError: no such luck"}
     # A resistance that is no number is not printed as one.
     monkeypatch.undo()
-    monkeypatch.setattr(paths, "_between", lambda *_: (float("nan"), 1.0, 0.5))
+    monkeypatch.setattr(paths, "_between", lambda *_: (float("nan"), 1.0, 0.5, None))
     built = board.build(tmp_path / "nan" / "out", router=Scripted(Run((STRAIGHT,), (), 0)))
     assert built.routed is not None
     (reading, _) = built.routed.paths[0].stretches
@@ -1127,11 +1140,13 @@ def test_ends_that_are_one_piece_of_copper_are_joined_with_nothing_between(board
     from pkidl.paths import _between, _Tracks
 
     tracks = _Tracks([(0, 1, 10.0, 0.5)], {}, [0, 1, 2])
-    assert _between(tracks, [0], [0], 0.035) == (0.0, 0.0, 0.0)
-    assert _between(tracks, [0, 1], [1], 0.035) == (0.0, 0.0, 0.0)
-    assert _between(tracks, [2], [2, 0], 0.035) == (0.0, 0.0, 0.0)
+    assert _between(tracks, [0], [0], 0.035) == (0.0, 0.0, 0.0, None)
+    assert _between(tracks, [0, 1], [1], 0.035) == (0.0, 0.0, 0.0, None)
+    assert _between(tracks, [2], [2, 0], 0.035) == (0.0, 0.0, 0.0, None)
     assert _between(tracks, [0], [2], 0.035) is None and _between(tracks, [], [0], 0.035) is None
-    assert _between(tracks, [0], [1], 0.035) == pytest.approx((ohms(10, 0.5), 10.0, 0.5))
+    found = _between(tracks, [0], [1], 0.035)
+    assert found is not None and found[3] is None
+    assert found[:3] == pytest.approx((ohms(10, 0.5), 10.0, 0.5))
     # R1.1 and R2.1, whose copper is 2.8 mm apart, with five vias 0.8 mm across in a row
     # between them, each over the next: no track, and one piece of copper. Its neck is
     # where two vias 0.6 mm apart overlap, 0.528 mm across on each face.
@@ -1164,10 +1179,11 @@ def test_a_via_within_a_pad_or_another_via_joins_it_with_no_track(board, tmp_pat
         return out.stretches[0]
 
     inside = from_via(122.0)
-    assert inside.ohms == pytest.approx(ohms(51, 0.5), rel=1e-9) and inside.length == 51 * mm
+    assert inside.ohms == pytest.approx(barrel() + ohms(51, 0.5), rel=1e-9)
+    assert inside.length == 51 * mm
     # One 0.8 mm across whose copper is over the pad's edge at 122.5 mm is joined, and
     # one whose copper stops 0.1 mm short of it is not.
-    assert from_via(122.7).ohms == pytest.approx(ohms(50.3, 0.5), rel=1e-9)
+    assert from_via(122.7).ohms == pytest.approx(barrel() + ohms(50.3, 0.5), rel=1e-9)
     assert from_via(123.0).ohms is None
 
     # Two vias, each 0.8 mm across, 0.5 mm apart, a track ending at each on its own face.
@@ -1178,7 +1194,8 @@ def test_a_via_within_a_pad_or_another_via_joins_it_with_no_track(board, tmp_pat
         _, straight = measure(board, tmp_path / f"vias-{apart}", front, back, vias=pair)
         return straight.stretches[0]
 
-    assert vias(0.5).ohms == pytest.approx(ohms(99.5, 0.5), rel=1e-9)
+    # Their copper is one piece on each face, so the two barrels are side by side.
+    assert vias(0.5).ohms == pytest.approx(ohms(99.5, 0.5) + barrel() / 2, rel=1e-9)
     assert vias(0.5).length == 99.5 * mm
     assert vias(0.9).ohms is None  # their copper 0.1 mm apart
 
@@ -1301,7 +1318,11 @@ def test_pads_over_each_other_on_two_faces_are_joined_only_by_a_via_through_both
     apart = one(board, tmp_path / "apart")
     assert apart.ohms is None and str(apart) == "OUT, R1 to R2: not joined by track"
     through = one(board, tmp_path / "through", vias=(Via("OUT", VIA, (189.0, 78.0)),))
-    assert (through.ohms, through.length, through.narrowest) == (0.0, Length(0), None)
+    assert through.ohms == pytest.approx(barrel(), rel=1e-9)
+    assert (through.length, through.narrowest) == (Length(0), None)
+    assert str(through).startswith(
+        "OUT, R1 to R2: joined through the barrel of a via, with no track between: 1.04 mΩ"
+    )
 
 
 def test_a_track_is_cut_where_its_middle_line_passes_within_a_place_of_a_point(board, tmp_path):
@@ -1463,8 +1484,8 @@ def test_one_chain_of_tracks_has_its_narrowest_for_a_neck_and_reads_as_it_did(bo
     assert reading.neck == reading.narrowest == 0.3 * mm
     (piece,) = reading.across
     assert (piece.width, piece.layer, piece.of, reading.filled) == (0.3 * mm, F, "track", "")
-    assert str(reading) == ("IN, J1 to J2: 111.6 mm of track, 0.3 mm at its narrowest, 116 mΩ, "
-                            "116 mV")  # fmt: skip
+    assert str(reading) == ("IN, J1 to J2: 111.6 mm of track, 0.3 mm at its narrowest, 117 mΩ, "
+                            "117 mV")  # fmt: skip
     # Nothing is said twice of a reading whose neck is the narrowest of its tracks, and
     # a neck that is not is said after the rest.
     assert str(replace(reading, neck=0.29 * mm, across=(replace(piece, width=0.29 * mm),))) == (
@@ -1484,7 +1505,7 @@ def test_a_via_joins_two_layers_and_its_barrel_can_be_the_neck_of_wide_tracks(bo
     reading = one(board, tmp_path / "out", *wide, vias=(Via("IN", VIA, (160.0, 60.0)),))
     assert reading.narrowest == 3 * mm and reading.neck == Length(1_256_000)
     assert str(reading) == (
-        "IN, J1 to J2: 100 mm of track, 3 mm at its narrowest, 16.4 mΩ, 16.4 mV; a neck of "
+        "IN, J1 to J2: 100 mm of track, 3 mm at its narrowest, 17.4 mΩ, 17.4 mV; a neck of "
         "1.256 mm, of the barrel of a via at (160, 60) on F.Cu"
     )
 
@@ -1671,6 +1692,78 @@ def test_a_current_needs_the_width_the_fit_to_ipc_2152_gives_an_outer_layer():
     assert needed(1.5 * A, 10 * degC, ounce) > needed(1.5 * A, 10 * degC, 0.07 * mm)
     assert needed(1.5 * A, 5 * degC, ounce) > needed(1.5 * A, 10 * degC, ounce)
     assert needed(1.5 * A, 10 * degC, ounce) > needed(1.5 * A, 20 * degC, ounce)
+
+
+def test_the_plating_of_a_via_is_a_rule_and_twenty_micrometres_where_none_is_said(board):
+    (said,) = [s for s in board.statements() if isinstance(s, Rules)]
+    assert said.plating == 0.02 * mm
+    assert str(said) == "rules(track=0.5 mm, clearance=0.2 mm, edge=0.5 mm)"
+    assert said.claims()["the board", "plating thickness"] == 0.02 * mm
+    two = rules(track=0.5 * mm, clearance=0.2 * mm, plating="0.025mm")
+    assert two.plating == Length(25_000) and two != said
+    assert str(two) == "rules(track=0.5 mm, clearance=0.2 mm, edge=0.5 mm, plating=0.025 mm)"
+    assert two.data() == {"rules": {"track": 500_000, "clearance": 200_000, "edge": 500_000,
+                                    "plating": 25_000}}  # fmt: skip
+    board.add(two)
+    (conflict,) = board.conflicts()
+    assert str(conflict).startswith("the board: plating thickness is 0.02 mm (")
+    with pytest.raises(ValueError, match=r"rules\(\): plating= 0 mm is not a thickness"):
+        board.rules(track=0.5 * mm, clearance=0.2 * mm, plating=0 * mm)
+
+
+def test_a_via_with_less_copper_across_than_a_track_for_the_current_is_said(tmp_path):
+    # 2 A at 10 degrees needs a track 0.926 mm wide, 0.0324 mm2 across in 1 oz copper.
+    # A 0.4 mm hole plated 0.02 mm has 0.0264 mm2, and plated 0.025 mm, 0.0334 mm2.
+    wires = (Wire("IN", F, 1.0, [(110.0, 60.0), (160.0, 60.0)]),
+             Wire("IN", B, 1.0, [(160.0, 60.0), (210.0, 60.0)]))  # fmt: skip
+    vias = (Via("IN", VIA, (160.0, 60.0)),)
+
+    def read(name: str, **said: object) -> Reading:
+        board = carrier(tmp_path / name, **said)
+        board.path(board["J1"], "IN", board["J2"], current=2 * A)
+        return one(board, tmp_path / name / "out", *wires, vias=vias)
+
+    short = read("short")
+    assert short.via is not None and short.via.needs == pytest.approx(0.926 * 0.035)
+    assert str(short).endswith(
+        "; the via at (160, 60), its hole 0.4 mm, has 0.0264 mm² across where 2 A needs 0.0324 mm²"
+    )
+    plated = read("plated", plating=0.025 * mm)
+    assert plated.via is not None and plated.via.area == pytest.approx(0.03338, rel=1e-3)
+    assert "the via" not in str(plated)
+    assert plated.ohms == pytest.approx(ohms(100, 1.0) + barrel(plating=0.025), rel=1e-9)
+
+
+def test_a_via_is_as_long_as_the_board_is_thick(board, tmp_path):
+    board.path(board["J1"], "IN", board["J2"], current=1 * A)
+    board.thickness = 0.8
+    front = Wire("IN", F, 0.5, [(110.0, 60.0), (160.0, 60.0)])
+    back = Wire("IN", B, 1.0, [(160.0, 60.0), (210.0, 60.0)])
+    reading = one(board, tmp_path / "thin", front, back, vias=(Via("IN", VIA, (160.0, 60.0)),))
+    assert reading.ohms == pytest.approx(
+        ohms(50, 0.5) + barrel(through=0.8) + ohms(50, 1.0), rel=1e-9
+    )
+
+
+def test_the_via_said_is_the_one_on_the_way_with_the_least_copper_across(board, tmp_path):
+    board.path(board["J1"], "IN", board["J2"], current=1 * A)
+    # Front to a via with a 0.6 mm hole, back to one with 0.3 mm, front to J2, and off
+    # the way a stub on the back to a via with a 0.2 mm hole, which carries nothing.
+    wires = (
+        Wire("IN", F, 0.5, [(110.0, 60.0), (140.0, 60.0)]),
+        Wire("IN", B, 0.5, [(140.0, 60.0), (180.0, 60.0)]),
+        Wire("IN", F, 0.5, [(180.0, 60.0), (210.0, 60.0)]),
+        Wire("IN", B, 0.5, [(160.0, 60.0), (160.0, 70.0)]),
+    )
+    vias = (Via("IN", "Via[0-1]_1000:600_um", (140.0, 60.0)),
+            Via("IN", "Via[0-1]_600:300_um", (180.0, 60.0)),
+            Via("IN", "Via[0-1]_500:200_um", (160.0, 70.0)))  # fmt: skip
+    reading = one(board, tmp_path / "out", *wires, vias=vias)
+    assert reading.via is not None
+    assert (reading.via.at, reading.via.hole) == ((180 * mm, 60 * mm), 0.3 * mm)
+    assert reading.ohms == pytest.approx(
+        ohms(30, 0.5) + barrel(0.6) + ohms(40, 0.5) + barrel(0.3) + ohms(30, 0.5), rel=1e-9
+    )
 
 
 def test_how_much_a_track_may_warm_is_a_rule_and_ten_degrees_where_none_is_said(board):

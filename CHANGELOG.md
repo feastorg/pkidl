@@ -9,6 +9,16 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- A via on a path is measured. Its barrel is a resistance between its two faces,
+  ρ·L/(π·(d + t)·t), with L the board's thickness, d its hole and t the plating, which
+  the new `rules(plating=)` says: 0.02 mm where it says nothing. A reading has the via
+  on the way of least resistance with the least copper across (`Reading.via`, a
+  `pkidl.paths.Barrel`) and says it where it has less than a track for the path's
+  current: `the via at (160, 60), its hole 0.4 mm, has 0.0264 mm² across where 2 A
+  needs 0.0324 mm²`. A reading through a via is about 1 mΩ more than it was for each
+  0.4 mm via on its way, and ends joined only through a via read `joined through the
+  barrel of a via`. `pkidl.paths.measured` takes `thickness=` and `plating=`. Nothing
+  sizes a via yet (`docs/design/via-sizing.md`). (#104)
 - The neck of each stretch of a `path`, measured through all the copper of its net
   (`pkidl.neck`): the least total width of copper there is to cut to part its two ends,
   on every layer, through its tracks, arcs, pads, vias and pours as they fill. It is a
@@ -104,8 +114,8 @@ Unreleased. History before this file was reconstructed from the git log.
   of the net's tracks between the two ends as a network, so tracks in parallel count
   as parallel, the drop at the path's current, and the length and narrowest width of
   the way of least resistance. Copper is taken at 20 °C (1.72e-8 Ω·m) and as thick as
-  the new `rules(copper=)` says, 0.035 mm (1 oz) where it says nothing; a via and a
-  pad add no resistance, and a track joins one where its middle line is within that
+  the new `rules(copper=)` says, 0.035 mm (1 oz) where it says nothing; a pad adds no
+  resistance (a via's barrel does: see above), and a track joins one where its middle line is within that
   copper; tracks of one layer join where their ends meet, where one ends within the
   other's copper part way along it, not beside its end, and where they cross, a pad and a via join where their copper
   touches, and copper laid twice is one strip. A measurement never stops a build: one

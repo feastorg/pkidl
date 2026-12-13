@@ -72,7 +72,7 @@ No statement of a board file changes.
 
 ## What it does not do
 
-- Size a via, or count one in a reading (#104).
+- Size a via (#104, `via-sizing.md`).
 - Let a track neck into a pad narrower than it.
 - Share a current between parts side by side, or add two that share copper.
 - Make a placement routable, or say sooner that it is not.
