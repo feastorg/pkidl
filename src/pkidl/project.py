@@ -170,9 +170,10 @@ def width_rules(
     return out
 
 
-def write_rules(path: Path, rules: list[DruRule]) -> Path:
-    """Write a ``.kicad_dru`` custom rules file. KiCad reads ``<project>.kicad_dru``."""
-    out = ["(version 1)"]
+def write_rules(path: Path, rules: list[DruRule], note: str = "") -> Path:
+    """Write a ``.kicad_dru`` custom rules file, with *note* as a comment under its
+    version where one is given. KiCad reads ``<project>.kicad_dru``."""
+    out = ["(version 1)", *([f"# {note}"] if note else [])]
     for r in rules:
         out.append("")
         if r.why:

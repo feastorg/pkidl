@@ -23,11 +23,12 @@ A net a ``path`` goes through whose current needs a wider track than the board's
 router lays the whole net that wide, the project has the class and its nets, and
 ``<name>.kicad_dru`` beside it holds KiCad to the width as the least a track of the
 class may be, which a class alone does not, and says above each rule the current that
-needs it. That file is written whole, in place of whatever is at its path: KiCad
-reads only the rules file named for the project, and a rule of one's own put in it
-is lost to the next such build. A board with no such net has the one class, and its
-build writes no such file and leaves that path alone: it is not opened, and a file
-an earlier build left there stays, holding to a class no net is in.
+needs it. The file is the build's, by a line under its version (``WRITTEN``): KiCad
+reads only the rules file named for the project, so a board with such a net is not
+built over a file without that line, or a link, where a rule of one's own would be
+lost (``BuildError``). A board with no such net has the one class, and its build
+deletes a file with that line, which would hold to a class no net is in, and leaves
+anything else there alone.
 
 A board with such nets that is left with connections unmade is routed again with the
 paths laid first and alone, and the branches of their nets no wider than any other track
@@ -89,7 +90,19 @@ class Built:
 
 
 KICAD, MODEL = "KiCad", "model"  # whose word a build's pours are checked by
+# The line under the version of a rules file a build wrote, by which a build knows it.
+WRITTEN = "pkidl's build of this board writes this file, and deletes it when no rule is left"
 _SLIVER = 1e-9  # square millimetres: copper that only touches an area is not in it
+
+
+def _ours(path: Path) -> bool | None:
+    """Whether the rules file at *path* is one a build wrote (``WRITTEN``): None where
+    nothing is there, and False for a link or anything but a file."""
+    if path.is_symlink():
+        return False
+    if not path.exists():
+        return None
+    return path.is_file() and f"# {WRITTEN}".encode() in path.read_bytes().splitlines()
 
 
 def _sized(item: Node, unsized: Mapping[str, tuple[str, ...]], clearance: float) -> Node:
@@ -237,6 +250,15 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 classes.append(NetClass(str(wide), rules.clearance.mm, wide.mm))
             members.setdefault(str(wide), []).append(net)
         classes.sort(key=lambda c: (c.name != "Default", c.track_width))
+        dru = outdir / f"{name}.kicad_dru"
+        if len(classes) > 1 and _ours(dru) is False:
+            raise BuildError(
+                name,
+                [
+                    f"{dru} is not a rules file a build wrote, and this "
+                    "board's build writes one there: move it out of the way"
+                ],
+            )
         # Why each is as wide as it is, for whoever opens the rules file: the most a
         # path carries on a net of the class.
         most = carried(paths, board.circuit)
@@ -363,10 +385,12 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
         project = projected(outdir / f"{name}.kicad_pro")
         if members:
             # A class's width is what KiCad draws a track at, and no minimum: this is.
-            write_rules(outdir / f"{name}.kicad_dru", width_rules(classes[1:], "error", why))
+            write_rules(dru, width_rules(classes[1:], "error", why), WRITTEN)
         elif grouped:
-            write_rules(outdir / f"{name}.kicad_dru", [
+            write_rules(dru, [
                 DruRule(f"{wide} path", "track_width", why[wide][0],
                         f"A.memberOfGroup('{wide} path')", "error", why[wide][1])
-                for wide in why if wide in grouped])  # fmt: skip
+                for wide in why if wide in grouped], WRITTEN)  # fmt: skip
+        elif _ours(dru):
+            dru.unlink()
     return Built(built.write(outdir / f"{name}.kicad_pcb"), project, solution, routed)

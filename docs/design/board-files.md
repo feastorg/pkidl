@@ -817,16 +817,19 @@ a thickness that is not more than nothing is refused.
   why, for whoever opens the file: `a path's 1.5 A needs 0.562 mm to warm by no more
   than 10 °C in 0.035 mm copper`, the current being the most a path carries on a net
   of the class.
-- **The rules file is the build's, where it writes one.** KiCad reads only the rules
-  file named for the project, so a build whose board has a wider net writes
-  `<name>.kicad_dru` whole, in place of whatever is at that path: a rule of one's own
-  put there is lost to the next such build, and nothing merges the two. A build whose
-  board has no wider net writes none and leaves that path alone, not opening what is
-  there. So a file an earlier build left stays when a board stops having a wider
-  net, holding to a class no net is in, and KiCad's DRC then has nothing to hold to
-  it: on such a pair, a project with no member and the rules file left from a build
-  that had one, KiCad 10.0.8 found no track too narrow and said nothing of the rule,
-  where with the member it found the one track that was (2026-11-20).
+- **The rules file is the build's, by a line in it.** KiCad reads only the rules file
+  named for the project, so the file a build writes has a line under its version,
+  `# pkidl's build of this board writes this file, and deletes it when no rule is
+  left`, and a build knows its own by it. A board with a wider net is not built over a
+  file at that path without the line, or a link: the build says to move it, where it
+  wrote over it once and a rule of one's own there was lost. Nothing merges the two. A
+  build whose board has no wider net deletes a file with the line and leaves anything
+  else alone. The file an earlier build left had held to a class no net was in, and
+  KiCad's DRC then had nothing to hold to it: on such a pair, a project with no member
+  and the rules file left from a build that had one, KiCad 10.0.8 found no track too
+  narrow and said nothing of the rule, where with the member it found the one track
+  that was (2026-11-20). KiCad 10.0.8 reads a file with the line: a rule in it that
+  every track breaks was found of 63 tracks (2026-12-13).
 - **A net is in its class by a pattern only its name matches.** KiCad reads each
   entry of a project's `netclass_patterns` as a regular expression and as a wildcard,
   and takes a net that either matches whole, in the case written. Written as it is,
@@ -988,9 +991,8 @@ Nor a via: every class has the one via, 0.8 mm with a 0.4 mm hole, so a via on a
 sized for its current is not sized for it, and a reading counts a via as no
 resistance and leaves it out of the narrowest width. At some current the barrel of a
 via is the neck of its net: the neck measures it as pi times its hole, and nothing
-sizes it. Nor the rules file a build
-leaves when a board stops having a wider net, which stays; nor a rule of one's own
-beside a build's, which the next build writes over.
+sizes it. Nor a rule of one's own beside a build's: a build is not made over it, and
+nothing merges the two.
 
 **As built, the outline and the holes:** a part lies inside the board's outline as it
 is drawn, and clear of its mounting holes. `board.edge()` is the area the outline
