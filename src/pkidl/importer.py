@@ -330,26 +330,26 @@ class _Read:
             for number, nets in _split(fp).items():
                 self.said.append(f"{self.ref[id(fp)]}: pad {number} is on {', '.join(nets)}; "
                                  f"the circuit has it on {pads[number]} only")  # fmt: skip
-        left = Counter(str(fp[1]) for fp in fps if _drilled_on_no_net(fp) and not _is_hole(fp))
-        for name, n in sorted(left.items()):
-            self.said.append(f"{name}: {n} footprint{'s' if n > 1 else ''} of drilled pads "
-                             "on no net, not holes: not every pad is a hole with at most "
-                             "a ring")  # fmt: skip
-        read = {id(fp) for fp, _ in self.parts} | {id(fp) for fp in self.holes}
-        out: dict[tuple[str, bool], list[Node]] = {}
+        parts = {id(fp) for fp, _ in self.parts}
+        left: dict[tuple[str, str], list[Node]] = {}
         for fp in fps:
-            if id(fp) not in read and not _drilled_on_no_net(fp):
-                out.setdefault((str(fp[1]), bool(_pads(fp))), []).append(fp)
-        for (name, _), found in sorted(out.items()):
-            nets = sorted({net for fp in found for net in _pads(fp).values()})
-            on = f"on {', '.join(nets)} but never annotated" if nets else "on no net, not holes"
-            but = (
-                ", but for what is drawn of the board edge"
-                if any(_is_edge(c) for fp in found for c in fp[2:])
-                else ""
-            )
-            self.said.append(f"{name}: {len(found)} footprint{'s' if len(found) > 1 else ''} "
-                             f"{on}: not read{but}")  # fmt: skip
+            if id(fp) in parts or _is_hole(fp):
+                continue
+            why = "drilled" if _drilled_on_no_net(fp) else "unreferenced" if _pads(fp) else "bare"
+            left.setdefault((str(fp[1]) or "(no name)", why), []).append(fp)
+        for (name, why), found in sorted(left.items()):
+            nets = sorted({str(net[-1]) for fp in found for pad in find_all(fp, "pad")
+                           if (net := find(pad, "net")) is not None and str(net[-1])})  # fmt: skip
+            said = {
+                "drilled": "of drilled pads on no net, not holes: not every pad is a hole with "
+                "at most a ring",
+                "unreferenced": f"on {', '.join(nets)} with no usable reference: not read",
+                "bare": "on no net, not holes: not read",
+            }[why]
+            edge_read = any(_footprint_edge(fp) for fp in found)
+            self.said.append(f"{name}: {len(found)} footprint{'s' if len(found) > 1 else ''} {said}"
+                             + ("; what is drawn there of the board's edge is read"
+                                if edge_read else ""))  # fmt: skip
         for name, n in sorted(self.undefined.items()):
             self.said.append(f"{name}: {n} item{'s' if n > 1 else ''} on KiCad's UNDEFINED "
                              "layer left out of the footprint")  # fmt: skip

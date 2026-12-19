@@ -187,8 +187,8 @@ def test_a_part_whose_footprint_draws_the_outline_is_said_to_float():
     assert renamed(board) == [
         "PLATFORM1: the board's outline is drawn in its footprint, C:Platform; the outline "
         "is read, and PLATFORM1 is placed as any part, not fixed where it draws the outline",
-        "L:Logo: 1 footprint on no net, not holes: not read, but for what is drawn of the "
-        "board edge",
+        "L:Logo: 1 footprint on no net, not holes: not read; what is drawn there of "
+        "the board's edge is read",
     ]
 
 
@@ -421,21 +421,30 @@ def test_a_footprint_that_is_no_part_and_no_hole_is_said_to_be_left_out():
     via = '(pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers "*.Cu") (net "GND"))'
     silk = '(fp_line (start 0 0) (end 1 0) (layer "F.SilkS"))'
     edge = '(fp_rect (start 0 0) (end 40 30) (layer "Edge.Cuts"))'
+    # A curve on Edge.Cuts is not read, and is not said to be.
+    curve = '(fp_curve (pts (xy 0 0) (xy 1 1) (xy 2 1) (xy 3 0)) (layer "Edge.Cuts"))'
+    square = '(pad "1" thru_hole rect (at 0 0) (size 2 2) (drill 1) (layers "*.Cu"))'
     board = _board(
         placed("P:EdgePad", "EP1", smd),
         placed("P:EdgePad", "EP2", smd),
         placed("P:EdgePad", "REF**", smd.replace("(layers", '(net "VCC") (layers')),
         placed("P:Via", "REF**", via),
+        placed("P:Via", "", via.replace("GND", "VCC") + via.replace("GND", "+5V")),
         placed("P:Logo", "LOGO1", silk),
         placed("P:Frame", "F1", edge),
+        placed("P:Proto", "X1", square + edge),
+        placed("", "X2", silk + curve),
     )
     assert renamed(board) == [
+        "(no name): 1 footprint on no net, not holes: not read",
         "P:EdgePad: 2 footprints on no net, not holes: not read",
-        "P:EdgePad: 1 footprint on VCC but never annotated: not read",
-        "P:Frame: 1 footprint on no net, not holes: not read, but for what is drawn of the "
-        "board edge",
+        "P:EdgePad: 1 footprint on VCC with no usable reference: not read",
+        "P:Frame: 1 footprint on no net, not holes: not read; what is drawn there of "
+        "the board's edge is read",
         "P:Logo: 1 footprint on no net, not holes: not read",
-        "P:Via: 1 footprint on GND but never annotated: not read",
+        "P:Proto: 1 footprint of drilled pads on no net, not holes: not every pad is a hole "
+        "with at most a ring; what is drawn there of the board's edge is read",
+        "P:Via: 2 footprints on +5V, GND, VCC with no usable reference: not read",
     ]
     assert footprints(board)[0] == {} and circuit(board)["parts"] == []
-    assert mechanical(board)["holes"] == [] and len(mechanical(board)["outline"]) == 1
+    assert mechanical(board)["holes"] == [] and len(mechanical(board)["outline"]) == 2
