@@ -55,7 +55,7 @@ def test_a_pour_around_parts_without_the_net_says_so():
     ],
 )
 def test_a_via_says_each_face_its_mask_covers(tented, front, back):
-    # Face by face: KiCad passes over `(tenting none)` in a file of VERSION.
+    # Face by face: KiCad 10 passes over a via's `(tenting none)`.
     board = Board()
     board.via((5, 5), 2.0, 1.0, "", tented=tented)
     said = [[str(v) for v in face] for face in find(board.items[-1], "tenting")[1:]]  # type: ignore[index]
@@ -68,6 +68,7 @@ def test_a_via_that_does_not_say_is_left_to_the_boards_default():
     assert find(board.items[-1], "tenting") is None
 
 
-def test_a_via_tented_on_no_face_there_is_says_so():
-    with pytest.raises(ValueError, match="tented= 'top' is not"):
-        Board().via((5, 5), 2.0, 1.0, "", tented="top")
+@pytest.mark.parametrize("tented", ["top", 1, 0])
+def test_a_via_tented_as_nothing_there_is_says_so(tented):
+    with pytest.raises(ValueError, match=f"tented= {tented!r} is not"):
+        Board().via((5, 5), 2.0, 1.0, "", tented=tented)

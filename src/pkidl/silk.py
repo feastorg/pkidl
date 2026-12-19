@@ -2,7 +2,8 @@
 
 Each footprint's Reference goes to the first of a few spots around its courtyard (above,
 below, left, right, then where the library put it) whose text box is clear of copper
-pads, of silkscreen graphics and text already on that side, and of the board edge.
+pads, of vias with their solder mask open, of silkscreen graphics and text already on
+that side, and of the board edge.
 A reference with no clear spot moves to the fab layer: it stays in the assembly
 drawing, off the silkscreen.
 
@@ -250,7 +251,7 @@ def place_references(
 ) -> dict[str, str]:
     """Move each footprint's Reference (refs in *keep* excepted) to a readable spot.
 
-    *items* are the board's footprints and texts; *outline* the board's bounding box.
+    *items* are the board's footprints, texts and vias; *outline* the board's bounding box.
     Returns, per reference moved off the silkscreen, the fab layer it went to.
     """
     footprints = [i for i in items if isinstance(i, list) and i and str(i[0]) == "footprint"]

@@ -627,7 +627,7 @@ class Board:
             if not isinstance(tented, bool | Side):
                 raise ValueError(f"via(): tented= {tented!r} is not True, False, "
                                  "'front' or 'back'")  # fmt: skip
-            # Face by face: KiCad passes over ``(tenting none)`` in a file of VERSION.
+            # Face by face: KiCad 10 passes over a via's ``(tenting none)``.
             tenting = [[Sym("tenting"), *(
                 [Sym(face.value), Sym("yes" if tented in (True, face) else "no")]
                 for face in Side)]]  # fmt: skip
