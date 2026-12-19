@@ -601,6 +601,10 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Fixed
 
+- `pkidl.importer.renamed(board)` says which footprints are read neither as parts of the
+  circuit nor as holes, by name and how many: a logo, a pad on no net, a via placed as a
+  footprint. They were left out with nothing said. Where each sits is layout, and is
+  still not read. (#133)
 - `Board.outline_rounded_rect` with a radius of 0 draws a rectangle with square corners.
   It drew an arc of no size at each corner, and KiCad took the outline for a broken one.
   (#132)
