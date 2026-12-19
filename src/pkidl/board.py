@@ -579,7 +579,8 @@ class Board:
         self.extent = (min(xs), min(ys), max(xs), max(ys))
 
     def outline_rounded_rect(self, x0: float, y0: float, x1: float, y1: float, r: float) -> None:
-        """Board edge: a rectangle with radius-*r* corners, on Edge.Cuts."""
+        """Board edge: a rectangle with radius-*r* corners, square where it is 0, on
+        Edge.Cuts."""
         self.extent = (x0, y0, x1, y1)
         w = 0.05
         for a, b in [
@@ -593,6 +594,8 @@ class Board:
                  [Sym("layer"), "Edge.Cuts"], [Sym("uuid"), self._uuid("edge", str(a), str(b))]]
             )  # fmt: skip
             self._edge.append({"type": "gr_line", "start": a, "end": b})
+        if r == 0:
+            return  # KiCad takes no outline with an arc of no size
         k = r * (1 - math.sqrt(0.5))
         for start, mid, end in [
             ((x0, y0 + r), (x0 + k, y0 + k), (x0 + r, y0)),
