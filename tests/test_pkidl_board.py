@@ -72,3 +72,11 @@ def test_a_via_that_does_not_say_is_left_to_the_boards_default():
 def test_a_via_tented_as_nothing_there_is_says_so(tented):
     with pytest.raises(ValueError, match=f"tented= {tented!r} is not"):
         Board().via((5, 5), 2.0, 1.0, "", tented=tented)
+
+
+def test_an_outline_with_no_radius_has_square_corners_and_no_arcs():
+    board = Board()
+    board.outline_rounded_rect(0, 0, 70, 30, 0)
+    assert [str(item[0]) for item in board.items] == ["gr_line"] * 4
+    edge = board.edge()
+    assert edge is not None and edge.area == 70 * 30

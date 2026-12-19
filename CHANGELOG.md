@@ -601,6 +601,9 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Fixed
 
+- `Board.outline_rounded_rect` with a radius of 0 draws a rectangle with square corners.
+  It drew an arc of no size at each corner, and KiCad took the outline for a broken one.
+  (#132)
 - `pkidl.importer.mechanical()` takes a part of the circuit that is a mounting hole on a
   net, such as a grounded standoff, for a hole as well: its entry has `"part": true` and
   the reference `circuit()` gives it, and the part stays in the circuit with its net. A
