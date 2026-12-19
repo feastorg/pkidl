@@ -42,3 +42,11 @@ def test_a_pour_around_parts_hulls_its_nets_pads_grown_by_the_margin():
 def test_a_pour_around_parts_without_the_net_says_so():
     with pytest.raises(ValueError, match="no pad on net 'OUT1'"):
         Board().pour("OUT1", "F.Cu", around=[parse(PART.format(x=0, y=0, ref="R1"))])
+
+
+def test_an_outline_with_no_radius_has_square_corners_and_no_arcs():
+    board = Board()
+    board.outline_rounded_rect(0, 0, 70, 30, 0)
+    assert [str(item[0]) for item in board.items] == ["gr_line"] * 4
+    edge = board.edge()
+    assert edge is not None and edge.area == 70 * 30
