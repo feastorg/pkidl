@@ -129,6 +129,16 @@ def _pad_boxes(fp: Node) -> list[tuple[str, Box]]:
     return out
 
 
+def _open_via_boxes(via: Node) -> list[tuple[str, Box]]:
+    """(side, box) of a via on each face it says its solder mask is open on."""
+    at, size, tenting = find(via, "at"), find(via, "size"), find(via, "tenting")
+    if at is None or size is None or tenting is None:
+        return []
+    x, y, r = float(at[1]), float(at[2]), float(size[1]) / 2
+    faces = [(s, find(tenting, face)) for s, face in (("F", "front"), ("B", "back"))]
+    return [(s, (x - r, y - r, x + r, y + r)) for s, f in faces if f is not None and f[1] == "no"]
+
+
 def _local(fp: Node, bx: float, by: float) -> Point:
     """The inverse of ``board_xy``: a board point in the footprint's own frame."""
     at = find(fp, "at")
@@ -153,8 +163,8 @@ def multiline_box(text: str, at: Point, size: float, thickness: float, angle: fl
 
 
 def _obstacles(items: list[Node], include_references: bool = True) -> list[tuple[str, Box]]:
-    """(side, box) of everything a silkscreen text must keep off: pads, silk graphics,
-    footprint and board silk text."""
+    """(side, box) of everything a silkscreen text must keep off: pads, vias with
+    their mask open, silk graphics, footprint and board silk text."""
     obstacles: list[tuple[str, Box]] = []
     for fp in items:
         if isinstance(fp, list) and fp and str(fp[0]) == "footprint":
@@ -175,6 +185,8 @@ def _obstacles(items: list[Node], include_references: bool = True) -> list[tuple
                     (_side(str(layer[1])), text_box(str(prop[2]), pos, 1.0, 0.15, angle))
                 )
     for t in items:
+        if isinstance(t, list) and t and str(t[0]) == "via":
+            obstacles += _open_via_boxes(t)
         if not (isinstance(t, list) and t and str(t[0]) == "gr_text"):
             continue
         at, layer, effects = find(t, "at"), find(t, "layer"), find(t, "effects")

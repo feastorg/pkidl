@@ -1,5 +1,6 @@
 """pkidl places silkscreen text clear of pads, other silk and the board edge."""
 
+from pkidl.board import Board
 from pkidl.footprint import board_xy
 from pkidl.sexpr import find, find_all, parse
 from pkidl.silk import nearest_clear_spot, place_references, text_box
@@ -61,3 +62,16 @@ def test_reference_skips_a_spot_on_a_neighbours_pad():
     assert place_references([fp, above], OUTLINE) == {}
     x0, y0, x1, y1 = _ref_box(fp)
     assert y0 >= 15 + 0.6  # below the part, not on the pad above it
+
+
+def test_text_keeps_off_a_via_whose_mask_is_open_on_its_face():
+    def spot(tented, layer="F.SilkS"):
+        board = Board()
+        board.via((20, 15), 2.0, 1.0, "", tented=tented)
+        return nearest_clear_spot(board.items, "AB", (20, 15), OUTLINE, layer=layer)
+
+    assert spot(None) == spot(True) == spot("front") == (20, 15)
+    for at in (spot(False), spot("back"), spot("front", "B.SilkS")):
+        assert at is not None
+        x0, y0, x1, y1 = text_box("AB", at, 1.0, 0.15, 0)
+        assert x1 <= 19 or x0 >= 21 or y1 <= 14 or y0 >= 16

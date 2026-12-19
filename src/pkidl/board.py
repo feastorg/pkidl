@@ -614,11 +614,26 @@ class Board:
              [Sym("uuid"), self._uuid("track", net, layer, str(start), str(end))]]
         )  # fmt: skip
 
-    def via(self, at: Point, size: float, drill: float, net: str) -> None:
-        """A through via, F.Cu to B.Cu."""
+    def via(self, at: Point, size: float, drill: float, net: str, *,
+            tented: bool | Side | str | None = None) -> None:  # fmt: skip
+        """A through via, F.Cu to B.Cu. *tented* is whether solder mask covers it:
+        ``True`` on both faces, ``False`` on neither, or on the one face it names,
+        ``Side.FRONT`` or ``"front"``. Where it is not said, the via has the board's
+        default, which KiCad takes to be covered."""
+        tenting: list[Node] = []
+        if tented is not None:
+            if isinstance(tented, str) and tented in ("front", "back"):
+                tented = Side(tented)
+            if not isinstance(tented, bool | Side):
+                raise ValueError(f"via(): tented= {tented!r} is not True, False, "
+                                 "'front' or 'back'")  # fmt: skip
+            # Face by face: KiCad passes over ``(tenting none)`` in a file of VERSION.
+            tenting = [[Sym("tenting"), *(
+                [Sym(face.value), Sym("yes" if tented in (True, face) else "no")]
+                for face in Side)]]  # fmt: skip
         self.items.append(
             [Sym("via"), _xy(at, "at"), [Sym("size"), num(size)], [Sym("drill"), num(drill)],
-             [Sym("layers"), "F.Cu", "B.Cu"], [Sym("net"), net],
+             [Sym("layers"), "F.Cu", "B.Cu"], *tenting, [Sym("net"), net],
              [Sym("uuid"), self._uuid("via", net, str(at))]]
         )  # fmt: skip
 

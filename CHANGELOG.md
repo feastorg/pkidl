@@ -9,6 +9,11 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- `Board.via(..., tented=)`: whether solder mask covers a via, on both faces (`True`),
+  neither (`False`) or the one it names (`"front"`, `"back"`). A via that does not say is
+  written as it was, and has the board's default, which KiCad takes to be covered.
+  `pkidl.silk` keeps text off a via on a face its mask is open on. The vias a router
+  puts in do not say. (#131)
 - A via on a path is measured. Its barrel is a resistance between its two faces,
   ρ·L/(π·(d + t)·t), with L the board's thickness, d its hole and t the plating, which
   the new `rules(plating=)` says: 0.02 mm where it says nothing. A reading has the via

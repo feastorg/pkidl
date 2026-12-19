@@ -3,6 +3,7 @@
 import pytest
 
 from pkidl.board import Board
+from pkidl.intent import Side
 from pkidl.sexpr import find, find_all, parse
 
 PART = """(footprint "R" (at {x} {y}) (property "Reference" "{ref}")
@@ -42,3 +43,31 @@ def test_a_pour_around_parts_hulls_its_nets_pads_grown_by_the_margin():
 def test_a_pour_around_parts_without_the_net_says_so():
     with pytest.raises(ValueError, match="no pad on net 'OUT1'"):
         Board().pour("OUT1", "F.Cu", around=[parse(PART.format(x=0, y=0, ref="R1"))])
+
+
+@pytest.mark.parametrize(
+    ("tented", "front", "back"),
+    [
+        (True, "yes", "yes"),
+        (False, "no", "no"),
+        ("front", "yes", "no"),
+        (Side.BACK, "no", "yes"),
+    ],
+)
+def test_a_via_says_each_face_its_mask_covers(tented, front, back):
+    # Face by face: KiCad passes over `(tenting none)` in a file of VERSION.
+    board = Board()
+    board.via((5, 5), 2.0, 1.0, "", tented=tented)
+    said = [[str(v) for v in face] for face in find(board.items[-1], "tenting")[1:]]  # type: ignore[index]
+    assert said == [["front", front], ["back", back]]
+
+
+def test_a_via_that_does_not_say_is_left_to_the_boards_default():
+    board = Board()
+    board.via((5, 5), 2.0, 1.0, "")
+    assert find(board.items[-1], "tenting") is None
+
+
+def test_a_via_tented_on_no_face_there_is_says_so():
+    with pytest.raises(ValueError, match="tented= 'top' is not"):
+        Board().via((5, 5), 2.0, 1.0, "", tented="top")
