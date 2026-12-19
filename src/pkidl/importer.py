@@ -156,9 +156,11 @@ def renamed(board: Node) -> list[str]:
     told apart by where on the board's edge it is drawn (it is read, and the part is
     still placed as any other, not fixed where the edge needs it, unless it is a hole);
     by footprint name with their number, footprints whose pads are all drilled and on no
-    net but are not holes, so that a hole left out can be seen; and, by footprint name,
-    how many of its items are on KiCad's UNDEFINED layer and left out of it
-    (``footprints``)."""
+    net but are not holes, so that a hole left out can be seen; by footprint name with
+    their number, every other footprint that is neither a part of the circuit nor a hole,
+    such as a logo, a pad on no net or a via placed as a footprint, whose place on the
+    board is layout and not read; and, by footprint name, how many of its items are
+    on KiCad's UNDEFINED layer and left out of it (``footprints``)."""
     return _Read(board).said
 
 
@@ -333,6 +335,21 @@ class _Read:
             self.said.append(f"{name}: {n} footprint{'s' if n > 1 else ''} of drilled pads "
                              "on no net, not holes: not every pad is a hole with at most "
                              "a ring")  # fmt: skip
+        read = {id(fp) for fp, _ in self.parts} | {id(fp) for fp in self.holes}
+        out: dict[tuple[str, bool], list[Node]] = {}
+        for fp in fps:
+            if id(fp) not in read and not _drilled_on_no_net(fp):
+                out.setdefault((str(fp[1]), bool(_pads(fp))), []).append(fp)
+        for (name, _), found in sorted(out.items()):
+            nets = sorted({net for fp in found for net in _pads(fp).values()})
+            on = f"on {', '.join(nets)} but never annotated" if nets else "on no net, not holes"
+            but = (
+                ", but for what is drawn of the board edge"
+                if any(_is_edge(c) for fp in found for c in fp[2:])
+                else ""
+            )
+            self.said.append(f"{name}: {len(found)} footprint{'s' if len(found) > 1 else ''} "
+                             f"{on}: not read{but}")  # fmt: skip
         for name, n in sorted(self.undefined.items()):
             self.said.append(f"{name}: {n} item{'s' if n > 1 else ''} on KiCad's UNDEFINED "
                              "layer left out of the footprint")  # fmt: skip

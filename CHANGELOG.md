@@ -596,6 +596,10 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Fixed
 
+- `pkidl.importer.renamed(board)` says which footprints are read neither as parts of the
+  circuit nor as holes, by name and how many: a logo, a pad on no net, a via placed as a
+  footprint. They were left out with nothing said. Where each sits is layout, and is
+  still not read. (#133)
 - `pkidl.importer.mechanical()` takes a part of the circuit that is a mounting hole on a
   net, such as a grounded standoff, for a hole as well: its entry has `"part": true` and
   the reference `circuit()` gives it, and the part stays in the circuit with its net. A
