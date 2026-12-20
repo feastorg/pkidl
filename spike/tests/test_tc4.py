@@ -59,7 +59,7 @@ def test_board_is_routed_and_byte_stable(tc4_board):
     assert {n for n, k in pads.items() if k > 1} <= routed
     log = (tc4_board.parent / "freerouting.log").read_text()
     before = re.search(r"Board has (\d+) pre-existing clearance violation", log)
-    after = re.search(r"\((\d+) unrouted and (\d+) violations\)",
+    after = re.search(r"\((\d+) unrouted and (\d+) violations?\)",
                       log.split("Auto-routing stage completed")[-1])  # fmt: skip
     assert after is not None and after[1] == "0"
     assert int(after[2]) == (int(before[1]) if before else 0)
