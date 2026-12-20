@@ -953,9 +953,9 @@ class Pour(Statement):
         poured_on(self.layer)
         for name in ("clearance", "min_thickness", "thermal_gap", "thermal_bridge"):
             value = getattr(self, name)
-            if value is None:
-                continue
-            if not (isinstance(value, int | float) and 0 <= value < float("inf")):
+            if value is None and name in ("clearance", "thermal_gap"):
+                continue  # the rules' to give
+            if not (isinstance(value, Real) and 0 <= float(value) < float("inf")):
                 raise ValueError(f"pour(): {name}= {value} is not a number of millimetres")
 
     def _said(self) -> dict[str, Any]:

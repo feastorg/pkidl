@@ -1,5 +1,8 @@
 """pkidl.Board.pour: a net's pour by intent, the whole board or around its pads."""
 
+from fractions import Fraction
+from typing import Any
+
 import pytest
 
 from pkidl.board import Board
@@ -156,7 +159,13 @@ def test_a_pour_takes_its_lengths_as_millimetres(value):
     for key in ("clearance", "min_thickness", "thermal_gap", "thermal_bridge"):
         with pytest.raises(ValueError, match=f"{key}= .* is not a number of millimetres"):
             board.pour("GND", "B.Cu", **{key: value})
+    for key in ("min_thickness", "thermal_bridge"):  # these are not the rules' to give
+        unsaid: dict[str, Any] = {key: None}
+        with pytest.raises(ValueError, match=f"{key}= None is not a number of millimetres"):
+            board.pour("GND", "B.Cu", **unsaid)
     assert board.statements() == () and _zones(board) == []
+    for number in (0, 1, 0.3, Fraction(3, 10)):
+        board.pour("GND", "B.Cu", min_thickness=number)
 
 
 def test_a_pour_around_parts_is_drawn_and_is_no_statement():
