@@ -3,10 +3,9 @@
 import math
 
 import pytest
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
 
 from pkidl.dsn import Via, Wire, write_dsn
-from pkidl.edge import shape
 from pkidl.project import NetClass
 from pkidl.sexpr import find, find_all, parse
 
@@ -150,11 +149,20 @@ NOTCHED = [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (24.0, 30.0), (24.0, 8.0), (16
            (16.0, 30.0), (0.0, 30.0)]  # fmt: skip
 
 
-def test_the_router_is_kept_in_from_a_notch_as_from_the_edge(tmp_path):
-    (inside,), out = _told(tmp_path, NOTCHED)
-    assert out == []
-    assert inside.equals(Polygon([(0.5, 0.5), (39.5, 0.5), (39.5, 29.5), (24.5, 29.5), (24.5, 7.5),
-                                  (15.5, 7.5), (15.5, 29.5), (0.5, 29.5)]))  # fmt: skip
+def test_a_notch_is_kept_out_of_as_a_cut_out_is(tmp_path):
+    (inside,), (out,) = _told(tmp_path, NOTCHED)
+    # The boundary is the hull's. From a pad over a boundary the router goes outside it.
+    assert inside.equals(box(0.5, 0.5, 39.5, 29.5))
+    assert out.equals(box(15.7, 7.7, 24.3, 30.3))
+
+
+@pytest.mark.parametrize("ring", [OUTLINE, OUTLINE[::-1]], ids=["one way", "the other"])
+def test_a_convex_outline_is_moved_in_as_it_was_wound(tmp_path, ring):
+    text = write_dsn(tmp_path / "b.dsn", [], ring, CLASSES, {}).read_text()
+    corners = [(0.5, 0.5), (39.5, 0.5), (39.5, 29.5), (0.5, 29.5)]
+    corners = corners if ring is OUTLINE else corners[::-1]
+    told = "  ".join(f"{x * 1000:g} {-y * 1000:g}" for x, y in [*corners, corners[0]])
+    assert f"(boundary (path pcb 0  {told}))" in text and "keepout" not in text
 
 
 def test_the_router_is_kept_out_of_a_cut_out_by_the_edges_clearance(tmp_path):
@@ -172,40 +180,27 @@ def test_a_curved_edge_has_few_corners_and_none_nearer_the_edge_than_asked(tmp_p
         return [(cx + r * math.cos(i * math.tau / n), cy + r * math.sin(i * math.tau / n))
                 for i in range(n)]  # fmt: skip
 
-    disc, hole = round_(20, 15, 14), round_(20, 15, 4)
-    # Bitten out of one side: an edge that curves in to the board.
-    bitten = shape(
-        [
-            *(
-                {"type": "gr_line", "start": a, "end": b}
-                for a, b in (
-                    ((29, 30), (40, 30)),
-                    ((40, 30), (40, 0)),
-                    ((40, 0), (0, 0)),
-                    ((0, 0), (0, 30)),
-                    ((0, 30), (11, 30)),
-                )
-            ),
-            {"type": "gr_arc", "start": (11, 30), "mid": (20, 21), "end": (29, 30)},
-        ]
-    )
+    disc, hole, bite = round_(20, 15, 14), round_(20, 12, 4), round_(20, 30, 9)
+    bitten = Polygon(OUTLINE).difference(Polygon(bite))
+    (inside,), (out,) = _told(tmp_path, disc, cutouts=[hole])
+    assert isinstance(bitten, Polygon)
+    _, (bay,) = _told(tmp_path, list(bitten.exterior.coords)[:-1])
     tenth = 1e-4  # mm: the tenth of a micrometre a DSN is written to
-    for outline in (disc, list(bitten.exterior.coords)[:-1]):
-        (inside,), (out,) = _told(tmp_path, outline, cutouts=[hole])
-        assert Polygon(outline).buffer(-0.5 + tenth).covers(inside)
-        assert out.buffer(tenth).covers(Polygon(hole).buffer(0.3))
-        assert len(inside.exterior.coords) < 150 and len(out.exterior.coords) < 150
-        # And no further from it than it need be.
-        assert inside.buffer(0.03).covers(Polygon(outline).buffer(-0.5))
-        assert Polygon(hole).buffer(0.33).covers(out)
+    assert Polygon(disc).buffer(-0.5 + tenth).covers(inside)
+    assert inside.buffer(0.011).covers(Polygon(disc).buffer(-0.5))
+    for kept, off in ((out, Polygon(hole)), (bay, Polygon(OUTLINE).intersection(Polygon(bite)))):
+        assert kept.buffer(tenth).covers(off.buffer(0.3, join_style="mitre"))
+        assert off.buffer(0.321, join_style="mitre").covers(kept)
+    assert max(len(area.exterior.coords) for area in (inside, out, bay)) < 150
 
 
-def test_a_board_with_a_neck_no_track_goes_through_is_given_in_its_parts(tmp_path):
-    necked = [(0.0, 0.0), (15.0, 0.0), (15.0, 12.0), (25.0, 12.0), (25.0, 0.0), (40.0, 0.0),
-              (40.0, 30.0), (25.0, 30.0), (25.0, 12.8), (15.0, 12.8), (15.0, 30.0),
-              (0.0, 30.0)]  # fmt: skip
-    left, right = _told(tmp_path, necked)[0]
-    assert left.bounds == (0.5, 0.5, 14.5, 29.5) and right.bounds == (25.5, 0.5, 39.5, 29.5)
+def test_board_closed_in_by_what_is_cut_out_round_it_is_not_kept_out_of(tmp_path):
+    # A slot in the shape of a C, its mouth 0.5 mm: 0.3 mm wider each side, it closes.
+    slot = Polygon([(10, 8), (30, 8), (30, 14.75), (29, 14.75), (29, 9), (11, 9), (11, 21),
+                    (29, 21), (29, 15.25), (30, 15.25), (30, 22), (10, 22)])  # fmt: skip
+    _, (out,) = _told(tmp_path, OUTLINE, cutouts=[list(slot.exterior.coords)[:-1]])
+    assert not out.buffer(0).intersects(box(11.4, 9.4, 28.6, 20.6))
+    assert out.buffer(1e-4).covers(slot.buffer(0.29))
 
 
 def test_a_board_all_within_the_edges_clearance_is_said_to_be(tmp_path):

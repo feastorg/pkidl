@@ -1033,10 +1033,11 @@ for 48.698 mm between them: five gaps of 1.4996 mm, and the solver says so
 edge that is clear, of 60 mm`).
 
 The router is given the same outline, and each cut-out in it (`Job.outline`,
-`Job.cutouts`). The DSN writer moves the edge in by `rules(edge=)`, and a cut-out out by
-it, less the clearance the router keeps from a keepout itself. Where the board is too
-narrow at a neck for a track to keep off both its edges, the router has the parts either
-side of it and says a net across is left unmade.
+`Job.cutouts`). Its boundary is the outline's convex hull, in by `rules(edge=)`; what the
+hull has and the board has not, each notch and each cut-out, is a keepout, wider by the
+same less the clearance the router keeps from a keepout itself. A notch is not left to
+the boundary, since from a pad whose copper reaches over its boundary Freerouting lays a
+track outside it and says nothing is unmade.
 
 Open after this:
 
@@ -1394,9 +1395,9 @@ The fan controller meets milestone 2's bar: its circuit's netlist, all 49 parts 
 nothing unconnected and no DRC error, beside a reference that has none. What the row
 also says, and the bar does not ask:
 
-- **Twice the track**, 1085 mm to the reference's 534. Ground is carried by tracks on
-  this board: with the pour known the router left pads of ground cut off, KiCad said
-  so, and the board was routed again without it. Since the router was given the board's
+- **Twice the track**, 1085 mm to the reference's 534. Ground was carried by tracks in
+  this run: with the pour known the router left pads of ground cut off, KiCad said so,
+  and the board was routed again without it. Since the router was given the board's
   rounded corners (#13) ground keeps its pour, and the board has 809 mm and 40 vias.
 - **218 warnings to 42**: 188 are reference text over pads and over other text (#26),
   and 30 are silk by the board's edge, where the fan headers' housings are.
