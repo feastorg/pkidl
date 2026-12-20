@@ -1326,9 +1326,9 @@ P2.3 is cut off from the rest of GND: on a piece of its pour on B.Cu that is apa
 ```
 
 A run to join it lays 2.9 mm of track and a via, with the pad taken off the pour. The
-check finds nothing cut off, and ground keeps its pour. Before the router was given the board's rounded corners (#13) the
-first run left three pads cut off, the run to join them could not, and a third run
-carried ground by tracks.
+check finds nothing cut off, and ground keeps its pour. Before the router was given the
+board's rounded corners (#13) the first run left three pads cut off, the run to join
+them could not, and a third run carried ground by tracks.
 
 A build routes with `neck_down` and `fan_out` off: a class's track width is
 the least its rules allow, so a track that narrows into a pin is an error, and in
@@ -1402,6 +1402,7 @@ also says, and the bar does not ask:
 - **218 warnings to 42**: 188 are reference text over pads and over other text (#26),
   and 30 are silk by the board's edge, where the fan headers' housings are.
 - **The ground pour is in two pieces**, joined by track, where the reference's is one.
+  Since #13 it is one.
 
 On T0 the pour does carry ground, by KiCad's word: one via and 142 mm of track, where
 with ground routed by track it had 157 mm. Its

@@ -551,7 +551,7 @@ def test_the_fan_controllers_board_file_is_routed_by_freerouting_with_nothing_le
         ("poured-join", 0),
     ]
     (joined,) = built.routed.joined
-    assert joined.startswith("GND keeps its pour: ")
+    assert joined.startswith("GND keeps its pour: ") and built.routed.taken_off == ("P2.3",)
     assert built.routed.cut and {c.net for c in built.routed.cut} == {"GND"}
     assert all(c.layer == "B.Cu" and c.fenced for c in built.routed.cut)
     # The board is checked again with the join laid: nothing left.
