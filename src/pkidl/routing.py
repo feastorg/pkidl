@@ -72,7 +72,8 @@ class Job:
     """One run of a router: what it routes, around what, and how.
 
     *footprints* are placed board nodes and *outline* the board edge as a closed polygon,
-    in board millimetres; the router is kept *edge_clearance* inside it and
+    in board millimetres, with *cutouts* the closed polygons cut out of the board within
+    it; the router is kept *edge_clearance* from both and
     *hole_clearance* from an unplated hole, as KiCad is asked to hold them. *netclasses* and
     their *members* are as ``pkidl.project.write_project`` takes them: the first is
     Default. With *only*, just those nets are routed and every pin stays an obstacle.
@@ -103,6 +104,7 @@ class Job:
     fan_out: bool = True
     cross_planes: bool = True
     quick: bool = False
+    cutouts: Sequence[Sequence[Point]] = ()
 
 
 @dataclass(frozen=True)

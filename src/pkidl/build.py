@@ -37,8 +37,8 @@ paths laid first and alone, and the branches of their nets no wider than any oth
 path are in a group named for the width (``0.562 mm path``), and the rules file holds
 KiCad to the width of the group. A track drawn again by hand is in no group.
 
-A router is given the box around the board's outline. The placement keeps parts inside
-the outline as it is drawn; the routing does not yet.
+A router is given the board's outline as it is drawn and each cut-out in it, as the
+placement keeps parts to them and a pour fills to them.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LinearRing, LineString, Point, Polygon
 
 from pkidl.dsn import Via, Wire
 from pkidl.fill import Cut, Plane, cut_off, prefill, spare, standing, starved, unjoin
@@ -103,6 +103,18 @@ def _ours(path: Path) -> bool | None:
     if not path.exists():
         return None
     return path.is_file() and f"# {WRITTEN}".encode() in path.read_bytes().splitlines()
+
+
+def _corners(ring: LinearRing) -> list[tuple[float, float]]:
+    """A ring's corners as a router is given them, the same however it was drawn: clockwise
+    as the front shows them, from the leftmost and of those the topmost, and none on the
+    straight between two others."""
+    pts = [(x, y) for x, y in ring.coords[:-1]]
+    if not ring.is_ccw:  # counter-clockwise with y up is clockwise with y down
+        pts.reverse()
+    first = pts.index(min(pts))
+    pts = pts[first:] + pts[:first]
+    return [(x, y) for x, y in LinearRing(pts).simplify(0).coords[:-1]]
 
 
 def _sized(item: Node, unsized: Mapping[str, tuple[str, ...]], clearance: float) -> Node:
@@ -280,12 +292,10 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
 
         if routes is not None:
             assert board.extent is not None  # a board with no outline has no solution
-            x0, y0, x1, y1 = board.extent
-            outline = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
             unrouted = list(built.items)  # the board as it is before a track is laid
             # A pour fills inside the outline as it is drawn, as far from its edge as the
             # rules say and from an unplated hole as KiCad asks.
-            inside = board.edge() or Polygon(outline)
+            inside = board.edge() or Polygon.from_bounds(*board.extent)
             # Said once, so the pour the router is told of and the one checked are one.
             fill_as = (inside, rules.edge.mm, {"": Job.hole_clearance})
 
@@ -332,7 +342,8 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
 
             job = Job(
                 footprints=[item for item in built.items if item[0] == "footprint"],
-                outline=outline,
+                outline=_corners(inside.exterior),
+                cutouts=[_corners(ring) for ring in inside.interiors],
                 netclasses=classes,
                 members=members,
                 edge_clearance=rules.edge.mm,

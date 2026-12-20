@@ -72,9 +72,8 @@ target on length is a reason to leave it out.
 Done 2026-11-13: the seven steps are merged, and the Corpus workflow scores the built
 board with its circuit's netlist, all 49 parts placed, nothing unconnected and no DRC
 error, beside a reference that has none (`docs/design/board-files.md`, "As built, the
-build", has the row and what it shows that the bar does not ask). Tracked in #8, which
-stays open for the router being given the box around the board and not its outline
-(#13).
+build", has the row and what it shows that the bar does not ask). Tracked in #8, whose last
+step gave the router the board's outline and not the box around it (#13).
 
 In order; each a PR with its tests:
 
