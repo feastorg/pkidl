@@ -189,6 +189,8 @@ def test_a_run_hands_back_the_sessions_wires_and_vias_and_what_the_log_says(tmp_
     [
         ("\n".join([PASS.format(n=2), PASS.format(n=1), COMPLETED.format(n=0, v=4)]), 0),
         ("\n".join([PASS.format(n=2), COMPLETED.format(n=12, v=0), "Saving output"]), 12),
+        # One violation is written in the singular.
+        (COMPLETED.format(n=3, v=1).replace("1 violations", "1 violation"), 3),
         # The last stage to complete is the one that stands.
         ("\n".join([COMPLETED.format(n=5, v=0), PASS.format(n=4), COMPLETED.format(n=1, v=0)]), 1),
         # A router that stopped before its autorouter was done has not said.
