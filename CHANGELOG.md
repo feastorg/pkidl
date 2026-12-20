@@ -442,7 +442,8 @@ Unreleased. History before this file was reconstructed from the git log.
   `LookupError`: a pour on a net the board has not got was built, and one by a given name
   was written on that name and not on the net's own. A layer other than `F.Cu` and
   `B.Cu` raises `ValueError`. Both hold for a pour `around=` parts as well, which is
-  drawn and is no statement. A board with no circuit takes any net. (#19)
+  drawn and is no statement. A board with no circuit takes any net. A length that is not
+  a number of millimetres raises `ValueError` over the whole board. (#19)
 - A build owns `<name>.kicad_dru`. The file it writes has a line under its version,
   `# pkidl's build of this board writes this file, and deletes it when no rule is
   left` (`pkidl.build.WRITTEN`), and a build of a board with no rule to write deletes

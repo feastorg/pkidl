@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -323,6 +323,9 @@ class Board:
                                   f"has {there}")  # fmt: skip
             if isinstance(statement, Pour) and self.extent is None:
                 raise ValueError("pour over the whole board before its outline is drawn")
+        # A pour made for another board may have its net by the name it goes by here.
+        statements = tuple(replace(s, net=self._net(s.net)) if isinstance(s, Pour) else s
+                           for s in statements)  # fmt: skip
         for statement in statements:
             if isinstance(statement, Pour) and statement not in self._statements:
                 self._draw(statement)
@@ -709,16 +712,19 @@ class Board:
         be. The thermal gap is never made wider than ``zone``'s own. On a board with
         no rules, and until it is built, both are ``zone``'s own."""
         intent.poured_on(layer)
-        if self.circuit.nets():
-            net = self.circuit.net(net)
-        elif isinstance(net, str):
-            net = Net(net, self.circuit)
+        net = self._net(net)
         if around is None:
             statement = Pour(net, layer, **zone, source=intent._written_at())
             self.add(statement)
             return statement
         self._pour(net.name, layer, pad_hull(around, net.name, margin), zone)
         return None
+
+    def _net(self, net: Net | str) -> Net:
+        """The circuit's net of that name, or any net on a board with no circuit."""
+        if self.circuit.nets():
+            return self.circuit.net(net)
+        return net if isinstance(net, Net) else Net(net, self.circuit)
 
     def _draw(self, pour: Pour) -> None:
         """The zone of a pour over the whole board."""

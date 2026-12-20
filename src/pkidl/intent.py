@@ -951,6 +951,12 @@ class Pour(Statement):
 
     def __post_init__(self) -> None:
         poured_on(self.layer)
+        for name in ("clearance", "min_thickness", "thermal_gap", "thermal_bridge"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if not (isinstance(value, int | float) and 0 <= value < float("inf")):
+                raise ValueError(f"pour(): {name}= {value} is not a number of millimetres")
 
     def _said(self) -> dict[str, Any]:
         """What it says of the pour beyond its net and layer, where that is not what one

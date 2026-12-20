@@ -6,6 +6,7 @@ from pkidl.board import Board
 from pkidl.circuit import Circuit
 from pkidl.intent import Side
 from pkidl.sexpr import find, find_all, parse
+from pkidl.units import mm
 
 PART = """(footprint "R" (at {x} {y}) (property "Reference" "{ref}")
   (pad "1" smd rect (at 0 0) (size 1 2) (layers "F.Cu") (net "VS"))
@@ -117,6 +118,45 @@ def test_a_pour_added_from_another_board_is_drawn():
     with pytest.raises(ValueError, match="outline"):
         bare.add(said)
     assert bare.statements() == ()
+
+
+def test_a_pour_from_another_board_is_on_the_net_as_this_one_has_it():
+    other = Board()  # no circuit: any name is a net
+    other.outline_rounded_rect(0, 0, 10, 10, 0)
+    named, unknown = other.pour("VOUT", "F.Cu"), other.pour("GDN", "B.Cu")
+    assert named is not None and unknown is not None
+    board = _with_nets()
+    board.add(named)
+    assert _zones(board) == [("Net-(C2-Pad1)", "F.Cu")]
+    # Said here as well, it is the same pour.
+    board.pour("VOUT", "F.Cu")
+    assert len(board.statements()) == 1 and len(_zones(board)) == 1
+    # One of a net this board has not got is refused, and nothing said with it is kept.
+    ground = _with_nets().pour("GND", "B.Cu")
+    assert ground is not None
+    with pytest.raises(LookupError, match="no net 'GDN'"):
+        board.add(ground, unknown)
+    assert len(board.statements()) == 1 and len(_zones(board)) == 1
+
+
+def test_everything_a_pour_says_is_in_its_zone():
+    said = {"clearance": 0.3, "min_thickness": 0.4, "thermal_gap": 0.6, "thermal_bridge": 0.7,
+            "priority": 2}  # fmt: skip
+    poured, drawn = _with_nets(), _with_nets()
+    for solid in (True, False):
+        poured.pour("GND", "F.Cu" if solid else "B.Cu", **said, solid=solid)
+        drawn.zone("GND", "F.Cu" if solid else "B.Cu", [(0, 0), (40, 0), (40, 30), (0, 30)],
+                   **said, solid=solid)  # fmt: skip
+    assert poured.items == drawn.items
+
+
+@pytest.mark.parametrize("value", [-0.1, float("nan"), 0.3 * mm, "0.3"])
+def test_a_pour_takes_its_lengths_as_millimetres(value):
+    board = _with_nets()
+    for key in ("clearance", "min_thickness", "thermal_gap", "thermal_bridge"):
+        with pytest.raises(ValueError, match=f"{key}= .* is not a number of millimetres"):
+            board.pour("GND", "B.Cu", **{key: value})
+    assert board.statements() == () and _zones(board) == []
 
 
 def test_a_pour_around_parts_is_drawn_and_is_no_statement():
