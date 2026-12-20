@@ -5,11 +5,14 @@ The first tests run a stand-in for the command through ``$FREEROUTING``. The las
 Freerouting, and are skipped where it is not installed.
 """
 
+import math
 import os
 import sys
 from dataclasses import replace
 
 import pytest
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import unary_union
 
 from pkidl.board import Board
 from pkidl.dsn import Via, Wire, write_dsn
@@ -268,3 +271,105 @@ def test_freerouting_routes_a_board_in_stages(tmp_path, router):
     nets = [str(find(s, "net")[1]) for s in find_all(board.sexpr(), "segment")]  # type: ignore[index]
     assert set(nets) == {"A", "B"}
     assert len(nets) == sum(len(w.points) - 1 for w in routed.wires)
+
+
+NOTCH = [(13.0, 5.0), (19.0, 5.0), (19.0, 20.0), (13.0, 20.0)]
+SLOT = [(13.0, 4.0), (19.0, 4.0), (19.0, 16.0), (13.0, 16.0)]
+
+
+@pytest.mark.parametrize(
+    ("cut", "how"),
+    [
+        (NOTCH, {"outline": [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (19.0, 20.0), (19.0, 5.0),
+                             (13.0, 5.0), (13.0, 20.0), (0.0, 20.0)]}),
+        (SLOT, {"cutouts": [SLOT]}),
+    ],
+    ids=["notch", "cut-out"],
+)  # fmt: skip
+def test_freerouting_goes_round_what_is_cut_out_of_the_board(tmp_path, router, cut, how):
+    """Across the straight way between the two resistors. Told of the box alone, it
+    routes over it."""
+    off = Polygon(cut)
+
+    def copper(job):
+        run = router.route(job, tmp_path, "b")
+        assert run.unrouted == 0
+        return unary_union([LineString(w.points).buffer(w.width / 2) for w in run.wires])
+
+    boxed = Job(FOOTPRINTS, OUTLINE, CLASSES, {})
+    assert copper(boxed).intersects(off)
+    assert copper(replace(boxed, **how)).distance(off) >= 0.5
+
+
+def _beside(x: float, y: float, net: str, ref: str):
+    """A part of one pad, 1 mm square, centred on (x, y)."""
+    return parse(f'(footprint "P" (at {x} {y}) (property "Reference" "{ref}") '
+                 f'(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") '
+                 f'(net "{net}")))')  # fmt: skip
+
+
+AS_BUILT = {"neck_down": False, "fan_out": False}  # how ``pkidl.build`` has a board routed
+BAY = [(16.0 + 4 - 4 * math.cos(a * math.pi / 60), 12 - 4 * math.sin(a * math.pi / 60))
+       for a in range(61)]  # fmt: skip
+BOX = [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0)]
+
+
+@pytest.mark.parametrize(
+    "notch", [[(24.0, 8.0), (16.0, 8.0)], BAY[::-1]], ids=["square", "round"]
+)  # fmt: skip
+@pytest.mark.parametrize("gap", [0.3, 0.5])
+def test_freerouting_goes_round_a_notch_from_pads_beside_it(tmp_path, router, notch, gap):
+    """From a pad over its boundary Freerouting goes outside it, across the notch, and
+    says it left nothing: so a notch is a keepout as well."""
+    outline = [*BOX, (24.0, 30.0), *notch, (16.0, 30.0), (0.0, 30.0)]
+    parts = [_beside(x, y, net, f"{net}{side}")
+             for net, y in (("A", 20.0), ("B", 24.0))
+             for side, x in ((1, 15.5 - gap), (2, 24.5 + gap))]  # fmt: skip
+    off = Polygon([(16, 30), (24, 30), *notch])
+    job = Job(parts, outline, [NetClass("Default", 0.2, 0.25)], {})
+    run = router.route(job, tmp_path, "b")
+    assert run.unrouted == 0 and run.wires
+    # As a build routes it may not find the way round, and says so.
+    for found in (run, router.route(replace(job, **AS_BUILT), tmp_path, "b")):
+        for w in found.wires:
+            assert LineString(w.points).buffer(w.width / 2).distance(off) >= 0.5
+
+
+def test_freerouting_stays_in_from_a_curved_edge_from_pads_that_are_at_its_limit(tmp_path, router):
+    """Two pads 0.5 mm from a round board's edge, and between them a wall to 0.55 mm from
+    it: no way past. From a pad over its boundary the router goes past the wall's end,
+    0.2 mm from the edge, and says it left nothing."""
+    edge = Point(20, 20).buffer(14, quad_segs=180)
+    up = math.sqrt(13.4998**2 - 3.3**2) - 0.3  # the outer corner of each 0.6 mm square
+    pads = [parse(f'(footprint "P" (at {x} {20 - up}) (property "Reference" "{ref}") '
+                  '(pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net "A")))')
+            for ref, x in (("R1", 17), ("R2", 23))]  # fmt: skip
+    wall = [(19.5, 6.55), (20.5, 6.55), (20.5, 33.0), (19.5, 33.0)]
+    outline = [(x, y) for x, y in edge.exterior.coords[:-1]]
+    run = router.route(Job(pads, outline, [NetClass("Default", 0.2, 0.25)], {},
+                           keepouts=[("F.Cu", wall), ("B.Cu", wall)]), tmp_path, "b")  # fmt: skip
+    assert run.unrouted == 1 and run.wires == ()
+
+
+def test_freerouting_goes_through_a_neck_a_track_fits(tmp_path, router):
+    """A track of 0.25 mm with 0.5 mm either side of it, through 1.3 mm and not 1.2 mm."""
+    for neck, unmade in ((1.3, 0), (1.2, 1)):
+        top, bottom = 15 - neck / 2, 15 + neck / 2
+        outline = [(0, 0), (15, 0), (15, top), (25, top), (25, 0), (40, 0), (40, 30), (25, 30),
+                   (25, bottom), (15, bottom), (15, 30), (0, 30)]  # fmt: skip
+        parts = [_beside(8, 15, "A", "A1"), _beside(32, 15, "A", "A2")]
+        run = router.route(Job(parts, outline, [NetClass("Default", 0.2, 0.25)], {}), tmp_path, "b")
+        assert run.unrouted == unmade, neck
+
+
+def test_freerouting_routes_on_board_closed_in_by_a_slot(tmp_path, router):
+    slot = [(10, 8), (30, 8), (30, 14.75), (29, 14.75), (29, 9), (11, 9), (11, 21), (29, 21),
+            (29, 15.25), (30, 15.25), (30, 22), (10, 22)]  # fmt: skip
+    parts = [_beside(13, 15, "A", "A1"), _beside(27, 15, "A", "A2"), _beside(5, 15, "B", "B1"),
+             _beside(20, 12, "B", "B2")]  # fmt: skip
+    job = Job(parts, [*BOX, (0.0, 30.0)], [NetClass("Default", 0.2, 0.25)], {}, cutouts=[slot])
+    run = router.route(job, tmp_path, "b")
+    # A is joined on the island, and B, from outside it, is left unmade and not laid over.
+    assert run.unrouted == 1 and any(w.net == "A" for w in run.wires)
+    copper = unary_union([LineString(w.points).buffer(w.width / 2) for w in run.wires])
+    assert copper.distance(Polygon(slot)) >= 0.5

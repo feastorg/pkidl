@@ -9,6 +9,11 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- `Board.via(..., tented=)`: whether solder mask covers a via, on both faces (`True`),
+  neither (`False`) or the one it names (`"front"`, `"back"`). A via that does not say is
+  written as it was, and has the board's default, which KiCad takes to be covered.
+  `pkidl.silk` keeps text off a via on a face its mask is open on. The vias a router
+  puts in do not say. (#131)
 - A via on a path is measured. Its barrel is a resistance between its two faces,
   ρ·L/(π·(d + t)·t), with L the board's thickness, d its hole and t the plating, which
   the new `rules(plating=)` says: 0.02 mm where it says nothing. A reading has the via
@@ -596,6 +601,22 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Fixed
 
+- A router is given the board's outline as it is drawn, with its rounded corners and its
+  notches, and kept out of each cut-out. It was given the box around the outline, and
+  could lay a track where there is no board. `pkidl.routing.Job` and
+  `pkidl.dsn.write_dsn` take `cutouts=`, and an outline need not be convex. A board that
+  is a plain rectangle is routed from the same file as before. (#13)
+- `pkidl.importer.renamed(board)` says how many Bezier curves are drawn on Edge.Cuts, by
+  the board and by each footprint name, which the outline is read without. They were left
+  out with nothing said, a cut-out drawn with them among them, and a footprint that draws
+  one could be said to have it read. (#137)
+- `pkidl.importer.renamed(board)` says which footprints are read neither as parts of the
+  circuit nor as holes, by name and how many: a logo, a pad on no net, a via placed as a
+  footprint. They were left out with nothing said. Where each sits is layout, and is
+  still not read. (#133)
+- `Board.outline_rounded_rect` with a radius of 0 draws a rectangle with square corners.
+  It drew an arc of no size at each corner, and KiCad took the outline for a broken one.
+  (#132)
 - `pkidl.importer.mechanical()` takes a part of the circuit that is a mounting hole on a
   net, such as a grounded standoff, for a hole as well: its entry has `"part": true` and
   the reference `circuit()` gives it, and the part stays in the circuit with its net. A

@@ -16,14 +16,19 @@ KiCad's DRC judges the result.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from shapely.geometry import Polygon
+
 from pkidl.board import Point
+from pkidl.fill import _slit
 from pkidl.project import NetClass
 from pkidl.sexpr import Node, find, find_all, parse
 
 VIA = "Via[0-1]_{d}:{h}_um"
+COARSE = 0.01  # mm: how far a curve may be from the straight lines a router is given
 
 
 def via_padstack(diameter: float, drill: float) -> str:
@@ -205,12 +210,21 @@ def write_dsn(
     class_clearances: dict[tuple[str, str], float] | None = None,
     areas: list[tuple[str, list[Point]]] | None = None,
     planes: list[tuple[str, str, list[Point]]] | None = None,
+    cutouts: Sequence[Sequence[Point]] = (),
 ) -> Path:
     """Write *path* for routing *footprints* (placed board nodes) inside *outline*.
 
-    *outline* is the board edge as a closed polygon in board millimetres; the
-    router is kept *edge_clearance* inside it. Netclasses and their members are
-    as given to ``pkidl.project.write_project``: the first is Default.
+    *outline* is the board edge as a closed polygon in board millimetres, and *cutouts*
+    the closed polygons cut out of the board within it; the router is kept
+    *edge_clearance* from both. Netclasses and their members are as given to
+    ``pkidl.project.write_project``: the first is Default.
+
+    The router's boundary is the outline's convex hull, that far in. What the hull has
+    and the board has not, each notch and each cut-out, is a keepout on every layer,
+    wider all round by what *edge_clearance* is more than the first class's clearance,
+    which the router keeps from a keepout. A notch is not left to the boundary: from a
+    pad whose copper reaches over its boundary Freerouting 2.5.0 lays a track outside
+    it, and says nothing. Raises ``ValueError`` where nothing of the hull is that far in.
 
     An unplated hole is a keepout on every layer: a circle as wide as the hole or as
     its pad, whichever is wider, since such a pad can have a ring round the hole that
@@ -304,9 +318,21 @@ def write_dsn(
             v.padstack, [f"(circle {layer} {_n(diameter * 1000)})" for layer in ("F.Cu", "B.Cu")]
         )
 
-    inset = _inset(outline, edge_clearance)
-    boundary = "  ".join(f"{_n(x * 1000)} {_n(-y * 1000)}" for x, y in inset + inset[:1])
     default = netclasses[0]
+    board = Polygon(outline)
+    hull = board.convex_hull
+    assert isinstance(hull, Polygon)
+    notches = hull.difference(board)
+    off = [g for g in getattr(notches, "geoms", [notches]) if g.area > 1e-9]
+    inside = _inset(hull, edge_clearance, outline[0], board.exterior.is_ccw)
+    if not inside:
+        raise ValueError(f"no part of the board is {edge_clearance:g} mm in from its edge")
+    beyond = max(0.0, edge_clearance - default.clearance)
+    cut = [part for g in [*off, *map(Polygon, cutouts)] for part in _widened(g, beyond)]
+
+    def closed(ring: Sequence[Point]) -> str:
+        return "  ".join(f"{_n(x * 1000)} {_n(-y * 1000)}" for x, y in [*ring, ring[0]])
+
     lines = [
         f"(pcb {_q(path.name)}",
         "  (parser",
@@ -320,12 +346,10 @@ def write_dsn(
         "  (structure",
         "    (layer F.Cu (type signal) (property (index 0)))",
         "    (layer B.Cu (type signal) (property (index 1)))",
-        f"    (boundary (path pcb 0  {boundary}))",
-        *(f'    (keepout "" (polygon {layer} 0  '
-          + "  ".join(f"{_n(x * 1000)} {_n(-y * 1000)}" for x, y in poly + poly[:1]) + "))"
-          for layer, poly in areas or []),
-        *(f"    (plane {_q(net)} (polygon {layer} 0  "
-          + "  ".join(f"{_n(x * 1000)} {_n(-y * 1000)}" for x, y in poly + poly[:1]) + "))"
+        f"    (boundary (path pcb 0  {closed(inside)}))",
+        *(f'    (keepout "" (polygon signal 0  {closed(part)}))' for part in cut),
+        *(f'    (keepout "" (polygon {layer} 0  {closed(poly)}))' for layer, poly in areas or []),
+        *(f"    (plane {_q(net)} (polygon {layer} 0  {closed(poly)}))"
           for net, layer, poly in planes or []),
         f"    (via {_q(via_names[default.name])})",
         f"    (rule (width {_n(default.track_width * 1000)}) "
@@ -379,30 +403,38 @@ def write_dsn(
     return path
 
 
-def _inset(outline: list[Point], d: float) -> list[Point]:
-    """Offset a convex polygon, of either winding, inward by *d*."""
-    n = len(outline)
-    area = sum(outline[i][0] * outline[(i + 1) % n][1] - outline[(i + 1) % n][0] * outline[i][1]
-               for i in range(n))  # fmt: skip
-    sign = 1 if area > 0 else -1
-    lines = []
-    for i in range(n):
-        (x1, y1), (x2, y2) = outline[i], outline[(i + 1) % n]
-        length = math.hypot(x2 - x1, y2 - y1)
-        nx, ny = -(y2 - y1) / length * sign, (x2 - x1) / length * sign
-        lines.append(((x1 + nx * d, y1 + ny * d), (x2 + nx * d, y2 + ny * d)))
-    out = []
-    for i in range(n):
-        (p1, p2), (p3, p4) = lines[i - 1], lines[i]
-        den = (p1[0] - p2[0]) * (p3[1] - p4[1]) - (p1[1] - p2[1]) * (p3[0] - p4[0])
-        if abs(den) < 1e-12:
-            out.append(p3)
-            continue
-        a = p1[0] * p2[1] - p1[1] * p2[0]
-        b = p3[0] * p4[1] - p3[1] * p4[0]
-        out.append((round((a * (p3[0] - p4[0]) - (p1[0] - p2[0]) * b) / den, 6),
-                    round((a * (p3[1] - p4[1]) - (p1[1] - p2[1]) * b) / den, 6)))  # fmt: skip
-    return out
+def _inset(hull: Polygon, d: float, start: Point, ccw: bool) -> list[Point]:
+    """The convex *hull* moved in by *d*, wound as *ccw* says from the corner nearest
+    *start*; empty where nothing is left of it. A curve has no more corners than keep it
+    within ``COARSE`` of where it is, and only ever outside it: a pad as near the edge as
+    it may be is then inside, and from one that is not Freerouting may leave the board.
+    It keeps more than that from its boundary itself."""
+    exact = hull.buffer(-d, join_style="mitre")
+    if exact.is_empty:
+        return []
+    inner = exact.simplify(COARSE)
+    if not inner.covers(exact):
+        inner = hull.buffer(COARSE - d, join_style="mitre").simplify(COARSE)
+    assert isinstance(inner, Polygon)
+    pts = [(round(x, 6), round(y, 6)) for x, y in inner.exterior.coords[:-1]]
+    if inner.exterior.is_ccw != ccw:
+        pts.reverse()
+    first = min(range(len(pts)), key=lambda i: (math.dist(pts[i], start), pts[i]))
+    return pts[first:] + pts[:first]
+
+
+def _widened(off: Polygon, d: float) -> list[list[Point]]:
+    """What is *off* the board, wider all round by *d*, as outlines of one polygon each.
+    Board that the widening closes in, as a peninsula with a narrow neck, is a hole in
+    one, which its outline goes round by a slit (``pkidl.fill._slit``). A curve has no
+    more corners than keep it within twice ``COARSE`` of where it is, and only ever
+    outside it."""
+    exact = off.buffer(d, join_style="mitre")
+    few = exact.simplify(COARSE)
+    if not few.covers(exact):
+        few = off.buffer(d + COARSE, join_style="mitre").simplify(COARSE)
+    parts = [g for g in getattr(few, "geoms", [few]) if not g.is_empty]
+    return sorted(([(round(x, 6), round(y, 6)) for x, y in _slit(g)] for g in parts), key=min)
 
 
 @dataclass(frozen=True)

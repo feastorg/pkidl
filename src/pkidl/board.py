@@ -579,7 +579,8 @@ class Board:
         self.extent = (min(xs), min(ys), max(xs), max(ys))
 
     def outline_rounded_rect(self, x0: float, y0: float, x1: float, y1: float, r: float) -> None:
-        """Board edge: a rectangle with radius-*r* corners, on Edge.Cuts."""
+        """Board edge: a rectangle with radius-*r* corners, square where it is 0, on
+        Edge.Cuts."""
         self.extent = (x0, y0, x1, y1)
         w = 0.05
         for a, b in [
@@ -593,6 +594,8 @@ class Board:
                  [Sym("layer"), "Edge.Cuts"], [Sym("uuid"), self._uuid("edge", str(a), str(b))]]
             )  # fmt: skip
             self._edge.append({"type": "gr_line", "start": a, "end": b})
+        if r == 0:
+            return  # KiCad takes no outline with an arc of no size
         k = r * (1 - math.sqrt(0.5))
         for start, mid, end in [
             ((x0, y0 + r), (x0 + k, y0 + k), (x0 + r, y0)),
@@ -614,11 +617,26 @@ class Board:
              [Sym("uuid"), self._uuid("track", net, layer, str(start), str(end))]]
         )  # fmt: skip
 
-    def via(self, at: Point, size: float, drill: float, net: str) -> None:
-        """A through via, F.Cu to B.Cu."""
+    def via(self, at: Point, size: float, drill: float, net: str, *,
+            tented: bool | Side | str | None = None) -> None:  # fmt: skip
+        """A through via, F.Cu to B.Cu. *tented* is whether solder mask covers it:
+        ``True`` on both faces, ``False`` on neither, or on the one face it names,
+        ``Side.FRONT`` or ``"front"``. Where it is not said, the via has the board's
+        default, which KiCad takes to be covered."""
+        tenting: list[Node] = []
+        if tented is not None:
+            if isinstance(tented, str) and tented in ("front", "back"):
+                tented = Side(tented)
+            if not isinstance(tented, bool | Side):
+                raise ValueError(f"via(): tented= {tented!r} is not True, False, "
+                                 "'front' or 'back'")  # fmt: skip
+            # Face by face: KiCad 10 passes over a via's ``(tenting none)``.
+            tenting = [[Sym("tenting"), *(
+                [Sym(face.value), Sym("yes" if tented in (True, face) else "no")]
+                for face in Side)]]  # fmt: skip
         self.items.append(
             [Sym("via"), _xy(at, "at"), [Sym("size"), num(size)], [Sym("drill"), num(drill)],
-             [Sym("layers"), "F.Cu", "B.Cu"], [Sym("net"), net],
+             [Sym("layers"), "F.Cu", "B.Cu"], *tenting, [Sym("net"), net],
              [Sym("uuid"), self._uuid("via", net, str(at))]]
         )  # fmt: skip
 

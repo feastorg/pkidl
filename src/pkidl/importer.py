@@ -70,6 +70,13 @@ def _is_edge(item: object) -> bool:
     return layer is not None and str(layer[1]) == "Edge.Cuts"
 
 
+def _curves(node: Node, kind: str) -> int:
+    """How many Bezier curves of *kind*, ``gr_curve`` or ``fp_curve``, a board or a
+    footprint draws on Edge.Cuts. They are no part of the outline that is read."""
+    layers = (find(g, "layer") for g in find_all(node, kind))
+    return sum(layer is not None and str(layer[1]) == "Edge.Cuts" for layer in layers)
+
+
 def _undefined(item: object) -> bool:
     """Whether a footprint's child is on KiCad's UNDEFINED layer, where its EAGLE import
     puts layers it has no place for. KiCad will not load a board with such an item."""
@@ -103,6 +110,10 @@ def _footprint_edge(fp: Node) -> list[dict]:
             ]
         items.append(item)
     return items
+
+
+def _but(*fps: Node) -> str:
+    return ", but for curves" if any(_curves(fp, "fp_curve") for fp in fps) else ""
 
 
 def _drawn(items: list[dict], edge: Polygon | None) -> tuple[str, str] | None:
@@ -156,7 +167,11 @@ def renamed(board: Node) -> list[str]:
     told apart by where on the board's edge it is drawn (it is read, and the part is
     still placed as any other, not fixed where the edge needs it, unless it is a hole);
     by footprint name with their number, footprints whose pads are all drilled and on no
-    net but are not holes, so that a hole left out can be seen; and, by footprint name,
+    net but are not holes, so that a hole left out can be seen; by footprint name with
+    their number, every other footprint that is neither a part of the circuit nor a hole,
+    such as a logo, a pad on no net or a via placed as a footprint, whose place on the
+    board is layout and not read; how many Bezier curves the board and each footprint
+    name draw on Edge.Cuts, which the outline is read without; and, by footprint name,
     how many of its items are on KiCad's UNDEFINED layer and left out of it
     (``footprints``)."""
     return _Read(board).said
@@ -313,9 +328,9 @@ class _Read:
         except ValueError:  # an outline that is not one board: nothing is told apart
             edge = None
         for fp, _ in self.parts:
-            if any(_is_edge(c) for c in fp[2:]):
+            if drawn := _footprint_edge(fp):
                 ref, name = self.ref[id(fp)], self.name[id(fp)]
-                if (what := _drawn(_footprint_edge(fp), edge)) is None:
+                if (what := _drawn(drawn, edge)) is None:
                     continue
                 where = (
                     f"is placed as any part, not fixed where it draws {what[1]}"
@@ -323,16 +338,37 @@ class _Read:
                     else "is fixed where the board has it"
                 )
                 self.said.append(f"{ref}: {what[0]} drawn in its footprint, {name}; "
-                                 f"{what[1]} is read, and {ref} {where}")  # fmt: skip
+                                 f"{what[1]} is read{_but(fp)}, and {ref} {where}")  # fmt: skip
         for fp, pads in sorted(self.parts, key=lambda part: natural(self.ref[id(part[0])])):
             for number, nets in _split(fp).items():
                 self.said.append(f"{self.ref[id(fp)]}: pad {number} is on {', '.join(nets)}; "
                                  f"the circuit has it on {pads[number]} only")  # fmt: skip
-        left = Counter(str(fp[1]) for fp in fps if _drilled_on_no_net(fp) and not _is_hole(fp))
-        for name, n in sorted(left.items()):
-            self.said.append(f"{name}: {n} footprint{'s' if n > 1 else ''} of drilled pads "
-                             "on no net, not holes: not every pad is a hole with at most "
-                             "a ring")  # fmt: skip
+        parts = {id(fp) for fp, _ in self.parts}
+        left: dict[tuple[str, str], list[Node]] = {}
+        for fp in fps:
+            if id(fp) in parts or _is_hole(fp):
+                continue
+            why = "drilled" if _drilled_on_no_net(fp) else "unreferenced" if _pads(fp) else "bare"
+            left.setdefault((str(fp[1]) or "(no name)", why), []).append(fp)
+        for (name, why), found in sorted(left.items()):
+            nets = sorted({str(net[-1]) for fp in found for pad in find_all(fp, "pad")
+                           if (net := find(pad, "net")) is not None and str(net[-1])})  # fmt: skip
+            said = {
+                "drilled": "of drilled pads on no net, not holes: not every pad is a hole with "
+                "at most a ring",
+                "unreferenced": f"on {', '.join(nets)} with no usable reference: not read",
+                "bare": "on no net, not holes: not read",
+            }[why]
+            edge_read = any(_footprint_edge(fp) for fp in found)
+            self.said.append(f"{name}: {len(found)} footprint{'s' if len(found) > 1 else ''} {said}"
+                             + (f"; what is drawn there of the board's edge is read{_but(*found)}"
+                                if edge_read else ""))  # fmt: skip
+        curves = Counter({"the board": _curves(board, "gr_curve")})
+        for fp in fps:
+            curves[str(fp[1]) or "(no name)"] += _curves(fp, "fp_curve")
+        for where, n in sorted((+curves).items()):
+            self.said.append(f"{where}: {n} curve{'s' if n > 1 else ''} on Edge.Cuts not read, "
+                             "so not in the outline")  # fmt: skip
         for name, n in sorted(self.undefined.items()):
             self.said.append(f"{name}: {n} item{'s' if n > 1 else ''} on KiCad's UNDEFINED "
                              "layer left out of the footprint")  # fmt: skip
