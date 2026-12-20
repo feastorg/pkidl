@@ -1734,3 +1734,36 @@ def test_a_part_on_something_kept_clear_on_both_sides_is_not_built(sunk, tmp_pat
     )
     assert problem.endswith(f"{HERE}:{line})") and said in sunk.statements()
     assert not list(tmp_path.glob("*.kicad_pcb"))
+
+
+def test_the_router_is_given_the_board_as_it_is_drawn(board, inputs, tmp_path):
+    def asked(*drawn):
+        """The job for the board with these items for its outline."""
+        (inputs / "mechanical.json").write_text(
+            json.dumps({"outline": list(drawn), "holes": [], "fixed": {}}))  # fmt: skip
+        made = Board.from_inputs(inputs)
+        u1, p1, r1 = made.parts("U1", "P1", "R1")
+        made.place(p1, against=Edge.LEFT, inset=3 * mm)
+        made.place(u1, against=Edge.TOP, facing=Edge.TOP)
+        made.place(r1, near=u1.pin(2), within=4 * mm)
+        router = Scripted()
+        _routed(made).build(tmp_path / "out", router=router)
+        return router.asked[0][1]
+
+    def line(a, b):
+        return {"type": "gr_line", "start": a, "end": b}
+
+    corners = [(100.0, 50.0), (140.0, 50.0), (140.0, 80.0), (100.0, 80.0)]
+    # A plain rectangle is its four corners in one order, whichever way it was drawn and
+    # with a side in two.
+    for sides in (corners, corners[::-1], [*corners[1:], corners[0], (120.0, 50.0)]):
+        job = asked(*(line(a, b) for a, b in zip(sides, [*sides[1:], sides[0]], strict=True)))
+        assert job.outline == corners and job.cutouts == []
+    notched = [*corners[:2], (140.0, 80.0), (130.0, 80.0), (130.0, 70.0), (120.0, 70.0),
+               (120.0, 80.0), corners[3]]  # fmt: skip
+    job = asked(
+        *(line(a, b) for a, b in zip(notched, [*notched[1:], notched[0]], strict=True)),
+        {"type": "gr_rect", "start": (132, 60), "end": (136, 64)},
+    )
+    assert job.outline == notched
+    assert job.cutouts == [[(132.0, 60.0), (136.0, 60.0), (136.0, 64.0), (132.0, 64.0)]]

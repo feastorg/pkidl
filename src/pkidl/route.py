@@ -99,6 +99,7 @@ class Freerouting:
             class_clearances=None if job.class_clearances is None else dict(job.class_clearances),
             areas=[(layer, list(poly)) for layer, poly in job.keepouts],
             planes=[(net, layer, list(poly)) for net, layer, poly in job.planes],
+            cutouts=job.cutouts,
         )
         log = outdir / f"freerouting{suffix}.log"
         ses = freerouting(dsn, outdir / f"{name}{suffix}.ses", passes=self.passes, log=log,

@@ -1032,12 +1032,14 @@ for 48.698 mm between them: five gaps of 1.4996 mm, and the solver says so
 (`row(P3, P4, P5, P6, along=Edge.BOTTOM, pitch="even"): over the 48.698 mm of the bottom
 edge that is clear, of 60 mm`).
 
+The router is given the same outline, and each cut-out in it (`Job.outline`,
+`Job.cutouts`). The DSN writer moves the edge in by `rules(edge=)`, and a cut-out out by
+it, less the clearance the router keeps from a keepout itself. Where the board is too
+narrow at a neck for a track to keep off both its edges, the router has the parts either
+side of it and says a net across is left unmade.
+
 Open after this:
 
-- **The router is still given the box.** `pkidl.build` hands a router the box around
-  the outline, and the inset the DSN writer makes of it is for a convex shape. On a
-  board with rounded corners copper can be routed where the board is cut away, which
-  KiCad's DRC then reports.
 - **A part against an edge is centred along the whole edge**, not along what is clear
   of it as a row is, and is reported where that puts it over a hole.
 - **A cut-out left unfinished is ignored**, as a stub is: three sides of a slot drawn
@@ -1315,20 +1317,17 @@ finds no error and nothing unconnected.
 On the T0 board the first run stands: ground is its pour, with one segment of track and
 a via bringing the module's ground pad to it, where it had seven segments; KiCad finds the same
 eight errors and nothing unconnected. On the fan controller the first run makes every
-connection by the router's count and leaves three pads of ground cut off, which the
-build says:
+connection by the router's count and leaves a pad of ground cut off, which the build
+says:
 
 ```
-P2.3 is cut off from the rest of GND: on a piece of its pour on B.Cu that is apart from the rest, fenced in by tracks of +5V, PGEC
-P5.1, Q3.2 are cut off from the rest of GND: on a piece of its pour on B.Cu that is apart from the rest, fenced in by tracks of /sense1, /sense2, /sense3
+C5.2 is cut off from the rest of GND: on a piece of its pour on B.Cu that is apart from the rest, fenced in by tracks of /sense2, /sense3, Net-(D3-Pad1)
 ```
 
-A run to join them lays a track from P2.3 to the pour and one from P5.1 to the via of
-Q3.2, the other pad on its piece, and cannot lay one from that piece to the rest
-(`poured-join: 1 unrouted`): the check finds P5.1 and Q3.2 cut off still, nothing of
-the join is kept, and the next run, with ground by tracks, is the routing it had: 204
-wires and 23 vias. A build of it takes about seven and a half minutes for the three
-runs, 2.6, 3.5 and 1.1 minutes, where it took under two before the pour was known.
+A run to join it lays 3.2 mm of track and 2 vias, the check finds nothing cut off, and
+ground keeps its pour. Before the router was given the board's rounded corners (#13) the
+first run left three pads cut off, the run to join them could not, and a third run
+carried ground by tracks.
 
 A build routes with `neck_down` and `fan_out` off: a class's track width is
 the least its rules allow, so a track that narrows into a pin is an error, and in
@@ -1397,7 +1396,8 @@ also says, and the bar does not ask:
 
 - **Twice the track**, 1085 mm to the reference's 534. Ground is carried by tracks on
   this board: with the pour known the router left pads of ground cut off, KiCad said
-  so, and the board was routed again without it (`poured`, above).
+  so, and the board was routed again without it. Since the router was given the board's
+  rounded corners (#13) ground keeps its pour, and the board has 809 mm and 40 vias.
 - **218 warnings to 42**: 188 are reference text over pads and over other text (#26),
   and 30 are silk by the board's edge, where the fan headers' housings are.
 - **The ground pour is in two pieces**, joined by track, where the reference's is one.

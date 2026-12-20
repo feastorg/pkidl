@@ -601,6 +601,11 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Fixed
 
+- A router is given the board's outline as it is drawn, with its rounded corners and its
+  notches, and kept out of each cut-out. It was given the box around the outline, and
+  could lay a track where there is no board. `pkidl.routing.Job` and
+  `pkidl.dsn.write_dsn` take `cutouts=`, and an outline need not be convex. A board that
+  is a plain rectangle is routed from the same file as before. (#13)
 - `pkidl.importer.renamed(board)` says which footprints are read neither as parts of the
   circuit nor as holes, by name and how many: a logo, a pad on no net, a via placed as a
   footprint. They were left out with nothing said. Where each sits is layout, and is

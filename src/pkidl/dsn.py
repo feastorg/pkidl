@@ -16,14 +16,19 @@ KiCad's DRC judges the result.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+from shapely.geometry import Polygon
+from shapely.geometry.base import BaseGeometry
 
 from pkidl.board import Point
 from pkidl.project import NetClass
 from pkidl.sexpr import Node, find, find_all, parse
 
 VIA = "Via[0-1]_{d}:{h}_um"
+COARSE = 0.01  # mm: how far the edge a router is given may be from the edge as drawn
 
 
 def via_padstack(diameter: float, drill: float) -> str:
@@ -205,12 +210,19 @@ def write_dsn(
     class_clearances: dict[tuple[str, str], float] | None = None,
     areas: list[tuple[str, list[Point]]] | None = None,
     planes: list[tuple[str, str, list[Point]]] | None = None,
+    cutouts: Sequence[Sequence[Point]] = (),
 ) -> Path:
     """Write *path* for routing *footprints* (placed board nodes) inside *outline*.
 
     *outline* is the board edge as a closed polygon in board millimetres; the
-    router is kept *edge_clearance* inside it. Netclasses and their members are
-    as given to ``pkidl.project.write_project``: the first is Default.
+    router is kept *edge_clearance* inside it, and outside each of *cutouts*, the
+    closed polygons cut out of the board within it. Where that leaves the board in
+    parts, at a neck no track can go through, the router is given each part and joins
+    nothing across. Raises ``ValueError`` where it leaves nothing. Netclasses and their
+    members are as given to ``pkidl.project.write_project``: the first is Default.
+
+    A cut-out is a keepout on every layer, wider all round by what *edge_clearance* is
+    more than the first class's clearance, which the router keeps from a keepout.
 
     An unplated hole is a keepout on every layer: a circle as wide as the hole or as
     its pad, whichever is wider, since such a pad can have a ring round the hole that
@@ -304,9 +316,16 @@ def write_dsn(
             v.padstack, [f"(circle {layer} {_n(diameter * 1000)})" for layer in ("F.Cu", "B.Cu")]
         )
 
-    inset = _inset(outline, edge_clearance)
-    boundary = "  ".join(f"{_n(x * 1000)} {_n(-y * 1000)}" for x, y in inset + inset[:1])
     default = netclasses[0]
+    inside = _moved(outline, -edge_clearance)
+    if not inside:
+        raise ValueError(f"no part of the board is {edge_clearance:g} mm in from its edge")
+    beyond = max(0.0, edge_clearance - default.clearance)
+    cut = [part for ring in cutouts for part in _moved(ring, beyond)]
+
+    def closed(ring: Sequence[Point]) -> str:
+        return "  ".join(f"{_n(x * 1000)} {_n(-y * 1000)}" for x, y in [*ring, ring[0]])
+
     lines = [
         f"(pcb {_q(path.name)}",
         "  (parser",
@@ -320,12 +339,10 @@ def write_dsn(
         "  (structure",
         "    (layer F.Cu (type signal) (property (index 0)))",
         "    (layer B.Cu (type signal) (property (index 1)))",
-        f"    (boundary (path pcb 0  {boundary}))",
-        *(f'    (keepout "" (polygon {layer} 0  '
-          + "  ".join(f"{_n(x * 1000)} {_n(-y * 1000)}" for x, y in poly + poly[:1]) + "))"
-          for layer, poly in areas or []),
-        *(f"    (plane {_q(net)} (polygon {layer} 0  "
-          + "  ".join(f"{_n(x * 1000)} {_n(-y * 1000)}" for x, y in poly + poly[:1]) + "))"
+        *(f"    (boundary (path pcb 0  {closed(part)}))" for part in inside),
+        *(f'    (keepout "" (polygon signal 0  {closed(part)}))' for part in cut),
+        *(f'    (keepout "" (polygon {layer} 0  {closed(poly)}))' for layer, poly in areas or []),
+        *(f"    (plane {_q(net)} (polygon {layer} 0  {closed(poly)}))"
           for net, layer, poly in planes or []),
         f"    (via {_q(via_names[default.name])})",
         f"    (rule (width {_n(default.track_width * 1000)}) "
@@ -379,30 +396,31 @@ def write_dsn(
     return path
 
 
-def _inset(outline: list[Point], d: float) -> list[Point]:
-    """Offset a convex polygon, of either winding, inward by *d*."""
-    n = len(outline)
-    area = sum(outline[i][0] * outline[(i + 1) % n][1] - outline[(i + 1) % n][0] * outline[i][1]
-               for i in range(n))  # fmt: skip
-    sign = 1 if area > 0 else -1
-    lines = []
-    for i in range(n):
-        (x1, y1), (x2, y2) = outline[i], outline[(i + 1) % n]
-        length = math.hypot(x2 - x1, y2 - y1)
-        nx, ny = -(y2 - y1) / length * sign, (x2 - x1) / length * sign
-        lines.append(((x1 + nx * d, y1 + ny * d), (x2 + nx * d, y2 + ny * d)))
-    out = []
-    for i in range(n):
-        (p1, p2), (p3, p4) = lines[i - 1], lines[i]
-        den = (p1[0] - p2[0]) * (p3[1] - p4[1]) - (p1[1] - p2[1]) * (p3[0] - p4[0])
-        if abs(den) < 1e-12:
-            out.append(p3)
+def _moved(ring: Sequence[Point], d: float) -> list[list[Point]]:
+    """The area *ring* encloses with its edge moved out by *d*, or in by a negative one,
+    as the outlines of what is left of it: none, or several where it is cut through at a
+    neck. Each runs the way *ring* does, from the corner nearest its first. A curve has
+    no more corners than keep it within ``COARSE`` of where it is, and only ever to the
+    side it is moved to, so what is kept off the edge is no nearer it than asked."""
+    area = Polygon(ring)
+
+    def coarse(by: float) -> tuple[BaseGeometry, BaseGeometry]:
+        exact = area.buffer(by, join_style="mitre")
+        return exact, exact.simplify(COARSE)
+
+    exact, few = coarse(d)
+    if not (exact.covers(few) if d < 0 else few.covers(exact)):
+        _, few = coarse(d + math.copysign(COARSE, d))
+    found = []
+    for part in getattr(few, "geoms", [few]):
+        if part.is_empty:
             continue
-        a = p1[0] * p2[1] - p1[1] * p2[0]
-        b = p3[0] * p4[1] - p3[1] * p4[0]
-        out.append((round((a * (p3[0] - p4[0]) - (p1[0] - p2[0]) * b) / den, 6),
-                    round((a * (p3[1] - p4[1]) - (p1[1] - p2[1]) * b) / den, 6)))  # fmt: skip
-    return out
+        pts = [(round(x, 6), round(y, 6)) for x, y in part.exterior.coords[:-1]]
+        if part.exterior.is_ccw != area.exterior.is_ccw:
+            pts.reverse()
+        first = min(range(len(pts)), key=lambda i: (math.dist(pts[i], ring[0]), pts[i]))
+        found.append(pts[first:] + pts[:first])
+    return sorted(found, key=min)
 
 
 @dataclass(frozen=True)

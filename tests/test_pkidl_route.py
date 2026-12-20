@@ -10,6 +10,8 @@ import sys
 from dataclasses import replace
 
 import pytest
+from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
 
 from pkidl.board import Board
 from pkidl.dsn import Via, Wire, write_dsn
@@ -268,3 +270,31 @@ def test_freerouting_routes_a_board_in_stages(tmp_path, router):
     nets = [str(find(s, "net")[1]) for s in find_all(board.sexpr(), "segment")]  # type: ignore[index]
     assert set(nets) == {"A", "B"}
     assert len(nets) == sum(len(w.points) - 1 for w in routed.wires)
+
+
+NOTCH = [(13.0, 5.0), (19.0, 5.0), (19.0, 20.0), (13.0, 20.0)]
+SLOT = [(13.0, 4.0), (19.0, 4.0), (19.0, 16.0), (13.0, 16.0)]
+
+
+@pytest.mark.parametrize(
+    ("cut", "how"),
+    [
+        (NOTCH, {"outline": [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (19.0, 20.0), (19.0, 5.0),
+                             (13.0, 5.0), (13.0, 20.0), (0.0, 20.0)]}),
+        (SLOT, {"cutouts": [SLOT]}),
+    ],
+    ids=["notch", "cut-out"],
+)  # fmt: skip
+def test_freerouting_goes_round_what_is_cut_out_of_the_board(tmp_path, router, cut, how):
+    """Across the straight way between the two resistors. Told of the box alone, it
+    routes over it."""
+    off = Polygon(cut)
+
+    def copper(job):
+        run = router.route(job, tmp_path, "b")
+        assert run.unrouted == 0
+        return unary_union([LineString(w.points).buffer(w.width / 2) for w in run.wires])
+
+    boxed = Job(FOOTPRINTS, OUTLINE, CLASSES, {})
+    assert copper(boxed).intersects(off)
+    assert copper(replace(boxed, **how)).distance(off) >= 0.5

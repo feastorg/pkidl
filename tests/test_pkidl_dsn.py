@@ -1,8 +1,14 @@
 """pkidl's DSN writer: which nets the router sees, fixed routes and class clearances."""
 
+import math
+
+import pytest
+from shapely.geometry import Polygon
+
 from pkidl.dsn import Via, Wire, write_dsn
+from pkidl.edge import shape
 from pkidl.project import NetClass
-from pkidl.sexpr import parse
+from pkidl.sexpr import find, find_all, parse
 
 FOOTPRINT = """(footprint "R" (at {x} 10) (property "Reference" "{ref}")
   (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "A"))
@@ -123,3 +129,85 @@ def test_an_unplated_hole_in_a_pad_with_corners_is_kept_out_of_to_its_corners(tm
                      OUTLINE, CLASSES, MEMBERS).read_text()  # fmt: skip
     # 4 mm square is 5.6569 mm corner to corner, and 0.05 mm more each side.
     assert '(keepout "" (circle signal 5756.9 3000 0))' in text
+
+
+def _told(tmp_path, outline, **said):
+    """What the router is given of the board's edge: the areas it may route in, and
+    those it is kept out of, in millimetres, y down."""
+    text = write_dsn(tmp_path / "b.dsn", [], outline, CLASSES, {}, **said).read_text()
+    structure = find(parse(text.replace('(string_quote ")', "")), "structure")
+    assert structure is not None
+
+    def areas(head, drawn):
+        for node in find_all(structure, head):
+            numbers = [float(v) / 1000 for v in find(node, drawn)[3:]]  # type: ignore[index]
+            yield Polygon([(x, -y) for x, y in zip(numbers[::2], numbers[1::2], strict=True)])
+
+    return list(areas("boundary", "path")), list(areas("keepout", "polygon"))
+
+
+NOTCHED = [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (24.0, 30.0), (24.0, 8.0), (16.0, 8.0),
+           (16.0, 30.0), (0.0, 30.0)]  # fmt: skip
+
+
+def test_the_router_is_kept_in_from_a_notch_as_from_the_edge(tmp_path):
+    (inside,), out = _told(tmp_path, NOTCHED)
+    assert out == []
+    assert inside.equals(Polygon([(0.5, 0.5), (39.5, 0.5), (39.5, 29.5), (24.5, 29.5), (24.5, 7.5),
+                                  (15.5, 7.5), (15.5, 29.5), (0.5, 29.5)]))  # fmt: skip
+
+
+def test_the_router_is_kept_out_of_a_cut_out_by_the_edges_clearance(tmp_path):
+    # It keeps the first class's 0.2 mm from a keepout itself, so 0.3 mm more is 0.5 mm.
+    slot = [(10.0, 10.0), (20.0, 10.0), (20.0, 14.0), (10.0, 14.0)]
+    _, (out,) = _told(tmp_path, OUTLINE, cutouts=[slot])
+    assert out.equals(Polygon([(9.7, 9.7), (20.3, 9.7), (20.3, 14.3), (9.7, 14.3)]))
+    # Where its own clearance is already as much, the cut-out is as it is.
+    _, (out,) = _told(tmp_path, OUTLINE, cutouts=[slot], edge_clearance=0.1)
+    assert out.equals(Polygon(slot))
+
+
+def test_a_curved_edge_has_few_corners_and_none_nearer_the_edge_than_asked(tmp_path):
+    def round_(cx, cy, r, n=720):
+        return [(cx + r * math.cos(i * math.tau / n), cy + r * math.sin(i * math.tau / n))
+                for i in range(n)]  # fmt: skip
+
+    disc, hole = round_(20, 15, 14), round_(20, 15, 4)
+    # Bitten out of one side: an edge that curves in to the board.
+    bitten = shape(
+        [
+            *(
+                {"type": "gr_line", "start": a, "end": b}
+                for a, b in (
+                    ((29, 30), (40, 30)),
+                    ((40, 30), (40, 0)),
+                    ((40, 0), (0, 0)),
+                    ((0, 0), (0, 30)),
+                    ((0, 30), (11, 30)),
+                )
+            ),
+            {"type": "gr_arc", "start": (11, 30), "mid": (20, 21), "end": (29, 30)},
+        ]
+    )
+    tenth = 1e-4  # mm: the tenth of a micrometre a DSN is written to
+    for outline in (disc, list(bitten.exterior.coords)[:-1]):
+        (inside,), (out,) = _told(tmp_path, outline, cutouts=[hole])
+        assert Polygon(outline).buffer(-0.5 + tenth).covers(inside)
+        assert out.buffer(tenth).covers(Polygon(hole).buffer(0.3))
+        assert len(inside.exterior.coords) < 150 and len(out.exterior.coords) < 150
+        # And no further from it than it need be.
+        assert inside.buffer(0.03).covers(Polygon(outline).buffer(-0.5))
+        assert Polygon(hole).buffer(0.33).covers(out)
+
+
+def test_a_board_with_a_neck_no_track_goes_through_is_given_in_its_parts(tmp_path):
+    necked = [(0.0, 0.0), (15.0, 0.0), (15.0, 12.0), (25.0, 12.0), (25.0, 0.0), (40.0, 0.0),
+              (40.0, 30.0), (25.0, 30.0), (25.0, 12.8), (15.0, 12.8), (15.0, 30.0),
+              (0.0, 30.0)]  # fmt: skip
+    left, right = _told(tmp_path, necked)[0]
+    assert left.bounds == (0.5, 0.5, 14.5, 29.5) and right.bounds == (25.5, 0.5, 39.5, 29.5)
+
+
+def test_a_board_all_within_the_edges_clearance_is_said_to_be(tmp_path):
+    with pytest.raises(ValueError, match="no part of the board is 0.5 mm in from its edge"):
+        _told(tmp_path, [(0.0, 0.0), (40.0, 0.0), (40.0, 0.9), (0.0, 0.9)])

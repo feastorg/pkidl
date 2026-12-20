@@ -544,19 +544,17 @@ def test_the_fan_controllers_board_file_is_routed_by_freerouting_with_nothing_le
     built = runpy.run_path(str(FAN / "board.py"))["board"].build(tmp_path)
     assert built.routed is not None
     # With the ground pour known the router makes every connection by its own count,
-    # and tracks on the back leave pads of ground on pieces of the pour apart from the
-    # rest. That is found and said. A run to join them brings one pad to the pour and
-    # cannot bring the piece two others are on, so nothing of it is kept, and the board
-    # is routed again with ground carried by tracks: the routing that stands.
+    # and tracks on the back leave a pad of ground on a piece of the pour apart from the
+    # rest. That is found and said, and a run to join it does, so ground keeps its pour.
     assert [(stage, run.unrouted) for stage, run in built.routed.runs] == [
         ("poured", 0),
-        ("poured-join", 1),
-        ("", 0),
+        ("poured-join", 0),
     ]
-    assert built.routed.joined == () and built.routed.taken_off == ()
+    (joined,) = built.routed.joined
+    assert joined.startswith("GND keeps its pour: ") and built.routed.taken_off == ()
     assert built.routed.cut and {c.net for c in built.routed.cut} == {"GND"}
     assert all(c.layer == "B.Cu" and c.fenced for c in built.routed.cut)
-    # The board routed again is checked with its pour beside the tracks: nothing left.
+    # The board is checked again with the join laid: nothing left.
     assert built.routed.left == ()
     assert {wire.width for wire in built.routed.wires} == {0.25}
     made = parse(built.board.read_text())
