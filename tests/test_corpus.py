@@ -223,9 +223,10 @@ def test_what_the_t0_board_file_says_places_every_part():
         {"place": "R4", "near": "U1.17", "within": 3_000_000, "side": "back"},
         {"place": "R5", "near": "U1.16", "within": 3_000_000, "side": "back"},
         {"rules": {"track": 250_000, "clearance": 200_000, "edge": 500_000}},
+        {"pour": "GND", "layer": "B.Cu"},
         {"route": True},
     ]
-    assert [s.data() for s in _t0(0.075 * inch, "back").statements()] == said[:-2]
+    assert [s.data() for s in _t0(0.075 * inch, "back").statements()] == said[:-3]
     before = dumps(board.sexpr())
     solution = board.solve()
     assert solution.ok, [str(problem) for problem in solution.problems]

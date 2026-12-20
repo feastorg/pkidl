@@ -323,9 +323,10 @@ OpenMPPT: `path(..., current=)` sizing copper and checking the narrowest neck on
 filled board, loops and areas as objectives, Kelvin sense, heatsinking. This is where
 DCMT's copied copper in `spike/` gets replaced by intent.
 
-Tracked in #10. What is already known to be in the way: a pour is not a statement (#19), a board
-file has no words for which nets carry power (#20), a pour is filled on outer layers
-only (#21), and there is no way to write a track by hand from a pin (#22).
+Tracked in #10. What was known to be in the way: a pour was not a statement (#19, since
+built), a board file has no words for which nets carry power (#20), a pour is filled on
+outer layers only, which are all the layers a board has yet (#145), and there is no way
+to write a track by hand from a pin (#22).
 
 **2026-11-15: the first slice is in.** `path(..., current=)` is a statement, and a
 build that routes the board measures it: for each stretch of one net between two

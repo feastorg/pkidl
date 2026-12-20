@@ -68,6 +68,16 @@ def test_other_nets_copper_keeps_its_clearance():
     assert fill.contains(SPoint(5, 25))  # and it fills elsewhere
 
 
+def test_a_pour_is_not_filled_across_a_cut_out_of_the_board():
+    cut = [(12.0, 10.0), (18.0, 10.0), (18.0, 20.0), (12.0, 20.0)]
+    items = _items(_fp("R1", 5, 5, [("1", 0, 0, 1, "GND")]), _zone("GND", SQUARE))
+    fill = _covered(prefill(items, Polygon(OUTLINE, [cut]), 0.5), "GND")
+    assert abs(fill.distance(Polygon(cut)) - 0.5) < TOL  # as far from it as from the edge
+    assert fill.contains(SPoint(25, 15)) and fill.contains(SPoint(15, 25))
+    # With the outline alone the pour goes across it.
+    assert _covered(prefill(items, OUTLINE, 0.5), "GND").contains(SPoint(15, 15))
+
+
 def test_a_piece_touching_none_of_its_nets_copper_is_dropped():
     items = _items(_fp("R1", 15, 15, [("1", 0, 0, 1, "SIG")]), _zone("GND", SQUARE))
     assert prefill(items, OUTLINE, 0.5) == []

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -31,6 +31,7 @@ from pkidl.intent import (
     Inside,
     Keepout,
     Place,
+    Pour,
     Region,
     Route,
     Row,
@@ -302,7 +303,8 @@ class Board:
     def add(self, *statements: Statement) -> tuple[Statement, ...]:
         """Add statements made elsewhere, by a block function say, and give them back.
         Nothing moves: the board solves everything said about it together when it is
-        built, whatever order it was said in. Saying the same thing twice says it once."""
+        built, whatever order it was said in. Saying the same thing twice says it once.
+        A pour is drawn as it is added (``pour``)."""
         for statement in statements:
             if not isinstance(statement, Statement):
                 raise TypeError(f"add() takes statements, such as place(...), not {statement!r}")
@@ -319,7 +321,14 @@ class Board:
                 there = _listed([f.label for f in self.fixed]) if self.fixed else "nothing"
                 raise LookupError(f"{statement}: {on} is not fixed on this board, which "
                                   f"has {there}")  # fmt: skip
+            if isinstance(statement, Pour) and self.extent is None:
+                raise ValueError("pour over the whole board before its outline is drawn")
+        # A pour made for another board may have its net by the name it goes by here.
+        statements = tuple(replace(s, net=self._net(s.net)) if isinstance(s, Pour) else s
+                           for s in statements)  # fmt: skip
         for statement in statements:
+            if isinstance(statement, Pour) and statement not in self._statements:
+                self._draw(statement)
             self._statements.setdefault(statement)
         return statements
 
@@ -677,31 +686,59 @@ class Board:
 
     def pour(
         self,
-        net: str,
+        net: Net | str,
         layer: str,
         *,
         around: Iterable[Node] | None = None,
         margin: float = 0.0,
         **zone: Any,
-    ) -> None:
+    ) -> Pour | None:
         """Pour *net* on *layer*: over the whole board, or around its pads on the parts
         *around* (their convex hull, each pad grown by *margin*), which follows the
         placement, so a block placed twice gets its pour twice. Where the pour meets other
         copper the fill keeps its clearance; where it meets another pour, priorities
         decide. *zone* is as for ``zone``.
 
+        Over the whole board it is a statement, and given back: said twice it is one
+        pour, and said twice with other settings it is a conflict, with both lines. The
+        net is one of the circuit's, by its name there or the one ``name_nets`` gave it;
+        a board with no circuit takes any name. It is drawn when it is said, so the
+        outline is drawn first, and a board that is written and not built has it. Around
+        parts that are placed already it is no statement: it is drawn, and that is all.
+
         A pour whose ``clearance`` or ``thermal_gap`` is not said has them from the
         board's ``rules`` when the board is built: both the rules' clearance, so the
         pour is as near other copper, and as near the pads it joins, as a track may
         be. The thermal gap is never made wider than ``zone``'s own. On a board with
         no rules, and until it is built, both are ``zone``'s own."""
+        intent.poured_on(layer)
+        net = self._net(net)
         if around is None:
-            if self.extent is None:
-                raise ValueError("pour over the whole board before its outline is drawn")
-            x0, y0, x1, y1 = self.extent
-            outline = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-        else:
-            outline = pad_hull(around, net, margin)
+            statement = Pour(net, layer, **zone, source=intent._written_at())
+            self.add(statement)
+            return statement
+        self._pour(net.name, layer, pad_hull(around, net.name, margin), zone)
+        return None
+
+    def _net(self, net: Net | str) -> Net:
+        """The circuit's net of that name, or any net on a board with no circuit."""
+        if self.circuit.nets():
+            return self.circuit.net(net)
+        return net if isinstance(net, Net) else Net(net, self.circuit)
+
+    def _draw(self, pour: Pour) -> None:
+        """The zone of a pour over the whole board."""
+        assert self.extent is not None  # ``add`` asks
+        x0, y0, x1, y1 = self.extent
+        said = {"min_thickness": pour.min_thickness, "thermal_bridge": pour.thermal_bridge,
+                "priority": pour.priority, "solid": pour.solid}  # fmt: skip
+        for key in ("clearance", "thermal_gap"):
+            if (value := getattr(pour, key)) is not None:
+                said[key] = value
+        self._pour(pour.net.name, pour.layer, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], said)
+
+    def _pour(self, net: str, layer: str, outline: list[Point], zone: Mapping[str, Any]) -> None:
+        """Draw a pour as a zone, and keep what its board's rules are to size of it."""
         self.zone(net, layer, outline, **zone)
         if unsaid := tuple(key for key in ("clearance", "thermal_gap") if key not in zone):
             uid = find(self.items[-1], "uuid")
