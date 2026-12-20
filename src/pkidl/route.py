@@ -123,5 +123,5 @@ def unrouted(log: str) -> int | None:
     """How many connections Freerouting's *log* says its autorouter left unmade: None
     when the log does not say."""
     _, completed, after = log.rpartition("Auto-routing stage completed")
-    said = re.search(r"\((\d+) unrouted and \d+ violations\)", after) if completed else None
+    said = re.search(r"\((\d+) unrouted and \d+ violations?\)", after) if completed else None
     return int(said[1]) if said else None

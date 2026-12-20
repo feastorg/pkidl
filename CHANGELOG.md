@@ -601,6 +601,9 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Fixed
 
+- What Freerouting left unmade is read from a log that ends on `1 violation`, in the
+  singular. It was read as not said, so `Run.unrouted` was `None`, and a build could keep
+  a run with its pours known, connections missing, and not route the board again.
 - A router is given the board's outline as it is drawn, with its rounded corners and its
   notches, and kept out of each cut-out. It was given the box around the outline, and
   could lay a track where there is no board. `pkidl.routing.Job` and
