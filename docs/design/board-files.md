@@ -69,7 +69,7 @@ Under thirty lines, blank ones counted; no coordinates except the outline's (fro
 | `place(near=, within=)` | proximity placement | yes: the nearest clear place, looked for in 0.1 mm steps |
 | `3 * mm`, `0.1 * inch` | lengths with their unit | yes (`pkidl.units`); the calls that draw copper directly still take millimetres as numbers |
 | `board.rules(...)` | design rules from intent | yes: a statement, said once; the build writes them into the project and routes to them. `assembly="hand"` keeps parts far enough apart to solder, which placement holds |
-| `board.pour("GND", layer=)` | whole-layer pour | yes (`Board.pour`) |
+| `board.pour("GND", layer=)` | whole-layer pour | yes: a statement, drawn when it is said; its net and layer are ones the board has |
 | `board.route()` | staged routing | yes: a statement; the build has a router (`pkidl.route.Freerouting` unless given another) route the board, with its pours known and checked (`pkidl.routing`) |
 | the build and the scorecard | KiCad files, refill, DRC, measures | yes: `board.build(dir)` writes the board and its project; `just corpus` builds each `board.py`, has KiCad refill and check it, and scores it under its reference |
 
@@ -1416,7 +1416,8 @@ Open after this:
 - **Reference text is where the footprint has it**, which on this board is over pads:
   the 13 warnings. `pkidl.silk` moves references clear, and the build does not call it.
 - **The pour is not a statement.** `board.pour("GND", layer=)` draws a zone when it is
-  called, as `Board.pour` always has, and has no line of its own. A build does tell
+  called, as `Board.pour` always has, and has no line of its own. (Since #19 it is one,
+  with its line, and is still drawn when it is called.) A build does tell
   the router of it (`poured`, above), and does size it: a pour
   that does not say its clearance or its thermal gap has both from the board's rules,
   as near other copper and its own pads as a track may be, where a zone drawn by hand

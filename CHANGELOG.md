@@ -434,6 +434,15 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Changed
 
+- `Board.pour` over the whole board is a statement (`pkidl.intent.Pour`): it is given
+  back, is in `board.statements()` with its line, and can be added to another board. It
+  is still drawn when it is said, after the outline. Said twice it is one pour, where it
+  was two zones, and said twice with other settings it is a conflict. Its net is one of
+  the circuit's, by its name there or the one `name_nets` gave it, and any other raises
+  `LookupError`: a pour on a net the board has not got was built, and one by a given name
+  was written on that name and not on the net's own. A layer other than `F.Cu` and
+  `B.Cu` raises `ValueError`. Both hold for a pour `around=` parts as well, which is
+  drawn and is no statement. A board with no circuit takes any net. (#19)
 - A build owns `<name>.kicad_dru`. The file it writes has a line under its version,
   `# pkidl's build of this board writes this file, and deletes it when no rule is
   left` (`pkidl.build.WRITTEN`), and a build of a board with no rule to write deletes

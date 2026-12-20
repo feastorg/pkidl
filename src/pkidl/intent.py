@@ -31,6 +31,8 @@ is measured on the board that is routed.
 ``rules(track=0.25 * mm, clearance=0.2 * mm)`` and ``route()`` are about the board, not
 a part: the widths its copper is held to, and that it is routed when it is built.
 ``rules(rise=20 * degC)`` is how much a track may warm with the current it carries.
+``pour("GND", layer="B.Cu")`` is about the board as well: a net's copper over all of a
+layer. It is said by a board, which knows its nets (``Board.pour``).
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ import json
 import os
 import sys
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from fractions import Fraction
 from numbers import Real
@@ -838,6 +840,7 @@ class Inside(Statement):
         return {"inside": said, "parts": [p.ref for p in self.parts]}
 
 
+COPPER = ("F.Cu", "B.Cu")  # the layers a pour can be on
 BOARD = "the board"
 
 
@@ -929,6 +932,59 @@ class Rules(Statement):
         return {"rules": {"track": self.track.nm, "clearance": self.clearance.nm,
                           "edge": self.edge.nm,
                           **{k: _data(v) for k, v in said.items() if v is not None}}}  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Pour(Statement):
+    """A net poured over the whole of a layer. Made with ``Board.pour``: lengths are in
+    millimetres, as ``Board.zone`` takes them, and a clearance or thermal gap that is None
+    was not said, and is the board's rules' to give."""
+
+    net: Net
+    layer: str
+    clearance: float | None = None
+    min_thickness: float = 0.25
+    thermal_gap: float | None = None
+    thermal_bridge: float = 0.5
+    priority: int = 0
+    solid: bool = False
+
+    def __post_init__(self) -> None:
+        poured_on(self.layer)
+
+    def _said(self) -> dict[str, Any]:
+        """What it says of the pour beyond its net and layer, where that is not what one
+        that says nothing has."""
+        return {f.name: getattr(self, f.name) for f in fields(self)
+                if f.name not in ("source", "net", "layer")
+                and getattr(self, f.name) != f.default}  # fmt: skip
+
+    def __str__(self) -> str:
+        said = "".join(f", {k}={v}" for k, v in self._said().items())
+        return f"pour({self.net}, layer={_shown(self.layer)}{said})"
+
+    def mentions(self) -> tuple[Part, ...]:
+        return ()
+
+    def claims(self) -> dict[tuple[str, str], object]:
+        said = ", ".join(f"{k}={v}" for k, v in self._said().items())
+        return {(BOARD, f"pour of {self.net} on {self.layer}"): said or "plain"}
+
+    def data(self) -> dict[str, Any]:
+        said = {k: round(v * 1_000_000) if k not in ("priority", "solid") else v
+                for k, v in self._said().items()}  # fmt: skip
+        return {"pour": self.net.name, "layer": self.layer, **said}
+
+    def check(self, circuit: Circuit) -> None:
+        if circuit.nets():  # a board drawn with no circuit has no nets to know
+            circuit.net(self.net)
+
+
+def poured_on(layer: str) -> None:
+    """Refuse a layer no pour can be on: a board has copper on its two faces."""
+    if layer not in COPPER:
+        raise ValueError(f"pour(): layer= {_shown(layer)} is not a layer of the board's copper: "
+                         f"{' or '.join(_shown(name) for name in COPPER)}")  # fmt: skip
 
 
 @dataclass(frozen=True)
