@@ -248,7 +248,7 @@ def test_board_is_routed(rlht_board):
     for log_name in ("freerouting-power.log", "freerouting.log"):
         log = (rlht_board.parent / log_name).read_text()
         before = re.search(r"Board has (\d+) pre-existing clearance violation", log)
-        after = re.search(r"\((\d+) unrouted and (\d+) violations\)",
+        after = re.search(r"\((\d+) unrouted and (\d+) violations?\)",
                           log.split("Auto-routing stage completed")[-1])  # fmt: skip
         assert after is not None and after[1] == "0", log_name
         assert int(after[2]) == (int(before[1]) if before else 0), log_name
