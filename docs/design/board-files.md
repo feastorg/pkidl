@@ -1322,11 +1322,11 @@ connection by the router's count and leaves a pad of ground cut off, which the b
 says:
 
 ```
-C5.2 is cut off from the rest of GND: on a piece of its pour on B.Cu that is apart from the rest, fenced in by tracks of /sense2, /sense3, Net-(D3-Pad1)
+P2.3 is cut off from the rest of GND: on a piece of its pour on B.Cu that is apart from the rest, fenced in by tracks of +5V, PGEC
 ```
 
-A run to join it lays 3.2 mm of track and 2 vias, the check finds nothing cut off, and
-ground keeps its pour. Before the router was given the board's rounded corners (#13) the
+A run to join it lays 2.9 mm of track and a via, with the pad taken off the pour. The
+check finds nothing cut off, and ground keeps its pour. Before the router was given the board's rounded corners (#13) the
 first run left three pads cut off, the run to join them could not, and a third run
 carried ground by tracks.
 
@@ -1398,7 +1398,7 @@ also says, and the bar does not ask:
 - **Twice the track**, 1085 mm to the reference's 534. Ground was carried by tracks in
   this run: with the pour known the router left pads of ground cut off, KiCad said so,
   and the board was routed again without it. Since the router was given the board's
-  rounded corners (#13) ground keeps its pour, and the board has 809 mm and 40 vias.
+  rounded corners (#13) ground keeps its pour, and the board has 824 mm and 41 vias.
 - **218 warnings to 42**: 188 are reference text over pads and over other text (#26),
   and 30 are silk by the board's edge, where the fan headers' housings are.
 - **The ground pour is in two pieces**, joined by track, where the reference's is one.
