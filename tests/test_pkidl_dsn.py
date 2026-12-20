@@ -175,7 +175,7 @@ def test_the_router_is_kept_out_of_a_cut_out_by_the_edges_clearance(tmp_path):
     assert out.equals(Polygon(slot))
 
 
-def test_a_curved_edge_has_few_corners_and_none_nearer_the_edge_than_asked(tmp_path):
+def test_a_curved_edge_has_few_corners_and_to_the_side_that_keeps_copper_on_the_board(tmp_path):
     def round_(cx, cy, r, n=720):
         return [(cx + r * math.cos(i * math.tau / n), cy + r * math.sin(i * math.tau / n))
                 for i in range(n)]  # fmt: skip
@@ -186,8 +186,9 @@ def test_a_curved_edge_has_few_corners_and_none_nearer_the_edge_than_asked(tmp_p
     assert isinstance(bitten, Polygon)
     _, (bay,) = _told(tmp_path, list(bitten.exterior.coords)[:-1])
     tenth = 1e-4  # mm: the tenth of a micrometre a DSN is written to
-    assert Polygon(disc).buffer(-0.5 + tenth).covers(inside)
-    assert inside.buffer(0.011).covers(Polygon(disc).buffer(-0.5))
+    # The boundary is outside the curve, so that a pad 0.5 mm from the edge is within it.
+    assert inside.buffer(tenth).covers(Polygon(disc).buffer(-0.5))
+    assert Polygon(disc).buffer(-0.5 + 0.01 + tenth).covers(inside)
     for kept, off in ((out, Polygon(hole)), (bay, Polygon(OUTLINE).intersection(Polygon(bite)))):
         assert kept.buffer(tenth).covers(off.buffer(0.3, join_style="mitre"))
         assert off.buffer(0.321, join_style="mitre").covers(kept)

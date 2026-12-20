@@ -320,10 +320,10 @@ def write_dsn(
 
     default = netclasses[0]
     board = Polygon(outline)
-    notches = board.convex_hull.difference(board)
-    off = [g for g in getattr(notches, "geoms", [notches]) if g.area > 1e-9]
-    hull = board.convex_hull if off else board  # as it was drawn, where it is its own
+    hull = board.convex_hull
     assert isinstance(hull, Polygon)
+    notches = hull.difference(board)
+    off = [g for g in getattr(notches, "geoms", [notches]) if g.area > 1e-9]
     inside = _inset(hull, edge_clearance, outline[0], board.exterior.is_ccw)
     if not inside:
         raise ValueError(f"no part of the board is {edge_clearance:g} mm in from its edge")
@@ -406,10 +406,16 @@ def write_dsn(
 def _inset(hull: Polygon, d: float, start: Point, ccw: bool) -> list[Point]:
     """The convex *hull* moved in by *d*, wound as *ccw* says from the corner nearest
     *start*; empty where nothing is left of it. A curve has no more corners than keep it
-    within ``COARSE``: each straight between two of a convex edge's corners is inside it."""
-    inner = hull.buffer(-d, join_style="mitre").simplify(COARSE)
-    if not isinstance(inner, Polygon) or inner.is_empty:
+    within ``COARSE`` of where it is, and only ever outside it: a pad as near the edge as
+    it may be is then inside, and from one that is not Freerouting may leave the board.
+    It keeps more than that from its boundary itself."""
+    exact = hull.buffer(-d, join_style="mitre")
+    if exact.is_empty:
         return []
+    inner = exact.simplify(COARSE)
+    if not inner.covers(exact):
+        inner = hull.buffer(COARSE - d, join_style="mitre").simplify(COARSE)
+    assert isinstance(inner, Polygon)
     pts = [(round(x, 6), round(y, 6)) for x, y in inner.exterior.coords[:-1]]
     if inner.exterior.is_ccw != ccw:
         pts.reverse()
