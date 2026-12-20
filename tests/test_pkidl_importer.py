@@ -445,6 +445,41 @@ def test_a_footprint_that_is_no_part_and_no_hole_is_said_to_be_left_out():
         "P:Proto: 1 footprint of drilled pads on no net, not holes: not every pad is a hole "
         "with at most a ring; what is drawn there of the board's edge is read",
         "P:Via: 2 footprints on +5V, GND, VCC with no usable reference: not read",
+        "(no name): 1 curve on Edge.Cuts not read, so not in the outline",
     ]
     assert footprints(board)[0] == {} and circuit(board)["parts"] == []
     assert mechanical(board)["holes"] == [] and len(mechanical(board)["outline"]) == 2
+
+
+def test_a_curve_on_the_edge_is_said_not_to_be_read():
+    def curve(kind):
+        return f'({kind} (pts (xy 0 0) (xy 1 1) (xy 2 1) (xy 3 0)) (layer "Edge.Cuts"))'
+
+    outline = '(gr_rect (start 0 0) (end 40 30) (layer "Edge.Cuts"))'
+    line = '(fp_rect (start 0 0) (end 40 30) (layer "Edge.Cuts"))'
+    pad = '(pad "1" smd rect (at 5 5) (size 1 1) (layers "F.Cu") (net "GND"))'
+    silk = curve("fp_curve").replace("Edge.Cuts", "F.SilkS")
+
+    def fp(name, ref, *children):
+        return (f'(footprint "{name}" (at 0 0) (layer "F.Cu") (property "Reference" "{ref}") '
+                f'{" ".join(children)})')  # fmt: skip
+
+    board = _board(
+        outline,
+        curve("gr_curve"),
+        curve("gr_curve"),
+        fp("P:Curve", "U1", pad, curve("fp_curve")),
+        fp("P:Silk", "U2", pad, silk),
+    )
+    assert renamed(board) == [
+        "P:Curve: 1 curve on Edge.Cuts not read, so not in the outline",
+        "the board: 2 curves on Edge.Cuts not read, so not in the outline",
+    ]
+    assert [item["type"] for item in mechanical(board)["outline"]] == ["gr_rect"]
+    # Drawn with more than curves, the rest is read.
+    both = _board(fp("P:Part", "U1", pad, line, curve("fp_curve")),
+                  fp("P:Logo", "G1", line, curve("fp_curve")))  # fmt: skip
+    said = renamed(both)
+    assert "it is read, but for curves, and U1 is placed" in said[0]
+    assert said[1].endswith("what is drawn there of the board's edge is read, but for curves")
+    assert [line.split(":")[1] for line in said[2:]] == ["Logo", "Part"]

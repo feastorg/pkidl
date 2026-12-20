@@ -606,6 +606,10 @@ Unreleased. History before this file was reconstructed from the git log.
   could lay a track where there is no board. `pkidl.routing.Job` and
   `pkidl.dsn.write_dsn` take `cutouts=`, and an outline need not be convex. A board that
   is a plain rectangle is routed from the same file as before. (#13)
+- `pkidl.importer.renamed(board)` says how many Bezier curves are drawn on Edge.Cuts, by
+  the board and by each footprint name, which the outline is read without. They were left
+  out with nothing said, a cut-out drawn with them among them, and a footprint that draws
+  one could be said to have it read. (#137)
 - `pkidl.importer.renamed(board)` says which footprints are read neither as parts of the
   circuit nor as holes, by name and how many: a logo, a pad on no net, a via placed as a
   footprint. They were left out with nothing said. Where each sits is layout, and is
