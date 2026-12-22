@@ -43,6 +43,15 @@ Unreleased. History before this file was reconstructed from the git log.
   fits. What the pours leave cut off is asked of the board with them in.
   `Built.stitched` has them for each net and says how many. Said with no `every=` it is
   5 mm. A board that does not say it is built as it was. (#150)
+- `board.pour("GND", layer="B.Cu", whole=True)` keeps a layer for its pour: the router
+  keeps other nets' tracks off it but where it must cross, and there in short hops. It
+  is held hard and is no promise, since an unmade connection is worse than a cut pour.
+  `Built.whole` says of each such pour the share of it that is copper and the track each
+  other net has on its layer, on a board whose tracks were drawn by hand as well:
+  `GND is copper over 72.9% of its pour on B.Cu, kept whole but for 22.5 mm of track:
+  VCC 8 mm, …`. A board that does not say it is routed as it was. (#46)
+- The scorecard has the share of each pour's outline that is copper, of a reference and
+  of the board built beside it (`pour_shares`, from `pkidl.measure.shares`). (#46)
 - `Board.via(..., tented=)`: whether solder mask covers a via, on both faces (`True`),
   neither (`False`) or the one it names (`"front"`, `"back"`). A via that does not say is
   written as it was, and has the board's default, which KiCad takes to be covered.

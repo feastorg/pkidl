@@ -22,8 +22,9 @@ from pkidl.footprint import board_xy, footprint_path, pad_xy
 from pkidl.importer import circuit, footprints, mechanical
 from pkidl.intent import Label, Route, Rules, route, rules
 from pkidl.kicad import KicadError
+from pkidl.measure import Kept
 from pkidl.project import NetClass
-from pkidl.routing import Job, Run
+from pkidl.routing import AVOID, Job, Run
 from pkidl.sexpr import Node, dumps, find, find_all, parse
 from pkidl.stitch import Stitched
 from pkidl.units import Length
@@ -1119,6 +1120,62 @@ def test_a_board_whose_pour_starves_no_pad_is_written_as_it_was_and_kicad_asked_
     assert "zone_connect" not in built.board.read_text()
 
 
+def _whole(board: Board) -> Board:
+    board.rules(track=0.25 * mm, clearance=0.2 * mm)
+    board.pour("GND", layer="B.Cu", whole=True)
+    return board
+
+
+def test_a_pour_kept_whole_has_its_layer_avoided_and_what_is_on_it_said(board, tmp_path, kicad):
+    kicad({"unconnected_items": []})
+    more = Wire("A", "B.Cu", 0.25, [(105.0, 66.0), (109.0, 66.0)])
+    router = Scripted(Run((A_ROUTE, B_ROUTE, more), (B_VIA,), 0))
+    _whole(board).route()
+    built = board.build(tmp_path / "out", router=router)
+    assert [(stage, job.avoid) for stage, job, *_ in router.asked] == [
+        ("poured", {"B.Cu": AVOID[0]})
+    ]
+    # Each net with track on the back, the most first; what is on the front is not said.
+    (left,) = built.whole
+    assert (left.net, left.layer, left.tracks) == ("GND", "B.Cu", (("B", 7.0), ("A", 4.0)))
+    bare = board.build(tmp_path / "bare", router=Scripted(Run((A_ROUTE,), (), 0)))
+    (all_,) = bare.whole
+    assert all_.tracks == () and 0 < left.share < all_.share < 1
+
+
+def test_a_connection_left_unmade_opens_the_layer_kept_for_a_pour(board, tmp_path, kicad):
+    class Closed(Scripted):
+        def route(self, job, outdir, name, stage=""):
+            super().route(job, outdir, name, stage)
+            return Run((), (), 1) if not stage.startswith("all-open") else Run((B_ROUTE,), (), 0)
+
+    kicad({"unconnected_items": []})
+    router = Closed()
+    _whole(board).route()
+    built = board.build(tmp_path / "out", router=router)
+    # Each run for what is left is with the layer open, and the last of the whole board.
+    stages = [stage for stage, *_ in router.asked]
+    assert stages[:3] == ["poured", "poured-open", "poured-eased"]
+    assert "" in stages and stages[-1] == "all-open-poured"
+    assert [bool(job.avoid) for _, job, *_ in router.asked[:3]] == [True, False, True]
+    assert router.asked[-1][1].avoid == {}
+    assert built.routed is not None and built.routed.unmade == 0
+    assert built.whole[0].tracks == (("B", 7.0),)
+
+
+def test_what_is_left_of_a_pour_kept_whole_is_said_of_tracks_drawn_by_hand(board, tmp_path):
+    _whole(board).track((105.0, 62.0), (112.0, 62.0), 0.25, "B", "B.Cu")
+    built = board.build(tmp_path / "out")
+    assert built.routed is None and built.whole[0].tracks == (("B", 7.0),)
+
+
+def test_a_board_that_keeps_no_pour_whole_avoids_no_layer(board, tmp_path, kicad):
+    kicad({"unconnected_items": []})
+    router = Scripted()
+    built = _poured(board).build(tmp_path / "out", router=router)
+    assert router.asked[0][1].avoid == {} and built.whole == ()
+
+
 class Fencing:
     """A router that, with the pours known, brings the module's ground pad down to the
     pour by a via and fences C5's ground pad in on the back with tracks of another
@@ -1464,8 +1521,9 @@ def test_the_corpus_build_says_each_pad_taken_off_its_pour(tmp_path, monkeypatch
     routed = Routed((), (), (("", Run((), (), 0)),), left=(left,), unjoined=(line,),
                     judge="model", kept_out=(in_it,), joined=(kept,))  # fmt: skip
     sewn = Stitched("GND", ((1.0, 2.0),))
+    whole = Kept("GND", "B.Cu", 0.9, (("B", 4.0),))
     made = SimpleNamespace(routed=routed, solution=SimpleNamespace(poses={}, chosen=()),
-                           stitched=(sewn,), unprinted=())  # fmt: skip
+                           stitched=(sewn,), whole=(whole,), unprinted=())  # fmt: skip
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "board.py").write_text(
         "from types import SimpleNamespace\n"
@@ -1483,6 +1541,7 @@ def test_the_corpus_build_says_each_pad_taken_off_its_pour(tmp_path, monkeypatch
     assert said["stitched"] == ["1 via stitches the pours of GND"]
     assert f"    {line}" in printed and f"    left on the board as built: {left}" in printed
     assert f"    {in_it}" in printed
+    assert said["whole"] == [str(whole)] and f"    {whole}" in printed
 
 
 def test_the_model_is_asked_again_of_the_board_with_each_pad_it_named_off(

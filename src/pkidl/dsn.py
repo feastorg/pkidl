@@ -16,7 +16,7 @@ KiCad's DRC judges the result.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -211,6 +211,7 @@ def write_dsn(
     areas: list[tuple[str, list[Point]]] | None = None,
     planes: list[tuple[str, str, list[Point]]] | None = None,
     cutouts: Sequence[Sequence[Point]] = (),
+    avoid: Mapping[str, float] | None = None,
 ) -> Path:
     """Write *path* for routing *footprints* (placed board nodes) inside *outline*.
 
@@ -242,7 +243,8 @@ def write_dsn(
     are pours the router may connect through: (net, layer, hole-free polygon in
     board mm), as ``pkidl.fill.prefill`` makes them; route with ``plane_as_obstacle``
     so other nets keep out of them. A curve of either has no more corners than keep it
-    within ``COARSE`` of where it is (``_fewer``).
+    within ``COARSE`` of where it is (``_fewer``). On each layer of *avoid* a track costs the router
+    that many times its length, whichever way it runs.
     """
     padstacks: dict[str, list[str]] = {}
     images: list[str] = []
@@ -347,6 +349,7 @@ def write_dsn(
         "  (structure",
         "    (layer F.Cu (type signal) (property (index 0)))",
         "    (layer B.Cu (type signal) (property (index 1)))",
+        *_avoiding(avoid or {}),
         f"    (boundary (path pcb 0  {closed(inside)}))",
         *(f'    (keepout "" (polygon signal 0  {closed(part)}))' for part in cut),
         *(f'    (keepout "" (polygon {layer} 0  {closed(poly)}))'
@@ -403,6 +406,26 @@ def write_dsn(
     lines += ["  )", ")"]
     path.write_text("\n".join(lines) + "\n")
     return path
+
+
+def _avoiding(layers: Mapping[str, float]) -> list[str]:
+    """Freerouting's settings for a track to cost so many times its length on *layers*.
+    They stand before the planes: after one, Freerouting 2.5.0 reads neither them nor what
+    follows them, the nets among it, and says that it left nothing unmade. What they do
+    not say is off, so each stage is said; the command line has the last word."""
+    if not layers:
+        return []
+    return [
+        "    (autoroute_settings",
+        "      (fanout on)",
+        "      (autoroute on)",
+        "      (postroute on)",
+        "      (vias on)",
+        *(f"      (layer_rule {layer} (active on) (preferred_direction_trace_costs {_n(cost)}) "
+          f"(against_preferred_direction_trace_costs {_n(cost)}))"
+ for layer, cost in sorted(layers.items())),
+        "    )",
+    ]  # fmt: skip
 
 
 def _fewer(ring: Sequence[Point]) -> list[Sequence[Point]]:

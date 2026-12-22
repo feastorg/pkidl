@@ -71,6 +71,8 @@ Under thirty lines, blank ones counted; no coordinates except the outline's (fro
 | `board.rules(...)` | design rules from intent | yes: a statement, said once; the build writes them into the project and routes to them. `assembly="hand"` keeps parts far enough apart to solder, which placement holds |
 | `board.pour("GND", layer=)` | whole-layer pour | yes: a statement, drawn when it is said; its net and layer are ones the board has |
 | `board.stitch("GND", every=5 * mm)` | vias that join a net's pours on the two faces | yes: a statement about a net poured on both faces; the vias go in once the board is routed (`pkidl.stitch`), and the build's result says how many |
+
+| `board.pour("GND", layer=, whole=True)` | a layer kept for its pour | yes: other nets' tracks cost the router many times their length there, and the build's result has what is on the layer all the same and how much of the pour is left |
 | `board.route()` | staged routing | yes: a statement; the build has a router (`pkidl.route.Freerouting` unless given another) route the board, with its pours known and checked (`pkidl.routing`) |
 | the build and the scorecard | KiCad files, refill, DRC, measures | yes: `board.build(dir)` writes the board and its project; `just corpus` builds each `board.py`, has KiCad refill and check it, and scores it under its reference |
 
@@ -1255,6 +1257,41 @@ fine arcs, and Freerouting 2.5.0 took ten times as long over a plane with all of
 pass of its autorouter 20 to 30 s where it now takes 2. `write_dsn` leaves out what a
 curve can spare within 0.01 mm. The check is of the fill itself, as before.
 
+**A pour kept whole** (#46): `board.pour("GND", layer="B.Cu", whole=True)`. A track on that
+layer costs the router 12 times its length (`pkidl.routing.AVOID`), so it goes round on
+the other face, and where it must cross it does so in a short hop. An unmade connection is
+worse than a cut pour, so where a run leaves some unmade (`pkidl.routing.Sparing`):
+
+1. those alone are routed with the layer open, round what the run laid;
+2. the run is made again at 3 times the length, and what it leaves is asked for alone too;
+3. where the board as it ends still has connections unmade, all of it is routed with the
+   layer open, and that is the board where it leaves fewer (`pkidl.routing.opened`), which
+   `Routed.again` says.
+
+`Built.whole` has, for each such pour, the share of it that is copper by pkidl's model and
+the track each other net has on the layer, whatever laid it. Copies of the six corpus board
+files that pour the back, as they are and with `whole=True` (2026-12-22, checked by KiCad
+10's DRC, whose fill the share is of; Freerouting on a machine shared with other work):
+
+| Board | Unmade | Other nets' track on the back, mm | Back that is copper | Vias | Track, mm | Build, s |
+|---|---|---|---|---|---|---|
+| ESP-12E breakout | 0, 0 | 69.5, 22.4 | 52%, 72% | 1, 6 | 142, 135 | 6, 7 |
+| Bus clock | 0, 0 | 599.5, 31.8 | 77%, 90% | 2, 8 | 1110, 1267 | 42, 68 |
+| Bench supply | 0, 0 | 636.4, 143.2 | 75%, 83% | 3, 24 | 1236, 1491 | 39, 44 |
+| BB-PWR-8009 | 0, 0 | 18.7, 18.7 | 59%, 59% | 6, 6 | 54, 54 | 6, 110 |
+| Mk2 power switch | 0, 0 | 167.4, 167.4 | 57%, 57% | 11, 11 | 378, 378 | 515, 1190 |
+| Fan controller | 0, 0 | 216.5, 30.9 | 80%, 86% | 42, 40 | 864, 850 | 44, 46 |
+
+The BB-PWR-8009 and the Mk2 were not made whole with the back held at either cost: each is
+the board it was, and takes longer to come to. The Mk2's row is of a run whose first cost
+was 30 and not 12; at 12 its first run leaves 6 connections unmade. What I tried beside it, on the ESP-12E breakout: the
+layer closed outright leaves 9 connections unmade; Freerouting's optimiser and other via
+costs change nothing worth having. The cost is not one the boards rise or fall by in order
+(the bench supply is made whole at 12 and at 2, and not at 5, 8 or 30), so 12 is the best
+of eight tried across them and no law. Freerouting 2.5.0 has to be told of the
+cost before the planes: after one it reads neither the cost nor the nets, routes nothing
+and says nothing is unrouted.
+
 One thing is mended (decided 2026-11-14, `pkidl.routing.relieved`). A pad starved of its
 pour, and joined to its net without the pour, is taken off the pour: `(zone_connect 0)`
 on that pad in the board that is written. The piece of pour it held, now joined to
@@ -1547,8 +1584,9 @@ On T0 the pour does carry ground, by KiCad's word: one via and 142 mm of track, 
 with ground routed by track it had 157 mm. Its
 pour is one piece by the count, with about a fifth of the back bare under the module:
 tracks on the back fence it off, no pad of ground is in it, and KiCad removes it.
-Nothing in a board file says which layer to keep for a pour, and nothing in the
-scorecard says how much of a pour is left.
+Nothing in a board file said then which layer to keep for a pour, and nothing in the
+scorecard how much of a pour is left. Since #46 `whole=True` does, and the scorecard has
+the share of each pour that is copper.
 
 Open after this:
 

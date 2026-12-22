@@ -90,6 +90,27 @@ def test_a_pour_said_twice_with_other_settings_is_a_conflict():
     ]
 
 
+def test_a_pour_kept_whole_says_so_and_is_the_only_one_its_layer_is_kept_for():
+    board = _with_nets()
+    ground = board.pour("GND", "B.Cu", whole=True)
+    assert ground is not None and str(ground) == 'pour(GND, layer="B.Cu", whole=True)'
+    assert ground.data() == {"pour": "GND", "layer": "B.Cu", "whole": True}
+    plain = _with_nets()
+    plain.pour("GND", "B.Cu")
+    assert board.items == plain.items  # it is the same zone
+    board.pour("VOUT", "F.Cu", whole=True)
+    assert board.conflicts() == ()
+    vs = board.pour("VS", "B.Cu", whole=True, priority=1)
+    assert vs is not None
+    assert [str(c) for c in board.conflicts()] == [
+        f"the board: the pour B.Cu is kept whole for is GND ({ground.source}) and VS ({vs.source})"
+    ]
+    with pytest.raises(TypeError, match="whole= 1 is not True or False"):
+        board.pour("GND", "B.Cu", whole=1)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="whole= keeps a layer"):
+        board.pour("GND", "B.Cu", around=[], whole=True)
+
+
 def test_a_pour_is_of_a_net_of_the_circuit_by_either_of_its_names():
     board = _with_nets()
     with pytest.raises(LookupError, match="no net 'GDN'"):

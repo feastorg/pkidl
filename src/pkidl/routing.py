@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -59,6 +59,11 @@ if TYPE_CHECKING:
 Point = tuple[float, float]
 
 POWER, CROSS, POURED, JOIN, PATH = "power", "cross", "poured", "join", "path"
+OPEN, EASED = "open", "eased"
+# How many times its length a track costs on a layer kept for a pour, and then where that
+# leaves connections unmade. Dearer, a track is shorter there; cheaper, a dense board can
+# still be routed (docs/design/board-files.md has what each came to).
+AVOID = (12.0, 3.0)
 TURNS = 5  # the times a board's pours are checked again for pads taken off them
 JOINS = 3  # the times what a run left cut off is joined by track, and checked again
 Plane = tuple[str, str, Sequence[Point]]  # net, layer, hole-free polygon in board mm
@@ -85,7 +90,8 @@ class Job:
     How: *neck_down* lets a track narrow into a pin; *fan_out* lets the router lead
     each SMD pad out to a via before it routes, which a router may do with a narrower
     track whatever *neck_down* is; *cross_planes* lets another net's track cross a
-    plane; *quick* leaves out the router's fan-out and its optimising passes.
+    plane; *quick* leaves out the router's fan-out and its optimising passes. On each layer
+    of *avoid* a track costs the router that many times its length.
     """
 
     footprints: Sequence[Node]
@@ -105,6 +111,7 @@ class Job:
     cross_planes: bool = True
     quick: bool = False
     cutouts: Sequence[Sequence[Point]] = ()
+    avoid: Mapping[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -563,6 +570,77 @@ def path_first(
         again=f"routed again with its paths first: {rest.unmade} connections unmade, where "
         f"{now.unmade} were",
     )  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Sparing:
+    """A router that is held hard to the layers a job avoids, and no harder than makes the
+    connections. A track there costs it the first of ``AVOID`` times its length. What that
+    run leaves unmade it is asked for alone with the layers open, round everything the run
+    laid; where some are still unmade, all of the job is routed at the next cost, and so
+    on. The run is the first that leaves nothing unmade, or the one that leaves the least.
+    Files are named for the stage, with ``eased`` for each later cost and ``open`` for what
+    was asked for alone. A job that avoids no layer is the router's as it is."""
+
+    router: Router
+
+    def route(self, job: Job, outdir: Path, name: str, stage: str = "") -> Run:
+        if not job.avoid:
+            return self.router.route(job, outdir, name, stage)
+
+        def named(*more: str) -> str:
+            return "-".join(filter(None, (stage, *more)))
+
+        best: Run | None = None
+        for turn, cost in enumerate(AVOID):
+            eased = [EASED] * turn
+            held = replace(job, avoid=dict.fromkeys(job.avoid, cost))
+            run = self.router.route(held, outdir, name, named(*eased))
+            if run.unrouted:
+                there = {(v.net, v.at) for v in run.vias}
+                rest = replace(
+                    job,
+                    avoid={},
+                    wires=_with(list(run.wires), list(job.wires)),
+                    vias=[*run.vias, *(v for v in job.vias if (v.net, v.at) not in there)],
+                )
+                more = self.router.route(rest, outdir, name, named(*eased, OPEN))
+                if more.unrouted is not None and more.unrouted < run.unrouted:
+                    run = more
+            if best is None or (run.unrouted or 0) < (best.unrouted or 0):
+                best = run
+            if not best.unrouted:
+                break
+        assert best is not None
+        return best
+
+
+def opened(
+    router: Router,
+    job: Job,
+    make: Callable[[Router, Job], Routed],
+    now: Routed,
+) -> Routed:
+    """*now*, what *make* made of *job* with tracks kept off the layers it says to avoid,
+    or what it makes with every layer open, where that leaves fewer connections unmade:
+    an unmade connection is worse than a pour that is cut. It is the last resort, after
+    each run that left some was asked for those alone (``Sparing``). Nothing is run for a board
+    *now* makes whole, or a job that avoids no layer. ``Routed.again`` says what came of
+    it."""
+    if not now.unmade or not job.avoid:
+        return now
+    of = " and ".join(sorted(job.avoid))
+    free = make(_Within(router, f"all-{OPEN}"), replace(job, avoid={}))
+    said = [now.again] if now.again else []
+    if free.unmade is None or free.unmade >= now.unmade:
+        said.append(f"{now.unmade} connections are unmade, and no fewer with {of} open to every "
+                    f"track: {free.unmade}")  # fmt: skip
+        return replace(now, again="; ".join(said))
+    said.append(f"routed again with {of} open to every track: {free.unmade} connections unmade, "
+                f"where {now.unmade} were")  # fmt: skip
+    runs = tuple((f"all-{OPEN}-{stage or 'rest'}", run) for stage, run in free.runs)
+    return replace(free, runs=(*now.runs, *runs), cut=(*now.cut, *free.cut),
+                   again="; ".join([*said, *([free.again] if free.again else [])]))  # fmt: skip
 
 
 def _ref(fp: Node) -> str:

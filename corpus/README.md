@@ -80,15 +80,16 @@ and check what was built, and prints one row per board with a second row under i
 the board built from its `board.py`; `build/corpus/scorecard.json` holds the full rows.
 The Corpus workflow runs it on demand and weekly.
 
-A reference's row is the bar its board file has to reach. Its DRC counts are under
-KiCad 10's rules, which most of these older boards don't fully meet; findings about
-footprint libraries, which aren't available here, are left out. A built board is
-scored the same way, and its row also says how many parts its board file placed and
-whether its netlist is `circuit.json`'s. Under it is each `path` its board file says,
-measured on the built board as KiCad refilled it: the neck of each stretch is of
-KiCad's fill there, where what the build says of itself (`built.json`) has it of
-pkidl's model of the fill. A board file that does not build is said in
-its row, and `just corpus` fails once the scorecard is printed.
+A reference's row is the bar its board file has to reach. Its DRC counts are under KiCad
+10's rules, which most of these older boards don't fully meet; findings about footprint
+libraries, which aren't available here, are left out. A built board is scored the same
+way, and under each row is the share of each pour's outline, as much of it as is on the
+board, that KiCad's fill made copper. A built board's row also says how many parts its
+board file placed and whether its netlist is `circuit.json`'s. Under it is each `path`
+its board file says, measured on the built board as KiCad refilled it: the neck of each
+stretch is of KiCad's fill there, where what the build says of itself (`built.json`) has
+it of pkidl's model of the fill. A board file that does not build is said in its row,
+and `just corpus` fails once the scorecard is printed.
 
 KiCad 10's refill of three references (OpenMPPT, bldc-gimbal-1d, a123 BCM) ran past an
 hour on 2026-11-11, alone or in parallel. The recipe gives each refill ten minutes;

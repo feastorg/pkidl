@@ -14,12 +14,15 @@ from pkidl.dsn import Via, Wire
 from pkidl.fill import Cut
 from pkidl.project import NetClass
 from pkidl.routing import (
+    AVOID,
     JOINS,
     TURNS,
     Job,
     Routed,
     Run,
+    Sparing,
     lay,
+    opened,
     path_first,
     poured,
     relieved,
@@ -917,3 +920,69 @@ def test_the_path_of_a_net_with_a_pour_is_laid_as_well(tmp_path):
     assert alone.only == {"HV"} and list(alone.planes) == []
     assert stage == "path-poured" and list(rest.planes) == [HV_POUR]
     assert list(rest.wires) == [HV_ROUTE] and routed.first == (("HV", 3.0),)
+
+
+# A layer kept for its pour, opened where that leaves less unmade.
+
+
+@pytest.mark.parametrize(("now", "avoid"), [(0, {"B.Cu": 9.0}), (None, {"B.Cu": 9.0}), (3, {})])
+def test_a_layer_is_not_opened_for_a_whole_board_or_where_none_is_avoided(now, avoid):
+    asked = job(avoid=avoid)
+    assert opened(Scripted(), asked, lambda *_: pytest.fail("run"), left(now)) == left(now)
+
+
+@pytest.mark.parametrize("free", [2, 3, 4, None])
+def test_the_board_with_every_layer_open_stands_only_where_it_leaves_fewer_unmade(tmp_path, free):
+    router = Scripted(open=Run((), (), 0))
+    asked = []
+
+    def make(router, job):
+        asked.append(job.avoid)
+        router.route(job, tmp_path, "b", "poured")
+        return left(free)
+
+    routed = opened(router, job(avoid={"B.Cu": 9.0}), make, left(3))
+    assert asked == [{}] and router.asked[0][0] == "all-open-poured"
+    if free == 2:
+        assert routed.unmade == 2 and [stage for stage, _ in routed.runs] == ["", "all-open-rest"]
+        assert routed.again == (
+            "routed again with B.Cu open to every track: 2 connections unmade, where 3 were"
+        )
+    else:
+        assert replace(routed, again="") == left(3)
+        assert routed.again.startswith("3 connections are unmade, and no fewer with B.Cu open")
+
+
+def test_only_what_an_avoided_layer_leaves_unmade_is_routed_with_it_open(tmp_path):
+    one, both = Run((A_ROUTE,), (A_VIA,), 1), Run((A_ROUTE, GND_ROUTE), (A_VIA,), 0)
+    router = Scripted(poured=one, **{"poured-open": both})
+    asked = job(avoid={"B.Cu": AVOID[0]}, wires=[AUTHORED], vias=[STITCH])
+    assert Sparing(router).route(asked, tmp_path, "b", "poured") == both
+    (_, first), (stage, more) = router.asked
+    assert first == asked and stage == "poured-open" and more.avoid == {}
+    # Round what the first run laid and what was there before it.
+    assert more.wires == [A_ROUTE, AUTHORED] and more.vias == [A_VIA, STITCH]
+    assert replace(more, avoid=asked.avoid, wires=asked.wires, vias=asked.vias) == asked
+
+
+@pytest.mark.parametrize(("unmade", "avoid", "stages"), [
+    (0, {"B.Cu": 9.0}, ["rest"]), (None, {"B.Cu": 9.0}, ["rest"]), (2, {}, ["rest"]),
+    (2, {"B.Cu": 9.0}, ["rest", "open", "eased", "eased-open"]),
+])  # fmt: skip
+def test_a_run_no_better_for_an_open_layer_is_left_as_it_was(tmp_path, unmade, avoid, stages):
+    run = Run((A_ROUTE,), (), unmade)
+    router = Scripted(rest=run, open=Run((), (), 2), eased=Run((), (), 3),
+                      **{"eased-open": Run((), (), 2)})  # fmt: skip
+    assert Sparing(router).route(job(avoid=avoid), tmp_path, "b") == run
+    assert [stage or "rest" for stage, _ in router.asked] == stages
+
+
+def test_a_layer_costs_less_where_connections_are_unmade_at_the_first_cost(tmp_path):
+    made = Run((A_ROUTE,), (), 0)
+    router = Scripted(poured=Run((), (), 2),
+                      **{"poured-open": Run((), (), 1), "poured-eased": made})  # fmt: skip
+    asked = job(avoid={"B.Cu": AVOID[0]})
+    assert Sparing(router).route(asked, tmp_path, "b", "poured") == made
+    assert [(stage, dict(j.avoid)) for stage, j in router.asked] == [
+        ("poured", {"B.Cu": AVOID[0]}), ("poured-open", {}), ("poured-eased", {"B.Cu": AVOID[1]}),
+    ]  # fmt: skip

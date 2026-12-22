@@ -736,6 +736,7 @@ class Board:
         *,
         around: Iterable[Node] | None = None,
         margin: float = 0.0,
+        whole: bool = False,
         **zone: Any,
     ) -> Pour | None:
         """Pour *net* on *layer*: over the whole board, or around its pads on the parts
@@ -755,11 +756,20 @@ class Board:
         board's ``rules`` when the board is built: both the rules' clearance, so the
         pour is as near other copper, and as near the pads it joins, as a track may
         be. The thermal gap is never made wider than ``zone``'s own. On a board with
-        no rules, and until it is built, both are ``zone``'s own."""
+        no rules, and until it is built, both are ``zone``'s own.
+
+        *whole* keeps the layer for the pour: the router keeps other nets' tracks off it
+        but where it must cross, and there in hops as short as it can make them. An
+        unmade connection is worse than a cut pour, so it is no promise: what is on the
+        layer all the same, and how much of the pour is left, is in the build's result
+        (``Built.whole``). It is said of a pour over the whole board."""
         intent.poured_on(layer)
+        if whole and around is not None:
+            raise ValueError("pour(): whole= keeps a layer for a pour over the whole board, "
+                             "not for one around= parts")  # fmt: skip
         net = self._net(net)
         if around is None:
-            statement = Pour(net, layer, **zone, source=intent._written_at())
+            statement = Pour(net, layer, **zone, whole=whole, source=intent._written_at())
             self.add(statement)
             return statement
         self._pour(net.name, layer, pad_hull(around, net.name, margin), zone)

@@ -35,11 +35,12 @@ from collections import Counter
 from pathlib import Path
 
 from pkidl.build import BuildError
+from pkidl.edge import shape as edge_shape
 from pkidl.footprint import footprint_path
 from pkidl.importer import circuit, footprints, mechanical, renamed
 from pkidl.intent import Path as Said
 from pkidl.intent import Rules, canonical
-from pkidl.measure import regions
+from pkidl.measure import regions, shares
 from pkidl.paths import measured as read_paths
 from pkidl.sexpr import Node, dumps, find, find_all, parse
 from pkidl.units import Length
@@ -154,7 +155,8 @@ NOT_LAYOUT = {"lib_footprint_issues", "lib_footprint_mismatch"}
 
 
 def measures(board: Node) -> dict:
-    """What the scorecard counts on a filled board, the same way for any board."""
+    """What the scorecard counts on a filled board, the same way for any board: of each
+    pour among it, the share of its outline on the board that is copper."""
     track = 0.0
     for s in find_all(board, "segment"):
         a, e = find(s, "start"), find(s, "end")
@@ -166,6 +168,12 @@ def measures(board: Node) -> dict:
         "track_mm": round(track, 1),
         "poured_nets": len(pours),
         "split_pours": sorted(n for n, r in pours.items() if r.count > 1),
+        "pour_shares": {
+            f"{net} on {layer}": round(share, 3)
+            for (net, layer), share in shares(
+                board, edge_shape(mechanical(board)["outline"])
+            ).items()
+        },
     }
 
 
@@ -219,6 +227,7 @@ def build(out: Path) -> int:
             "kept_out": list(built.routed.kept_out) if built.routed is not None else [],
             "paths": [str(m) for m in built.routed.paths] if built.routed is not None else [],
             "unprinted": list(built.unprinted),
+            "whole": [str(k) for k in built.whole],
         })  # fmt: skip
         held = f" ({len(board.held)} held where the board has them)" if board.held else ""
         print(f"{BOARDS[board_id][0]} {board_id}: built, {len(built.solution.poses)} parts placed"
@@ -240,6 +249,8 @@ def build(out: Path) -> int:
             print(f"    {line}")
         for line in built.routed.kept_out if built.routed is not None else ():
             print(f"    {line}")
+        for k in built.whole:
+            print(f"    {k}")
         for measured in built.routed.paths if built.routed is not None else ():
             for line in str(measured).splitlines():
                 print(f"    {line}")
@@ -283,6 +294,12 @@ def _built(d: Path, c: dict, board_py: Path) -> dict | None:
     }  # fmt: skip
 
 
+def _print_shares(row: dict) -> None:
+    if row["pour_shares"]:
+        print("       copper of each pour: "
+              + ", ".join(f"{pour} {s:.0%}" for pour, s in row["pour_shares"].items()))  # fmt: skip
+
+
 def score(build: Path) -> None:
     """One row per board from ``build/<board_id>/``: ``reference.kicad_pcb`` refilled by
     KiCad and ``drc.json``, its report. Boards not run show as such. A board with a
@@ -322,6 +339,7 @@ def score(build: Path) -> None:
               f"{m['warnings']:4} {m['unconnected']:5} {m['vias']:5} {m['track_mm']:9} "
               f"{len(m['split_pours']):11} {lines:>8}"
               f"{'' if m['refilled'] else '  * not refilled'}")  # fmt: skip
+        _print_shares(m)
         b = r["built"]
         if b is not None and not b["run"]:
             print(f"     {'  its board.py: ' + ('not checked' if b['built'] else 'not built'):44}")
@@ -330,6 +348,7 @@ def score(build: Path) -> None:
                   f"{'same' if b['netlist_matches'] else 'DIFF':>4} {b['errors']:4} "
                   f"{b['warnings']:4} {b['unconnected']:5} {b['vias']:5} {b['track_mm']:9} "
                   f"{len(b['split_pours']):11}")  # fmt: skip
+            _print_shares(b)
             for line in "\n".join(b["paths"]).splitlines():
                 print(f"       {line}")
     print(f"\nA reference is the bar its board file has to reach; under a built board, "

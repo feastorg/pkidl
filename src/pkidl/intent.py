@@ -1004,7 +1004,8 @@ class Rules(Statement):
 class Pour(Statement):
     """A net poured over the whole of a layer. Made with ``Board.pour``: lengths are in
     millimetres, as ``Board.zone`` takes them, and a clearance or thermal gap that is None
-    was not said, and is the board's rules' to give."""
+    was not said, and is the board's rules' to give. One kept *whole* has its layer to
+    itself, as far as a router can leave it that."""
 
     net: Net
     layer: str
@@ -1014,9 +1015,12 @@ class Pour(Statement):
     thermal_bridge: float = 0.5
     priority: int = 0
     solid: bool = False
+    whole: bool = False
 
     def __post_init__(self) -> None:
         poured_on(self.layer)
+        if not isinstance(self.whole, bool):
+            raise TypeError(f"pour(): whole= {self.whole!r} is not True or False")
         for name in ("clearance", "min_thickness", "thermal_gap", "thermal_bridge"):
             value = getattr(self, name)
             if value is None and name in ("clearance", "thermal_gap"):
@@ -1040,10 +1044,15 @@ class Pour(Statement):
 
     def claims(self) -> dict[tuple[str, str], object]:
         said = ", ".join(f"{k}={v}" for k, v in self._said().items())
-        return {(BOARD, f"pour of {self.net} on {self.layer}"): said or "plain"}
+        claims: dict[tuple[str, str], object] = {
+            (BOARD, f"pour of {self.net} on {self.layer}"): said or "plain"
+        }
+        if self.whole:
+            claims[(BOARD, f"the pour {self.layer} is kept whole for")] = self.net
+        return claims
 
     def data(self) -> dict[str, Any]:
-        said = {k: round(v * 1_000_000) if k not in ("priority", "solid") else v
+        said = {k: round(v * 1_000_000) if k not in ("priority", "solid", "whole") else v
                 for k, v in self._said().items()}  # fmt: skip
         return {"pour": self.net.name, "layer": self.layer, **said}
 

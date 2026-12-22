@@ -100,6 +100,7 @@ class Freerouting:
             areas=[(layer, list(poly)) for layer, poly in job.keepouts],
             planes=[(net, layer, list(poly)) for net, layer, poly in job.planes],
             cutouts=job.cutouts,
+            avoid=dict(job.avoid),
         )
         log = outdir / f"freerouting{suffix}.log"
         ses = freerouting(dsn, outdir / f"{name}{suffix}.ses", passes=self.passes, log=log,

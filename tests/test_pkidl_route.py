@@ -18,7 +18,7 @@ from pkidl.board import Board
 from pkidl.dsn import Via, Wire, write_dsn
 from pkidl.project import NetClass
 from pkidl.route import Freerouting, RouterError, freerouting, router_command, unrouted
-from pkidl.routing import Job, lay, staged
+from pkidl.routing import AVOID, Job, lay, staged
 from pkidl.sexpr import find, find_all, parse
 
 STUB = """import sys
@@ -375,3 +375,29 @@ def test_freerouting_routes_on_board_closed_in_by_a_slot(tmp_path, router):
     assert run.unrouted == 1 and any(w.net == "A" for w in run.wires)
     copper = unary_union([LineString(w.points).buffer(w.width / 2) for w in run.wires])
     assert copper.distance(Polygon(slot)) >= 0.5
+
+
+def test_freerouting_crosses_a_layer_it_is_to_avoid_in_a_short_hop(tmp_path, router):
+    """A track of another net runs the height of the board on the front between the two
+    resistors, and the back is ground's pour. The settings stand before the plane: after
+    it, Freerouting 2.5.0 would lay nothing and say nothing was left."""
+    fence = Wire("C", "F.Cu", 0.5, [(16.0, 0.5), (16.0, 19.5)])
+    job = Job(
+        FOOTPRINTS,
+        OUTLINE,
+        CLASSES[:1],
+        {},
+        wires=[fence],
+        fan_out=False,
+        quick=True,
+        planes=[("GND", "B.Cu", [(0.5, 0.5), (39.5, 0.5), (39.5, 19.5), (0.5, 19.5)])],
+    )
+
+    def back(run) -> float:
+        assert run.unrouted == 0 and joined(run.wires, "A") and joined(run.wires, "B")
+        return sum(math.dist(a, b) for w in run.wires if w.layer == "B.Cu"
+                   for a, b in zip(w.points, w.points[1:], strict=False))  # fmt: skip
+
+    open_ = back(router.route(job, tmp_path, "b"))
+    kept = back(router.route(replace(job, avoid={"B.Cu": AVOID[0]}), tmp_path, "b", "kept"))
+    assert kept < 6 and kept < open_ / 2
