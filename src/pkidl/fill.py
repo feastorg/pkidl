@@ -536,6 +536,7 @@ def _joined(
     of: dict[int, tuple[Node, Node]],
     poured: list[tuple[str, Polygon]],
     whole: list[tuple[Node, BaseGeometry]],
+    but: tuple[int, str | None] | None = None,
 ) -> tuple[Callable[[int], int], dict[int, list[int]], dict[int, list[int]]]:
     """What the copper of a net joins: *nodes* and after them the parts of its pour
     (*poured*, *whole*: ``_parts``), each numbered in that order. Gives the group a
@@ -543,7 +544,8 @@ def _joined(
     part each spoke of its that has its copper reaches (a part's place in *poured*,
     once a spoke); and for each pad joined solidly, the parts it touches.
 
-    With no parts it is what the pads, tracks and vias join by themselves."""
+    With no parts it is what the pads, tracks and vias join by themselves. *but* is a pad
+    whose relief on a layer, or on both where that is None, joins it to nothing."""
     first = len(nodes)
     nodes = [*nodes, *(("", {layer: part}) for layer, part in poured)]
     near = [part.buffer(0.001) for _, part in poured]
@@ -564,7 +566,7 @@ def _joined(
     for i, (fp, pad) in of.items():
         reached: list[int] = []
         for j, (layer, part) in enumerate(poured):
-            if layer not in nodes[i][1]:
+            if layer not in nodes[i][1] or (but is not None and but in ((i, layer), (i, None))):
                 continue
             zone, uncut = whole[j]
             shape, how = nodes[i][1][layer], _relief(zone, fp, pad)
@@ -605,7 +607,8 @@ def starved(
     A pad is starved on a layer where a spoke of its relief has its copper, and fewer
     than ``SPOKES`` of them reach a part of the fill that another pad of the net is
     joined to, by a spoke or solidly, or that a via of the net is on. A part that only
-    the pad holds is an island KiCad does not count."""
+    the pad holds is an island KiCad does not count. A track that leads out of the pad on
+    the layer counts as a spoke beside one that reaches the pour, as KiCad counts it."""
     zones = _pours(items)
     pieces = fills(items, outline, edge, clearances)
     found: list[Cut] = []
@@ -626,9 +629,21 @@ def starved(
                     and (held[j] - {i} or any(nodes[v][1][layer].intersects(poured[j][1])
                                               for v in vias))
                 ]  # fmt: skip
-                if len(good) < SPOKES:
+                if (
+                    len(good) + (_led(items, net, layer, nodes[i][1][layer]) if good else 0)
+                    < SPOKES
+                ):
                     found.append(Cut(net, (nodes[i][0],), layer, starved=True))
     return found
+
+
+def _led(items: list[Node], net: str, layer: str, pad: BaseGeometry) -> int:
+    """How many segments of *net*'s track on *layer* have one end in *pad* and one out."""
+    return sum(
+        pad.covers(SPoint(_xy(item, "start"))) != pad.covers(SPoint(_xy(item, "end")))
+        for item in items
+        if str(item[0]) == "segment" and _net(item) == net and layer in _layers(item)
+    )
 
 
 def _says(fp: Node, pad: Node) -> str:
@@ -638,23 +653,35 @@ def _says(fp: Node, pad: Node) -> str:
     return "" if own is None else {"0": "none", "2": "solid"}.get(str(own[1]), "")
 
 
-def spare(items: list[Node]) -> set[str]:
-    """The pads, as ``C5.1``, that a pour can be spared: taken off it with no
-    connection of the board changed. Each is on a poured net that its pads, tracks and
-    vias join into one piece by themselves, with no pour, and neither it nor its
-    footprint says that it joins no pour, which leaves nothing to take off, or joins
-    solidly, which has no relief to starve. A pad's copper is taken as the box round
-    it, as everywhere here: a track that ends in the cut corner of a rounded pad is
-    taken to join it."""
+def otherwise(
+    items: list[Node],
+    outline: list[Point] | Polygon,
+    edge: float,
+    clearances: dict[str, float] | None = None,
+    *,
+    cuts: Collection[Cut],
+) -> set[str]:
+    """The pads, as ``C5.1``, of those *cuts* names as starved that the rest of their net
+    is joined to without the relief that starves them: by the pour on the other face, a
+    via or a track. A pad that says how it joins a pour, itself or by its footprint, is
+    not among them. Other arguments as for ``fills``."""
+    zones = _pours(items)
+    pieces = fills(items, outline, edge, clearances)
     found: set[str] = set()
-    for net in sorted({_net(z) for z in _pours(items)}):
-        nodes, of, _ = _on(items, net)
-        root, _, _ = _joined(nodes, of, [], [])
-        if len({root(i) for i in of}) == 1:
-            said: dict[str, set[str]] = {}
-            for i, (fp, pad) in of.items():
-                said.setdefault(nodes[i][0], set()).add(_says(fp, pad))
-            found |= {name for name, says in said.items() if says == {""}}
+    for c in cuts:
+        if not c.starved or not any(_net(z) == c.net for z in zones):
+            continue
+        nodes, of, _ = _on(items, c.net)
+        poured, whole = _parts(zones, pieces, c.net, nodes, of)
+        for i, (fp, pad) in of.items():
+            if nodes[i][0] not in c.pads or _says(fp, pad):
+                continue
+            root, _, _ = _joined(nodes, of, poured, whole, but=(i, c.layer))
+            size: dict[int, int] = {}
+            for k in of:
+                size[root(k)] = size.get(root(k), 0) + 1
+            if size[root(i)] > 1 and size[root(i)] == max(size.values()):
+                found.add(nodes[i][0])
     return found
 
 
@@ -729,6 +756,16 @@ def unnet(items: list[Node], pads: Collection[str]) -> list[Node]:
 def unjoin(items: list[Node], pads: Collection[str]) -> list[Node]:
     """*items* with each of *pads* (as ``C5.1``) off every pour: ``(zone_connect 0)`` on
     the pad, in a copy of its footprint. With no pads, the items as they are."""
+    return _connected(items, pads, "0")
+
+
+def solidly(items: list[Node], pads: Collection[str]) -> list[Node]:
+    """*items* with each of *pads* (as ``C5.1``) joined to its pours with no relief:
+    ``(zone_connect 2)`` on the pad, as ``unjoin`` writes what it does."""
+    return _connected(items, pads, "2")
+
+
+def _connected(items: list[Node], pads: Collection[str], how: str) -> list[Node]:
     out = []
     for item in items:
         named = [] if str(item[0]) != "footprint" else [
@@ -742,11 +779,11 @@ def unjoin(items: list[Node], pads: Collection[str]) -> list[Node]:
                 pad = item[k]
                 own, tail = find(pad, "zone_connect"), find(pad, "uuid")
                 if own is not None:
-                    own[1] = Sym("0")
+                    own[1] = Sym(how)
                 elif tail is not None:
-                    pad.insert(pad.index(tail), [Sym("zone_connect"), Sym("0")])
+                    pad.insert(pad.index(tail), [Sym("zone_connect"), Sym(how)])
                 else:
-                    pad.append([Sym("zone_connect"), Sym("0")])
+                    pad.append([Sym("zone_connect"), Sym(how)])
         out.append(item)
     return out
 

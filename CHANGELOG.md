@@ -496,6 +496,13 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Changed
 
+- A pad whose thermal relief a pour starves, and that its net joins by something else, the
+  pour on the other face, a via or a track, is joined to the pour solidly
+  (`(zone_connect 2)`), and `Routed.solid` says so and that it takes more heat to solder.
+  Where a track joined it, it was taken off the pour; where the other face did, KiCad's
+  DRC had an error (`starved_thermal`). Such a pad is no longer a reason to route the
+  board again where KiCad is the judge. `pkidl.fill.otherwise` and `pkidl.fill.solidly`
+  take the place of `pkidl.fill.spare`. (#46)
 - A build puts each part's reference where it can be read: off pads, holes, other text,
   the bodies of other parts and the board's edge, and no nearer to another part than to
   its own. One with no clear place is on the

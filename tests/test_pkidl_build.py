@@ -929,6 +929,13 @@ def _off_the_pour(written: Path) -> list[str]:
             if (own := find(pad, "zone_connect")) is not None and str(own[1]) == "0"]  # fmt: skip
 
 
+def _solid(written: Path) -> list[str]:
+    """The pads of the board at *written* that say they join no pour, as ``C5.1``."""
+    return [f"{_ref(fp)}.{pad[1]}" for fp in find_all(parse(written.read_text()), "footprint")
+            for pad in find_all(fp, "pad")
+            if (own := find(pad, "zone_connect")) is not None and str(own[1]) == "2"]  # fmt: skip
+
+
 def _starved_thermal(spokes: int, pad: str, ref: str) -> dict:
     return {"type": "starved_thermal", "severity": "error",
             "description": f"Thermal relief connection to zone incomplete (layer B.Cu; {spokes} "
@@ -988,48 +995,46 @@ def test_kicads_starved_reliefs_are_read_with_the_layer_and_marked():
     assert (cut.pads, cut.layer, cut.starved) == (("A1.1",), "F.Cu", True)
 
 
-def test_the_pads_kicad_says_are_starved_and_a_track_joins_are_taken_off_the_pour(
+def test_the_pads_kicad_says_are_starved_and_a_track_joins_are_joined_solidly(
     tmp_path, kicad_in_turn
 ):
     board = _clock(tmp_path)
     router = _ground_by_track(board, tmp_path)
-    both = {"violations": [STARVED_C5, STARVED_ESP1]}
-    shown = kicad_in_turn(both, both, {"violations": []})
+    shown = kicad_in_turn({"violations": [STARVED_C5, STARVED_ESP1]}, {"violations": []})
     built = board.build(tmp_path / "out", router=router)
     assert built.routed is not None and built.routed.judge == "KiCad"
-    # KiCad was asked of the run with the pour known, which it did not pass, then of
-    # the board routed again, and then of that board with the two pads off the pour.
-    assert [stage for stage, *_ in router.asked[-2:]] == ["poured", ""]
-    assert [sorted(_off_the_pour(pcb)) for pcb in shown()] == [[], [], ["C5.1", "ESP1.2"]]
-    assert built.routed.unjoined == (
-        "C5.1 is taken off the pour of GND on B.Cu, which starved its relief: a track "
-        "joins it to the rest of GND",
-        "ESP1.2 is taken off the pour of GND on B.Cu, which starved its relief: a track "
-        "joins it to the rest of GND",
+    # KiCad was asked of the run with the pour known, which stands, and then of that
+    # board with the two pads solid. Nothing is routed for them.
+    assert [stage for stage, *_ in router.asked[-1:]] == ["poured"]
+    assert [stage for stage, _ in built.routed.runs] == ["poured"]
+    assert [sorted(_solid(pcb)) for pcb in shown()] == [[], ["C5.1", "ESP1.2"]]
+    assert built.routed.solid == (
+        "C5.1 is joined solidly to the pour of GND, which starved its relief on B.Cu: it "
+        "takes more heat to solder",
+        "ESP1.2 is joined solidly to the pour of GND, which starved its relief on B.Cu: it "
+        "takes more heat to solder",
     )
-    assert built.routed.left == () and len(built.routed.cut) == 2
-    # The board written is the one KiCad passed: the two pads off the pour, and every
-    # track and the pour as routed.
-    assert sorted(_off_the_pour(built.board)) == ["C5.1", "ESP1.2"]
+    assert built.routed.left == () and built.routed.cut == () and built.routed.unjoined == ()
+    # The board written is the one KiCad passed: the two pads solid, and every track and
+    # the pour as routed.
+    assert sorted(_solid(built.board)) == ["C5.1", "ESP1.2"]
     assert _unlettered(built.board) == _unlettered(shown()[-1])
-    plain = shown()[1].read_text()
-    assert shown()[-1].read_text().replace("\t\t\t(zone_connect 0)\n", "") == plain
+    plain = shown()[0].read_text()
+    assert shown()[-1].read_text().replace("\t\t\t(zone_connect 2)\n", "") == plain
     assert plain.count("(segment") == 2 and plain.count("(zone") == 1
 
 
-def test_kicad_is_asked_again_of_each_board_with_the_pads_it_named_off(tmp_path, kicad_in_turn):
+def test_kicad_is_asked_again_of_each_board_with_the_pads_it_named_solid(tmp_path, kicad_in_turn):
     board = _clock(tmp_path)
     router = _ground_by_track(board, tmp_path)
-    # With C5's pad off the pour it names ESP1's, and with both off, none.
+    # With C5's pad solid it names ESP1's, and with both, none.
     first, then = {"violations": [STARVED_C5]}, {"violations": [STARVED_ESP1]}
-    shown = kicad_in_turn(first, first, then, {"violations": []})
+    shown = kicad_in_turn(first, then, {"violations": []})
     built = board.build(tmp_path / "out", router=router)
     assert built.routed is not None
-    assert [sorted(_off_the_pour(pcb)) for pcb in shown()] == [
-        [], [], ["C5.1"], ["C5.1", "ESP1.2"],
-    ]  # fmt: skip
-    assert [line.split()[0] for line in built.routed.unjoined] == ["C5.1", "ESP1.2"]
-    assert sorted(_off_the_pour(built.board)) == ["C5.1", "ESP1.2"] and built.routed.left == ()
+    assert [sorted(_solid(pcb)) for pcb in shown()] == [[], ["C5.1"], ["C5.1", "ESP1.2"]]
+    assert [line.split()[0] for line in built.routed.solid] == ["C5.1", "ESP1.2"]
+    assert sorted(_solid(built.board)) == ["C5.1", "ESP1.2"] and built.routed.left == ()
 
 
 def test_a_pad_kicad_says_is_starved_that_no_track_joins_is_left_as_it_is(tmp_path, kicad_in_turn):
@@ -1046,7 +1051,7 @@ def test_a_pad_kicad_says_is_starved_that_no_track_joins_is_left_as_it_is(tmp_pa
 
 
 @pytest.mark.parametrize("said", ["(zone_connect 0)", "(zone_connect 2)"])
-def test_a_pad_that_says_how_it_joins_a_pour_is_not_taken_off_whatever_kicad_says(
+def test_a_pad_that_says_how_it_joins_a_pour_is_not_changed_whatever_kicad_says(
     tmp_path, kicad_in_turn, said
 ):
     board = _clock(tmp_path, said)
@@ -1055,7 +1060,7 @@ def test_a_pad_that_says_how_it_joins_a_pour_is_not_taken_off_whatever_kicad_say
     shown = kicad_in_turn(both, both, {"violations": [STARVED_C5]})
     built = board.build(tmp_path / "out", router=router)
     assert built.routed is not None
-    assert [line.split()[0] for line in built.routed.unjoined] == ["ESP1.2"]
+    assert [line.split()[0] for line in built.routed.solid] == ["ESP1.2"]
     assert [c.pads for c in built.routed.left] == [("C5.1",)]
     # C5's pad is as its footprint has it.
     (c5,) = (fp for fp in find_all(parse(built.board.read_text()), "footprint") if _ref(fp) == "C5")
@@ -1063,7 +1068,7 @@ def test_a_pad_that_says_how_it_joins_a_pour_is_not_taken_off_whatever_kicad_say
     assert len(shown()) == 3
 
 
-def test_where_kicad_is_not_installed_the_model_finds_the_starved_pad_and_it_is_taken_off(
+def test_where_kicad_is_not_installed_the_model_finds_the_starved_pad_and_it_is_joined_solidly(
     board, tmp_path
 ):
     board = _poured(board)
@@ -1075,11 +1080,11 @@ def test_where_kicad_is_not_installed_the_model_finds_the_starved_pad_and_it_is_
     # has nothing else of ground on it, and is an island that pin alone holds.
     assert [stage for stage, *_ in router.asked[-1:]] == ["poured"]
     assert built.routed.cut == () and built.routed.left == ()
-    assert built.routed.unjoined == (
-        "P1.3 is taken off the pour of GND on B.Cu, which starved its relief: a track "
-        "joins it to the rest of GND",
+    assert built.routed.solid == (
+        "P1.3 is joined solidly to the pour of GND, which starved its relief on B.Cu: it "
+        "takes more heat to solder",
     )
-    assert _off_the_pour(built.board) == ["P1.3"]
+    assert _solid(built.board) == ["P1.3"]
     # No track is changed for it, and the pour is still drawn.
     written = parse(built.board.read_text())
     assert len(find_all(written, "segment")) == 2 and len(find_all(written, "zone")) == 1
@@ -1356,29 +1361,25 @@ def test_kicad_is_asked_of_a_join_with_the_pad_off_its_pour_and_its_word_stands(
     assert _unlettered(built.board) == _unlettered(shown()[-1])
 
 
-def test_a_join_kicad_finds_nothing_unconnected_of_and_a_relief_starved_is_not_kept(
+def test_a_join_is_kept_whose_check_finds_only_a_relief_starved_that_its_track_joins(
     tmp_path, kicad_in_turn
 ):
-    board = _clock(tmp_path)
-    router = Fencing(board, tmp_path)
     apart = {"type": "unconnected_items", "severity": "error",
              "description": "Missing connection between items",
              "items": [{"description": "PTH pad 1 [GND] of C5"},
                        {"description": "Zone [GND] on B.Cu, priority 0"}]}  # fmt: skip
-    # KiCad's second report, of the join, has nothing unconnected and a relief starved
-    # at a pad the join did not touch.
-    shown = kicad_in_turn({"unconnected_items": [apart], "violations": []},
-                          {"unconnected_items": [], "violations": [STARVED_ESP1]})  # fmt: skip
+    first = {"unconnected_items": [apart], "violations": []}
+    # KiCad's second report, of the join, has nothing unconnected and a relief starved: at
+    # the pad the join ends at, which its track joins as well.
+    board = _clock(tmp_path)
+    router = Fencing(board, tmp_path)
+    kicad_in_turn(first, {"violations": [STARVED_ESP1]}, {"violations": []})
     built = board.build(tmp_path / "out", router=router)
     assert built.routed is not None and built.routed.judge == "KiCad"
-    # As with the first run, what KiCad passes has no relief starved either: a track
-    # for ground would not mend that one, so no join is asked for again, nothing of
-    # this one is kept, and ground gives up its pour.
-    assert [stage for stage, _ in router.asked[-3:]] == ["poured", "poured-join", ""]
-    assert [sorted(_off_the_pour(pcb)) for pcb in shown()] == [[], ["C5.1"], []]
-    assert built.routed.joined == () and built.routed.taken_off == ()
-    assert [c.starved for c in built.routed.cut] == [False, True]
-    assert _off_the_pour(built.board) == []
+    assert [stage for stage, _ in router.asked[-2:]] == ["poured", "poured-join"]
+    assert len(built.routed.joined) == 1 and built.routed.taken_off == ("C5.1",)
+    assert [line.split()[0] for line in built.routed.solid] == ["ESP1.2"]
+    assert _off_the_pour(built.board) == ["C5.1"] and _solid(built.board) == ["ESP1.2"]
 
 
 def _isle(ref: str) -> str:
@@ -1555,7 +1556,7 @@ def test_the_model_is_asked_again_of_the_board_with_each_pad_it_named_off(
     seen: list[list[str]] = []
 
     def starved(items, *fill_as):
-        """The model's own word, and with the header's pin off the pour, the
+        """The model's own word, and with the header's pin solid, the
         resistor's pad as well: what it was shown each time is kept."""
         off = [f"{_ref(fp)}.{pad[1]}" for fp in items if fp[0] == "footprint"
                for pad in find_all(fp, "pad") if find(pad, "zone_connect") is not None]  # fmt: skip
@@ -1567,8 +1568,8 @@ def test_the_model_is_asked_again_of_the_board_with_each_pad_it_named_off(
     built = board.build(tmp_path / "out", router=router)
     assert built.routed is not None and built.routed.judge == "model"
     assert seen == [[], ["P1.3"], ["P1.3", "R1.2"]]
-    assert [line.split()[0] for line in built.routed.unjoined] == ["P1.3", "R1.2"]
-    assert sorted(_off_the_pour(built.board)) == ["P1.3", "R1.2"] and built.routed.left == ()
+    assert [line.split()[0] for line in built.routed.solid] == ["P1.3", "R1.2"]
+    assert sorted(_solid(built.board)) == ["P1.3", "R1.2"] and built.routed.left == ()
 
 
 # A heatsink in the mounting hole's place: 12 by 8 mm about (120, 66), from 114 to 126 mm

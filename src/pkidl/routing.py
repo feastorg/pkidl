@@ -32,7 +32,7 @@ Default's, the branches of those nets among it. It is the routing only where it 
 fewer connections unmade.
 
 ``relieved`` mends what the board that is written is then found to have wrong where it
-can be mended with no connection changed: a pad starved of its pour that a track joins
+can be mended with no connection changed: a pad starved of its pour that something else joins
 to its net is taken off the pour.
 
 ``pkidl.route.Freerouting`` is the first router.
@@ -153,9 +153,12 @@ class Routed:
     # and what they leave wrong is on the board that is written. Once ``relieved``, what
     # the last check finds of the board that is written, however it was routed.
     left: tuple[Cut, ...] = ()
-    # Each pad taken off its pour (``poured``, ``relieved``), a line a pad: the pad,
-    # its net, the layer of the pour where it starved the pad, and that a track joins it.
+    # Each pad a join took off its pour (``poured``), a line a pad: the pad, its net, and
+    # that a track joins it.
     unjoined: tuple[str, ...] = ()
+    # Each pad whose relief a pour starved and that its net joins by something else, which
+    # is joined to its pours solidly for it (``relieved``), a line a pad.
+    solid: tuple[str, ...] = ()
     # Whose word it is that the pours join what they are left to: ``KiCad``, or
     # ``model`` for pkidl's model of KiCad's fill. Empty where nothing was asked.
     judge: str = ""
@@ -498,43 +501,39 @@ def relieved(
     routed: Routed,
     found: Sequence[Cut],
     check: Callable[[Sequence[str]], Sequence[Cut]],
-    spare: Callable[[], Collection[str]],
+    otherwise: Callable[[Sequence[Cut], Sequence[str]], Collection[str]],
     turns: int = TURNS,
 ) -> Routed:
-    """*routed* with each pad starved of its pour, and joined to its net without it,
-    taken off the pour (decided 2026-11-14).
+    """*routed* with each pad whose relief a pour starves, and whose net joins it without
+    that relief, joined to its pours solidly.
 
-    *found* is what the check found of the board as routed. A pad it names as starved
-    (``Cut.starved``) that is among *spare*'s, the pads a pour can be spared with no
-    connection changed (``pkidl.fill.spare``), is taken off: *check* is asked what it
-    finds with those pads, as ``C5.1``, off their pours, and of what it finds the same
-    is asked, since a pad off a pour can change what another's relief reaches. It ends
-    when a check names no pad to take off, or after *turns* checks.
+    *found* is what the check found of the board as routed. *otherwise* says which of the
+    pads it names as starved (``Cut.starved``) the net joins by something else, on the
+    board with the pads made solid so far (``pkidl.fill.otherwise``). Those are made solid,
+    *check* is asked what it finds with them so, and of what it finds the same is asked,
+    since a pad joined solidly can change what another's relief reaches. It ends when a
+    check names no pad to change, or after *turns* checks.
 
-    ``Routed.unjoined`` names each pad taken off, and ``Routed.left`` is what the last
-    check found: a starved pad that only the pour joins is there, left as it was. No
-    track or via is changed, and where nothing is taken off *check* is not asked.
-
-    The pads *routed* already has off their pours (``Routed.taken_off``) stay off: each
-    check is asked with them among the pads, none is taken off again, and their lines
-    of ``Routed.unjoined`` are kept, first."""
-    found, off, said = list(found), list(routed.taken_off), []
-    spared: Collection[str] | None = None
+    ``Routed.solid`` names each pad, and ``Routed.left`` is what the last check found: a
+    starved pad that nothing else joins is there, left as it was. No track or via is
+    changed, and where no pad is made solid *check* is not asked. A pad a join took off its
+    pour (``Routed.taken_off``) stays off it."""
+    found, solid, said = list(found), [], []
     for _ in range(turns):
-        starved = {pad: c for c in found if c.starved for pad in c.pads if pad not in off}
-        if starved and spared is None:
-            spared = spare()
-        take = [pad for pad in starved if spared is not None and pad in spared]
+        starved = {pad: c for c in found if c.starved for pad in c.pads
+                   if pad not in solid and pad not in routed.taken_off}  # fmt: skip
+        joined = otherwise(list(starved.values()), tuple(solid)) if starved else ()
+        take = [pad for pad in starved if pad in joined]
         if not take:
             break
         for pad in take:
             c = starved[pad]
             on = f" on {c.layer}" if c.layer else ""
-            said.append(f"{pad} is taken off the pour of {c.net}{on}, which starved its "
-                        f"relief: a track joins it to the rest of {c.net}")  # fmt: skip
-        off += take
-        found = list(check(tuple(off)))
-    return replace(routed, left=tuple(found), unjoined=(*routed.unjoined, *said))
+            said.append(f"{pad} is joined solidly to the pour of {c.net}, which starved its "
+                        f"relief{on}: it takes more heat to solder")  # fmt: skip
+        solid += take
+        found = list(check(tuple(solid)))
+    return replace(routed, left=tuple(found), solid=tuple(said))
 
 
 @dataclass(frozen=True)

@@ -10,8 +10,9 @@ from pkidl.fill import (
     fills,
     grounded,
     landings,
+    otherwise,
     prefill,
-    spare,
+    solidly,
     standing,
     starved,
     surplus,
@@ -616,7 +617,11 @@ def _starved(items):
     return [(c.net, c.pads, c.layer, c.starved) for c in starved(items, OUTLINE, 0.5)]
 
 
-def test_a_pad_on_an_island_of_pour_that_it_alone_holds_is_starved_and_can_be_spared():
+def _by_others(items) -> set[str]:
+    return otherwise(items, OUTLINE, 0.5, cuts=starved(items, OUTLINE, 0.5))
+
+
+def test_a_pad_on_an_island_of_pour_that_a_track_joins_is_joined_solidly():
     items = _board(ALONE, *ISLAND, *CARRIED)
     # The fence leaves a piece of the pour round the pad, and all four spokes of its
     # relief reach it and nothing else of ground does. The track carries the pad, so
@@ -629,43 +634,47 @@ def test_a_pad_on_an_island_of_pour_that_it_alone_holds_is_starved_and_can_be_sp
         "A.1 is starved of the pour of GND on F.Cu: fewer than 2 spokes of its relief "
         "reach a piece of the pour that another pad or a via of GND is on"
     )
-    # Ground is one piece by its tracks, so any pad of it can be taken off the pour.
-    assert spare(items) == {"A.1", "C2.1", "C3.1"}
-    off = unjoin(items, ["A.1"])
-    # The island, now joined to nothing, is not filled; nothing is starved, and ground
-    # is one piece as it was.
-    assert len(fills(off, OUTLINE, 0.5)) == 1
-    assert starved(off, OUTLINE, 0.5) == [] and cut_off(off, OUTLINE, 0.5) == []
-    assert spare(off) == {"C2.1", "C3.1"}  # the pad joins no pour now: nothing to take off
+    assert _by_others(items) == {"A.1"}
+    solid = solidly(items, ["A.1"])
+    assert starved(solid, OUTLINE, 0.5) == [] and cut_off(solid, OUTLINE, 0.5) == []
     # Only the pad is changed: every track, via and zone is the node it was.
-    assert [new is old for new, old in zip(off, items, strict=True)] == [
+    assert [new is old for new, old in zip(solid, items, strict=True)] == [
         str(old[0]) != "footprint" or "A" not in str(old) for old in items
     ]
 
 
-def test_a_starved_pad_that_only_the_pour_joins_cannot_be_spared():
+def test_a_starved_pad_that_nothing_else_joins_is_not_one_to_join_solidly():
     items = _board(ALONE, *ISLAND)
     assert _starved(items) == [("GND", ("A.1",), "F.Cu", True)]
     assert [c.pads for c in cut_off(items, OUTLINE, 0.5)] == [("A.1",)]
-    assert spare(items) == set()
-    # Nor where a track joins it to one pad of the net and not to them all.
-    part_way = [*CARRIED[:2]]
-    assert spare(_board(ALONE, *ISLAND, *part_way)) == set()
-    assert _starved(_board(ALONE, *ISLAND, *part_way)) == [("GND", ("A.1",), "F.Cu", True)]
+    assert _by_others(items) == set()
+    # Nor is one the relief that starves it is all that joins: one spoke of it.
+    one = _board(ALONE, *_round(THREE_SIDES))
+    assert _starved(one) == [("GND", ("A.1",), "F.Cu", True)] and _by_others(one) == set()
+
+
+def test_a_pad_starved_on_one_face_is_joined_by_the_pour_on_the_other():
+    back = _relieved("GND").replace("F.Cu", "B.Cu")
+    items = _board(ALONE, _holed("C5", 25, 5), *ISLAND, back)
+    assert _starved(items) == [("GND", ("A.1",), "F.Cu", True)]
+    assert _by_others(items) == {"A.1"}
+    # With no word of the layer, neither face's relief is taken to join it.
+    unknown = Cut("GND", ("A.1",), starved=True)
+    assert otherwise(items, OUTLINE, 0.5, cuts=[unknown]) == set()
 
 
 def test_a_track_on_a_face_a_pad_has_no_copper_on_does_not_join_it():
     # Ground's track runs along the back from under A. A pad through the board is on
-    # it; a pad on the front alone is not, and no pad of that net can be spared.
-    assert "A.1" in spare(_board(ALONE, *CARRIED))
-    assert spare(_board(_one("A", 5, 15), *CARRIED)) == set()
+    # it; a pad on the front alone is not.
+    assert _by_others(_board(ALONE, *ISLAND, *CARRIED)) == {"A.1"}
+    assert _by_others(_board(_one("A", 5, 15), *ISLAND, *CARRIED)) == set()
 
 
 def test_a_pad_with_one_spoke_into_the_body_of_the_pour_is_starved():
     one = _board(ALONE, *_round(THREE_SIDES), *CARRIED)
     assert len(fills(one, OUTLINE, 0.5)) == 1  # no island: the one spoke is to the pour
-    assert _starved(one) == [("GND", ("A.1",), "F.Cu", True)] and "A.1" in spare(one)
-    assert starved(unjoin(one, ["A.1"]), OUTLINE, 0.5) == []
+    assert _starved(one) == [("GND", ("A.1",), "F.Cu", True)] and _by_others(one) == {"A.1"}
+    assert starved(solidly(one, ["A.1"]), OUTLINE, 0.5) == []
     # Two spokes are what KiCad asks, and a pad no spoke of which has its copper is
     # not joined to the pour at all: neither is starved.
     assert _starved(_board(ALONE, *_round(THREE_SIDES[:2]), *CARRIED)) == []
@@ -696,7 +705,9 @@ def test_taking_one_pad_off_an_island_can_starve_the_other_pad_on_it():
     items = _board(ALONE, b, *_fence(1.5, 11, 12, 19),
                    *_round([(-1.6, 0), (0, 1.6), (0, -1.6)]), *carried)  # fmt: skip
     assert _starved(items) == [("GND", ("A.1",), "F.Cu", True)]
-    assert {"A.1", "B.1"} <= spare(items)
+    assert _by_others(items) == {"A.1"}
+    # Joined solidly, A holds the island for both.
+    assert _starved(solidly(items, ["A.1"])) == []
     # With A off the pour the island is B's alone.
     assert _starved(unjoin(items, ["A.1"])) == [("GND", ("B.1",), "F.Cu", True)]
     both = unjoin(items, ["A.1", "B.1"])
@@ -704,21 +715,22 @@ def test_taking_one_pad_off_an_island_can_starve_the_other_pad_on_it():
     assert cut_off(both, OUTLINE, 0.5) == cut_off(items, OUTLINE, 0.5) == []
 
 
-def test_a_pad_that_says_it_joins_no_pour_or_joins_solidly_is_not_starved_or_spared():
+def test_a_pad_that_says_it_joins_no_pour_or_joins_solidly_is_not_starved_or_changed():
     for says in ("(zone_connect 0)", "(zone_connect 2)"):
         own, by_fp = _holed("A", 5, 15, says), _holed("A", 5, 15, of_fp=says)
         for pad in (own, by_fp):
             items = _board(pad, *ISLAND, *CARRIED)
             assert _starved(items) == []
-            assert spare(items) == {"C2.1", "C3.1"}
+            named = Cut("GND", ("A.1",), "F.Cu", starved=True)
+            assert otherwise(items, OUTLINE, 0.5, cuts=[named]) == set()
     # One that says a relief is as one that says nothing.
     relief = _holed("A", 5, 15, "(zone_connect 1)")
     items = _board(relief, *ISLAND, *CARRIED)
-    assert _starved(items) == [("GND", ("A.1",), "F.Cu", True)] and "A.1" in spare(items)
+    assert _starved(items) == [("GND", ("A.1",), "F.Cu", True)] and _by_others(items) == {"A.1"}
 
 
-def test_a_net_with_no_pour_has_no_pad_to_spare():
-    assert spare(_items(ALONE, *REST, *CARRIED)) == set()
+def test_a_net_with_no_pour_starves_no_pad():
+    assert _by_others(_items(ALONE, *REST, *CARRIED)) == set()
     assert starved(_items(ALONE, *REST, *CARRIED), OUTLINE, 0.5) == []
 
 
@@ -752,6 +764,8 @@ def test_a_pad_is_taken_off_every_pour_by_what_is_written_on_it():
     assert [dumps(item) for item in items] == before
     assert all(new is old for new, old in zip(unjoin(items, []), items, strict=True))
     assert unjoin(items, ["A.1"])[3] is items[3]
+    # Joined solidly it is written the same way.
+    assert dumps(parse(plain[:-1] + " (zone_connect 2))")) in pads(solidly(items, ["A.1"]))
 
 
 def test_a_pad_no_pour_reaches_though_one_is_drawn_over_it_is_one_a_router_counts_joined():
@@ -975,3 +989,17 @@ def test_a_router_is_told_of_a_nets_pour_on_one_face():
     assert grounded([pour("GND", "F.Cu", 4), back], {}) == [back]
     # Or the one that is kept whole.
     assert grounded([front, back, more], {"GND": "F.Cu"}) == [front]
+
+
+def test_a_track_out_of_a_pad_is_a_spoke_beside_one_into_the_pour():
+    # KiCad 10 named one pad of the motor board with one spoke into its pour on a face, and
+    # not the others, out of each of which a track of the net ran on that face.
+    one = [ALONE, *_round(THREE_SIDES), *CARRIED]
+    assert _starved(_board(*one)) == [("GND", ("A.1",), "F.Cu", True)]
+    out = _track("GND", (5, 15), (5, 17))
+    assert _starved(_board(*one, out)) == []
+    # Not one on the other face, nor one that stays in the pad.
+    assert _starved(_board(*one, _back("GND", (5, 15), (5, 17)))) != []
+    assert _starved(_board(*one, _track("GND", (5, 15), (5, 15.2)))) != []
+    # Nor on an island nothing else is on, which it is starved of whatever leads out.
+    assert _starved(_board(ALONE, *ISLAND, *CARRIED, out)) != []

@@ -6,17 +6,17 @@ file said ``route()``, and writes the board and its project. The ``Board`` is le
 it was: built twice, it gives the same files twice.
 
 A board is not built from statements that conflict or do not hold, or with a part
-nothing places: ``BuildError`` says each, with the line it was written on. A router
-that leaves connections unmade does not stop the build. What it says is in the result
+nothing places: ``BuildError`` says each, with the line it was written on. A router that
+leaves connections unmade does not stop the build. What it says is in the result
 (``Built.routed``), and KiCad's DRC judges the board that was written. What a run with
-the pours known leaves cut off is joined to the rest of its net by a track where one
-can be laid, the pour kept, and the result says so (``Routed.joined``). A pad starved of
-its pour that a track joins to its net is taken off the pour, and the result names it
-(``Routed.unjoined``). A track or a via the routed board has in an area kept clear of
-copper is in the result too (``Routed.kept_out``): the router was told of the area, and
-the board is checked for what it did. Each ``path`` the board file said is measured
-on the routed board, and what its copper comes to is in the result as well
-(``Routed.paths``). Each pin a path goes to that a track of its width cannot come to is
+the pours known leaves cut off is joined to the rest of its net by a track where one can
+be laid, the pour kept, and the result says so (``Routed.joined``). A pad whose relief
+its pour starves and that its net joins by something else is joined to the pour solidly,
+which is no reason to route again, and the result names it (``Routed.solid``). A track
+or a via the routed board has in an area kept clear of copper is in the result too
+(``Routed.kept_out``): the router was told of the area, and the board is checked for
+what it did. Each ``path`` the board file said is measured on the routed board, and what
+its copper comes to is in the result as well (``Routed.paths``). Each pin a path goes to that a track of its width cannot come to is
 found before the router is run, and the track is laid narrower for the last of the way in
 to it (``Built.tight``, ``pkidl.reach``). Those stretches are in a group for the pin
 (``in to U1.17``), and ``<name>.kicad_dru`` lets that group, and nothing else, be as narrow
@@ -79,7 +79,18 @@ from shapely.geometry import LinearRing, LineString, Point, Polygon
 
 from pkidl import layout
 from pkidl.dsn import Via, Wire, via_padstack
-from pkidl.fill import Cut, Plane, cut_off, grounded, prefill, spare, standing, starved, unjoin
+from pkidl.fill import (
+    Cut,
+    Plane,
+    cut_off,
+    grounded,
+    otherwise,
+    prefill,
+    solidly,
+    standing,
+    starved,
+    unjoin,
+)
 from pkidl.footprint import Placement, place
 from pkidl.intent import Fixed, Label, Pour, Route, Rules, Stitch, canonical
 from pkidl.intent import Path as Said
@@ -454,33 +465,46 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
 
             judged: list[str] = []  # who was asked, each time
 
-            def laid(wires: Sequence[Wire], vias: Sequence[Via],
-                     off: Sequence[str] = ()) -> Board:  # fmt: skip
-                """The board with these laid, the pads *off* taken off their pours, and
-                its pours stitched."""
-                tried = replace(built, items=unjoin(unrouted, off), _uuids=set(built._uuids))
+            def laid(wires: Sequence[Wire], vias: Sequence[Via], off: Sequence[str] = (),
+                     solid: Sequence[str] = ()) -> Board:  # fmt: skip
+                """The board with these laid, the pads *off* taken off their pours, those
+                *solid* joined to them so, and its pours stitched."""
+                items = solidly(unjoin(unrouted, off), solid)
+                tried = replace(built, items=items, _uuids=set(built._uuids))
                 lay(tried, Routed(tuple(wires), tuple(vias), ()))
-                sew(tried, tuple(wires), tuple(vias), tuple(off))
+                sew(tried, tuple(wires), tuple(vias), tuple(off), tuple(solid))
                 return tried
 
+            thin: list[tuple[tuple, list[Cut]]] = []  # what KiCad called starved and is no fault
+
+            def joined(cuts: Sequence[Cut], on: Board) -> set[str]:
+                """The pads *cuts* names as starved that their net joins without that."""
+                return otherwise(on.items, *fill_as, cuts=cuts)
+
             def cut(wires: Sequence[Wire], vias: Sequence[Via], off: Sequence[str] = (),
-                    written: bool = False) -> list[Cut]:  # fmt: skip
+                    solid: Sequence[str] | None = None) -> list[Cut]:  # fmt: skip
                 """What the board's pours would leave cut off with these laid and the
                 pads *off* taken off their pours: by KiCad's own fill where KiCad is
                 installed, and by pkidl's model of it where it is not or does not
-                finish. Asked of the board to be *written*, the model says the pads its
-                pours starve as well, as KiCad does each time."""
-                tried = laid(wires, vias, off)
+                finish. Asked of the board to be written, with the pads made *solid* on
+                it, it is told with the pads the pours starve. Before that a starved pad is
+                a fault only where KiCad names it and nothing else joins it to its net."""
+                tried = laid(wires, vias, off, solid or ())
                 if kicad_command() is not None:
                     # KiCad fills to the board's own rules: its project goes with it.
                     projected(outdir / f"{name}-poured-check.kicad_pro")
                     found = unconnected(tried.write(outdir / f"{name}-poured-check.kicad_pcb"))
                     if found is not None:
                         judged.append(KICAD)
-                        return found
+                        if solid is not None:
+                            return found
+                        fine = joined(found, tried)
+                        mended = [c for c in found if c.starved and fine.issuperset(c.pads)]
+                        thin.append(((tuple(wires), tuple(vias), tuple(off)), mended))
+                        return [c for c in found if c not in mended]
                 judged.append(MODEL)
                 found = cut_off(tried.items, *fill_as)
-                return [*found, *starved(tried.items, *fill_as)] if written else found
+                return found if solid is None else [*found, *starved(tried.items, *fill_as)]
 
             def refill(wires: Sequence[Wire], vias: Sequence[Via], off: Sequence[str]
                        ) -> tuple[dict[str, str], list[Plane], list[Node], list[Via]]:  # fmt: skip
@@ -495,7 +519,7 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 wide = max(c.track_width for c in classes)
                 tried = laid(wires, vias, off)
                 apart, planes, items = standing(tried.items, *fill_as, wide=wide)
-                copper = (tuple(wires), tuple(vias), tuple(off))
+                copper = (tuple(wires), tuple(vias), tuple(off), ())
                 sewn_in = next(done for what, done in known if what == copper)
                 holes = [
                     Via(s.net, via_padstack(of.via_diameter, of.via_drill), at)
@@ -533,25 +557,31 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 return path_first(router, job, outdir, name, ends, cut, refill, now)
 
             routed = opened(router, job, made, made(router, job))
-            off = list(routed.taken_off)  # the pads taken off their pours, as last asked
+            off = routed.taken_off
+            solid: list[str] = []  # the pads joined solidly, as last asked
             if judged:
                 # The board to be written: as routed with its pours where that run
                 # stood, which the check passed, with any pad a join took off its pour
-                # off it, or as routed again, of which it found ``left``. The model was
-                # not asked there what its pours starve.
+                # off it, or as routed again, of which it found ``left``. What its pours
+                # starve was no fault there: KiCad said it, and the model was not asked.
                 wires, vias, found = routed.wires, routed.vias, list(routed.left)
                 if judged[-1] == MODEL:
-                    found += starved(laid(wires, vias, routed.taken_off).items, *fill_as)
+                    found += starved(laid(wires, vias, off).items, *fill_as)
+                else:
+                    was = next((c for of, c in thin if of == (wires, vias, off)), None)
+                    found = cut(wires, vias, off, ()) if was is None else found + was
 
                 def again(pads: Sequence[str]) -> list[Cut]:
-                    off[:] = pads
-                    return cut(wires, vias, pads, True)
+                    solid[:] = pads
+                    return cut(wires, vias, off, pads)
 
-                routed = relieved(routed, found, again,
-                                  lambda: spare(laid(wires, vias).items))  # fmt: skip
-                built.items = unjoin(built.items, off)
+                def by_others(cuts: Sequence[Cut], pads: Sequence[str]) -> set[str]:
+                    return joined(cuts, laid(wires, vias, off, pads))
+
+                routed = relieved(routed, found, again, by_others)
+                built.items = solidly(unjoin(built.items, off), solid)
             lay(built, routed)
-            stitched = sew(built, routed.wires, routed.vias, tuple(off))
+            stitched = sew(built, routed.wires, routed.vias, off, tuple(solid))
             if routed.first:
                 # The paths are wide and the rest of their nets is not: no class of a net
                 # says so. KiCad is held to the width of the tracks in a group.

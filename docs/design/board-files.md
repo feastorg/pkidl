@@ -1335,38 +1335,40 @@ of eight tried across them and no law. Freerouting 2.5.0 has to be told of the
 cost before the planes: after one it reads neither the cost nor the nets, routes nothing
 and says nothing is unrouted.
 
-One thing is mended (decided 2026-11-14, `pkidl.routing.relieved`). A pad starved of its
-pour, and joined to its net without the pour, is taken off the pour: `(zone_connect 0)`
-on that pad in the board that is written. The piece of pour it held, now joined to
-nothing, is not filled, and no connection of the board changes. This is of the board the
-build writes, whichever way it was routed. The pours are then filled and checked again,
-by KiCad where KiCad is the judge, since a pad off a pour can change what another pad's
-relief reaches, and again until a check names no pad to take off, five checks at most.
-Each pad taken off is a line of `Routed.unjoined`:
+One thing is mended (decided 2026-11-14, and as it is now 2026-12-22,
+`pkidl.routing.relieved`). A pad whose relief a pour starves, and that its net joins by
+something else, the pour on the other face, a via or a track, is joined to its pours
+solidly: `(zone_connect 2)` on that pad in the board that is written. No connection of the
+board changes, and nothing is routed again for it, whoever judges. What it costs is said:
+the pad takes more heat to solder. The pours are then filled and checked again, by KiCad
+where KiCad is the judge, since a pad joined solidly can change what another's relief
+reaches, and again until a check names no pad to change, five checks at most. Each pad is
+a line of `Routed.solid`:
 
 ```
-C5.1 is taken off the pour of GND on B.Cu, which starved its relief: a track joins it to the rest of GND
+P5.5 is joined solidly to the pour of GND, which starved its relief on F.Cu: it takes more heat to solder
 ```
 
-`Routed.left` is what the last check found. A starved pad that only the pour joins is
-there, left exactly as it was, and so is one still starved after the fifth check.
+`Routed.left` is what the last check found. A starved pad that nothing else joins is
+there, left exactly as it was, and so is one still starved after the fifth check. Named
+by KiCad of a run with the pours known, such a pad still sends the board to be routed
+again.
 
-A pad is joined to its net without the pour where the pads, tracks and vias of its net,
-as routed, are one piece with no pour among them (`pkidl.fill.spare`): the whole net,
-not the one pad, so that taking the pad off can part nothing that was joined through
-it. A net the pour partly carries has no pad taken off. A pad that says how it joins a
-pour, itself or by its footprint, is not overridden where it says none, which leaves
-nothing to take off, or solid, which has no relief to starve. Nothing in a board file
-asks for any of this: `board.pour` and `board.route` are as they were. A board with no
-pour, and one whose pours starve no pad, is written byte for byte as before.
+Whether something else joins it is asked of pkidl's model, with that relief on that face
+taken to join nothing (`pkidl.fill.otherwise`): the pad has to be with the most of its
+net's pads all the same. A pad that says how it joins a pour, itself or by its footprint,
+is not overridden. Until 2026-12-22 a pad a track joined was taken off its pour instead,
+which left a pad starved on one face and joined on the other an error by KiCad's DRC.
+Nothing in a board file asks for any of this. A board with no pour, and one whose pours
+starve no pad, is written byte for byte as before.
 
 Where the model is the judge it finds the starved pads itself, of the board that is
 written (`pkidl.fill.starved`): a pad with a relief of which a spoke has its copper,
 and fewer than two spokes reach a piece of the fill that another pad of the net is
 joined to or a via of the net is on. A piece that only the pad holds is an island, and
-spokes into it do not count. It is not asked this of a run with the pours known, where
-a starved relief by KiCad's word sends the board to be routed again and by the model's
-does not.
+spokes into it do not count. A track of the net that leads out of the pad on that face
+counts as a spoke beside one into the pour, as KiCad's does. It is not asked this of a run
+with the pours known.
 
 Who checks: KiCad, where it is installed. A build writes the board with what was
 proposed laid, has `kicad-cli pcb drc --refill-zones` fill it to the board's own rules,
