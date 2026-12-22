@@ -3,7 +3,8 @@ the jumpers that choose its address and handshake lines, and its two clocks."""
 
 from pkidl import Board, Edge, mA, mm
 
-board = Board.from_inputs(__file__)  # the circuit, outline and footprints beside it
+# The circuit, outline and footprints beside it, and the layout its last build settled.
+board = Board.from_inputs(__file__, layout="layout.json")
 board.rails("VCC")
 board.ground("GND")
 
