@@ -317,6 +317,29 @@ Not in it: what is in the way along an edge (#73), which pin shares a net (#76),
 placement going neither round nor to rest (#72), solve time with the distances said
 (#77).
 
+## Before more of milestone 3: does pkidl help
+
+Decided 2026-12-22. Milestone 2's bar passed a board that is not a good one. The fan
+controller has no DRC error and nothing unconnected, and its four fans' +12 V goes by
+97.7 mm of 0.25 mm track, where the reference has pours (the Corpus run of 2026-12-21).
+Its board file says no current, and nothing says so.
+
+The benchmark (`bench/README.md`) sets an agent with pkidl beside one without. Its pilot
+found that the agent with pkidl wrote its boards in coordinates and used none of the
+language, and what it went round pkidl for. So, in this order:
+
+1. What it had no words for: a pour that keeps its layer whole (#46), a part that
+   overhangs the edge (#34), vias that stitch pours, and references and labels that can
+   be read (#26).
+2. A test of revising a board, which is what a source file is for: the same finished
+   board to both agents, a change to its circuit and its outline, and what it took.
+3. What done means for a board, milestone 2's included: a supply that states no current
+   is said.
+4. Then the language as the test shows it wants to be, inner layers, and placement that
+   leaves room to route (#144).
+
+The rest of milestone 3 waits, #104 and #127 among it.
+
 ## Milestone 3: T1, copper for current
 
 OpenMPPT: `path(..., current=)` sizing copper and checking the narrowest neck on the

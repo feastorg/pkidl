@@ -1,0 +1,44 @@
+# The benchmark's tasks: corpus boards no pkidl board file was written for when the task
+# was made. Every current here is this benchmark's own figure. Neither board's author
+# states one (corpus/PROVENANCE.md).
+#
+# `power` is where the finished board's copper is measured: the stops of a current, as
+# `pkidl.path` takes them, and its amperes. The brief says each of them in words.
+
+[usb-parallel]
+board = "t3/pcb-usb-ft245r-parallel-adapter_pcb-usb-ft245r-parallel-adapter"
+rules = { track = 0.2, clearance = 0.2, edge = 0.5 }
+power = [
+  { stops = ["P1", "FB1", "P2"], amps = 0.5 },
+  { stops = ["P2", "GND", "P1"], amps = 0.5 },
+]
+brief = """
+A USB to parallel adapter. An FT245RL (U1) takes USB from a type A plug (P1) and drives
+eight data lines, each through a 100 ohm resistor, to a DB25 connector (J1) and to a
+10-pin header (P2). The board plugs into a computer's USB port at one end and into the
+parallel device at the other.
+
+The header also hands on the USB port's 5 V: design for 500 mA from P1 through the
+ferrite bead FB1 to P2, and back by ground. USB_D+ and USB_D- are a full-speed pair.
+"""
+
+[motor-driver]
+board = "t2/bldc-gimbal-1d_gimbal-board"
+refill = false
+rules = { track = 0.2, clearance = 0.2, edge = 0.5 }
+power = [
+  { stops = ["P2", "+BATT", "U1"], amps = 1.5 },
+  { stops = ["U1", "/M_PHASE_U", "P3"], amps = 1.5 },
+  { stops = ["U1", "/M_PHASE_V", "P3"], amps = 1.5 },
+  { stops = ["U1", "/M_PHASE_W", "P3"], amps = 1.5 },
+  { stops = ["U1", "GND", "P2"], amps = 1.5 },
+]
+brief = """
+A driver for one brushless motor. A battery comes in at P2 to a DRV10975 three-phase
+motor driver (U1), which drives the motor at P3 and makes 3.3 V with its own buck
+converter (L1, C11) for an ATmega328 (IC1). An IMU plugs in at P4, a serial adapter at P5
+and a programmer at P1.
+
+Design for 1.5 A from the battery, 1.5 A in each motor phase, and the return to the
+battery by ground. U1 gets rid of its heat through the pad under it.
+"""
