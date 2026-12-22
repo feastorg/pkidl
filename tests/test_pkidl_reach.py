@@ -1,19 +1,22 @@
-"""pkidl.reach: whether a path's track can come to each pin the path goes to."""
+"""pkidl.reach: how a path's track comes to each pin the path goes to."""
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
 from pkidl import A, Board, Edge, mm
+from pkidl.build import Built
 from pkidl.circuit import Circuit
+from pkidl.dsn import Wire
 from pkidl.footprint import Placement, place
 from pkidl.intent import rules
 from pkidl.project import NetClass
 from pkidl.reach import tight
 from pkidl.route import Freerouting, router_command
 from pkidl.routing import Job, Run
-from pkidl.sexpr import Node, parse
+from pkidl.sexpr import Node, find, find_all, parse
 from pkidl.units import Length
 
 RULES = rules(track=0.2 * mm, clearance=0.2 * mm)
@@ -44,7 +47,8 @@ def _put(lib: Node, ref: str, x: float, y: float, rot: float = 0, **nets: str) -
 def _found(items: list[Node], wide: float, pin: str = "U1.3", clearance: float = 0.2) -> list[str]:
     said = rules(track=0.2 * mm, clearance=clearance * mm)
     return [f"{t.pin} {t.most}" for t in
-            tight(items, {"A": Length(round(wide * 1e6))}, {"A": {pin}}, said, 0.25)]  # fmt: skip
+            tight(items, {"A": Length(round(wide * 1e6))}, {"A": {pin}}, said, 0.25)
+            if not t.branch]  # fmt: skip
 
 
 @pytest.mark.parametrize("rot", [0, 90, 180])
@@ -70,6 +74,17 @@ def test_what_is_on_the_pins_own_net_is_not_in_its_way():
     assert _found([beside], 0.562) == []
     # One pad of its net and one that is not: a track ends at the middle of the pad.
     assert _found([beside], 0.562, "U1.2") == ["U1.2 0.496 mm"]
+
+
+def test_a_pin_on_the_net_that_no_path_goes_to_is_a_branch_of_one_that_is_tight():
+    chip = _put(CHIP, "U1", 10, 10, _1="B", _2="A", _3="B", _4="A", _5="B")
+
+    def found(*ends: str) -> list[tuple[str, bool]]:
+        wide = {"A": Length(562_000)}
+        return [(t.pin, t.branch) for t in tight([chip], wide, {"A": set(ends)}, RULES, 0.25)]
+
+    assert found("U1.2") == [("U1.2", False), ("U1.4", True)]
+    assert found("J1.1") == []  # the path's own pins all have room
 
 
 def test_a_pad_with_no_room_for_a_track_says_so():
@@ -103,20 +118,106 @@ def _board(current: float) -> Board:
 
 @dataclass
 class Scripted:
-    """A router that lays what it is told to and keeps what it was asked."""
+    """A router that lays what it is told to, or keeps what is there, and what it was
+    asked."""
 
     run: Run = Run((), ())
     asked: list[Job] = field(default_factory=list)
 
     def route(self, job: Job, outdir: Path, name: str, stage: str = "") -> Run:
         self.asked.append(job)
-        return self.run
+        return Run(tuple(job.wires), tuple(job.vias), 0) if job.wires else self.run
 
 
 def test_a_build_says_each_pin_its_path_is_too_wide_for_and_nothing_where_all_fit(tmp_path):
     (said,) = _board(1.5).build(tmp_path / "a", "b", router=Scripted()).tight
     assert (said.pin, said.net, said.wide.mm, said.most.mm) == ("U1.3", "A", 0.562, 0.496)
     assert _board(1).build(tmp_path / "b", "b", router=Scripted()).tight == ()
+
+
+def _build(tmp_path: Path, router: Scripted, current: float = 1.5) -> tuple[Built, list[Node]]:
+    built = _board(current).build(tmp_path, "b", router=router)
+    return built, parse(built.board.read_text())
+
+
+def _laid(board: Node) -> list[tuple[float, float, float]]:
+    """Each track of net A on a board: from where to where it runs across, and its width."""
+    out = []
+    for s in find_all(board, "segment"):
+        a, b, w, net = (find(s, k) for k in ("start", "end", "width", "net"))
+        assert a and b and w and net
+        if net[-1] != "A":
+            continue
+        out.append((*sorted((float(a[1]), float(b[1]))), float(w[1])))
+    return sorted(out)
+
+
+# The middle pad reaches 0.55 mm from its middle. A track 0.562 mm wide keeps its 0.2 mm
+# and a hair from the pads beside it from 0.18 mm past the end of them.
+OUT = 10.55 + math.sqrt(0.483**2 - 0.45**2)
+
+
+def test_a_track_laid_narrow_further_than_it_has_to_be_is_as_wide_as_there_is_room_for(tmp_path):
+    narrow = Wire("A", "F.Cu", 0.3, [(10, 11.3), (12, 11.3)])
+    wide = Wire("A", "F.Cu", 0.562, [(12, 11.3), (20, 11.3)])
+    router = Scripted(Run((narrow, wide), (), 0))
+    built, board = _build(tmp_path, router)
+    # The net is laid first and alone, by a run that may narrow.
+    assert [(j.only, j.neck_down) for j in router.asked] == [
+        (frozenset("A"), True),
+        (None, False),
+    ]
+    first, *rest = _laid(board)
+    assert first == (10, pytest.approx(OUT, abs=0.002), 0.496)
+    assert {w for *_, w in rest} == {0.562}
+    (said,) = built.tight
+    past = Length(round((OUT - 10.55) * 1000) * 1000)
+    assert said.narrow == Length(496_000) and abs((said.past - past).nm) <= 2000
+    assert str(said) == (
+        "U1.3 has room for a track 0.496 mm wide at the most, and the path on A needs 0.562 mm: "
+        f"the track is 0.496 mm wide for the last {said.length} in to U1.3, {said.past} of it "
+        "past the pad, and 0.562 mm from there on")  # fmt: skip
+    assert built.routed is not None
+    assert said.way_in() in str(built.routed.paths[0])
+
+
+def test_kicad_is_told_to_let_that_stretch_be_narrow_and_nothing_else(tmp_path):
+    narrow = Wire("A", "F.Cu", 0.3, [(10, 11.3), (12, 11.3)])
+    wide = Wire("A", "F.Cu", 0.562, [(12, 11.3), (20, 11.3)])
+    _, board = _build(tmp_path, Scripted(Run((narrow, wide), (), 0)))
+    (group,) = find_all(board, "group")
+    members = find(group, "members")
+    assert group[1] == "in to U1.3" and members is not None
+    ids = {str(find(s, "uuid")[1]): float(find(s, "width")[1])  # type: ignore[index]
+           for s in find_all(board, "segment")}  # fmt: skip
+    assert [ids[str(m)] for m in members[1:]] == [0.496]
+    said = (tmp_path / "b.kicad_dru").read_text()
+    # KiCad takes the last rule that is of a track, so the group's is after the class's.
+    assert said.index("(min 0.562mm)") < said.index("memberOfGroup('in to U1.3')")
+    assert said.count("(rule ") == 2 and said.rstrip().endswith("(min 0.496mm)))")
+
+
+def test_a_track_narrow_by_no_tight_pin_is_not_kept(tmp_path):
+    # By something else on the board, 5 mm from the pin: there is no room there either.
+    board = _board(1.5)
+    board.track((15, 11.75), (16, 11.75), 0.2, "B", "F.Cu")
+    whole = Wire("A", "F.Cu", 0.3, [(10, 11.3), (20, 11.3)])
+    router = Scripted(Run((whole,), (), 0))
+    built = board.build(tmp_path, "b", router=router)
+    # The rest is asked for with nothing laid before it.
+    assert [j.neck_down for j in router.asked] == [True, False, False]
+    assert list(router.asked[1].wires) == []
+    (said,) = built.tight
+    assert said.narrow is None and "none was laid narrower" in str(said)
+    assert "in to" not in (tmp_path / "b.kicad_dru").read_text()
+
+
+def test_a_board_whose_pins_all_have_room_is_asked_for_as_it_was(tmp_path):
+    router = Scripted(Run((Wire("A", "F.Cu", 0.396, [(10, 11.3), (20, 11.3)]),), (), 0))
+    _build(tmp_path, router, 1)
+    assert [(j.only, j.neck_down, list(j.wires)) for j in router.asked[:1]] == [
+        (frozenset("A"), False, [])]  # fmt: skip
+    assert not any(j.neck_down for j in router.asked)
 
 
 def _router_is_there() -> bool:
@@ -136,3 +237,13 @@ def test_the_room_said_is_what_the_router_finds(tmp_path: Path, wide, unmade):
               neck_down=False, fan_out=False)  # fmt: skip
     assert Freerouting().route(job, tmp_path, "b").unrouted == unmade
     assert bool(_found(items, wide)) == bool(unmade)
+
+
+@pytest.mark.skipif(not _router_is_there(), reason="Freerouting is not installed")
+def test_a_pin_with_no_room_is_reached_by_a_track_narrow_at_the_pin_alone(tmp_path: Path):
+    built = _board(1.5).build(tmp_path, "b")
+    assert built.routed is not None and built.routed.unmade == 0
+    (said,) = built.tight
+    assert said.narrow == Length(496_000) and said.past < Length(250_000)
+    first, *rest = _laid(parse(built.board.read_text()))
+    assert first[2] == 0.496 and rest and {w for *_, w in rest} == {0.562}

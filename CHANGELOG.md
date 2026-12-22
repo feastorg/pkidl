@@ -19,6 +19,15 @@ Unreleased. History before this file was reconstructed from the git log.
   found before the router is run, with both widths: `U1.17 has room for a track 0.496 mm
   wide at the most, and the path on /M_PHASE_U needs 0.562 mm`. The router tried such a pin
   to the end and left it unmade, and nothing said why. (#156)
+- A `path`'s track comes to a pin that has no room for its width, by being narrower for the
+  last of the way in and nowhere else. Such pins are found before the router is run, their
+  nets are routed first, and each is narrow only where the copper round it leaves no room.
+  `Built.tight` has each with both widths and what was laid: `U1.17 has room for a track
+  0.496 mm wide at the most, and the path on /M_PHASE_U needs 0.562 mm: the track is
+  0.496 mm wide for the last 0.034 mm in to U1.17, and 0.562 mm from there on`. The reading
+  of the path says it too, and the rules file lets those stretches alone be so narrow. The
+  router tried such a pin to the end and left it unmade, and nothing said why. A board
+  whose paths fit is routed as it was. (#156)
 - `Board.from_inputs(__file__, layout="layout.json")`: a build that starts from the layout
   it gave last time. A build that succeeds writes the file beside the board file, and the
   next keeps each part where it was, turned as it was, where what is said of it still holds

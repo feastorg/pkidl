@@ -17,7 +17,10 @@ copper is in the result too (``Routed.kept_out``): the router was told of the ar
 the board is checked for what it did. Each ``path`` the board file said is measured
 on the routed board, and what its copper comes to is in the result as well
 (``Routed.paths``). Each pin a path goes to that a track of its width cannot come to is
-found before the router is run (``Built.tight``, ``pkidl.reach``).
+found before the router is run, and the track is laid narrower for the last of the way in
+to it (``Built.tight``, ``pkidl.reach``). Those stretches are in a group for the pin
+(``in to U1.17``), and ``<name>.kicad_dru`` lets that group, and nothing else, be as narrow
+as it was laid. The reading of a path that goes to such a pin says how narrow and how far.
 
 A net a ``path`` goes through whose current needs a wider track than the board's
 ``rules(track=)`` is in a net class of that width, named for it (``0.562 mm``): the
@@ -85,7 +88,7 @@ from pkidl.measure import Kept, left_of
 from pkidl.paths import carried, measured, widths
 from pkidl.placement import Solution
 from pkidl.project import DruRule, NetClass, width_rules, write_project, write_rules
-from pkidl.reach import Tight, tight
+from pkidl.reach import Narrowing, Segment, Tight, tight
 from pkidl.route import Freerouting
 from pkidl.routing import (
     AVOID,
@@ -124,7 +127,7 @@ class Built:
     each net said to be stitched, which are not among the router's, what is left of each
     pour kept ``whole``, each text that has no clear place on the silkscreen, as a
     sentence, and each pin of a routed board that its path's track is too wide to come
-    to."""
+    to, with how it was laid there."""
 
     board: Path
     project: Path | None
@@ -249,6 +252,32 @@ def _grouped(board: Board, wide: Mapping[str, float]) -> set[str]:
     return set(groups)
 
 
+def _ways_in(board: Board, narrow: Sequence[tuple[str, Segment]]) -> dict[str, float]:
+    """Put each track of *board* that was laid *narrow* for a pin in a group with the
+    others of that pin, ``in to U1.17``, and say how narrow each group is."""
+    pin_of = {(net, layer, frozenset((a, b)), width): pin
+              for pin, (net, layer, a, b, width) in narrow}  # fmt: skip
+    groups: dict[str, list[str]] = {}
+    least: dict[str, float] = {}
+    for item in board.items if narrow else ():
+        if str(item[0]) != "segment":
+            continue
+        net, on, width, uid, start, end = (
+            find(item, key) for key in ("net", "layer", "width", "uuid", "start", "end")
+        )
+        assert net and on and width and uid and start and end
+        wide = float(str(width[1]))
+        ends = frozenset((float(str(p[1])), float(str(p[2]))) for p in (start, end))
+        if (pin := pin_of.get((str(net[-1]), str(on[1]), ends, wide))) is not None:
+            groups.setdefault(pin, []).append(str(uid[1]))
+            least[pin] = min(wide, least.get(pin, wide))
+    for pin, ids in groups.items():
+        name = f"in to {pin}"
+        board.items.append([Sym("group"), name, [Sym("uuid"), board._uuid("group", name)],
+                            [Sym("members"), *sorted(ids)]])  # fmt: skip
+    return least
+
+
 def _print(built: Board, labels: Sequence[Label]) -> tuple[str, ...]:
     """Print *labels* on *built*, put the references of its parts where they can be read,
     and say each that is not printed."""
@@ -353,6 +382,7 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
     grouped: set[str] = set()
     stitched: tuple[Stitched, ...] = ()
     narrow: list[Tight] = []
+    ways_in: dict[str, float] = {}
     if rules is not None:
         classes = [NetClass("Default", rules.clearance.mm, rules.track.mm)]
         # A net a path makes wider is in a class of its width, named for the width.
@@ -492,7 +522,9 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 planes=grounded(prefill(unrouted, *fill_as), {s.net.name: s.layer for s in whole}),
                 avoid={s.layer: AVOID[0] for s in whole},
             )
-            router = Sparing(router or Freerouting())
+            router = router or Freerouting()
+            narrowing = Narrowing(router, unrouted, narrow) if narrow else None
+            router = Sparing(narrowing or router)
 
             def made(router: Router, job: Job) -> Routed:
                 now = poured(router, job, outdir, name, cut, refill)
@@ -525,6 +557,9 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 # says so. KiCad is held to the width of the tracks in a group.
                 classes, members = classes[:1], {}
                 grouped = _grouped(built, dict(routed.first))
+            if narrowing is not None:
+                narrow = narrowing.said(routed.wires)
+                ways_in = _ways_in(built, narrowing.narrow(routed.wires))
             areas = [(spoken, layer, box) for spoken, (layer, box)
                      in zip(called, keepouts, strict=True)]  # fmt: skip
             routed = replace(routed, judge=judged[-1] if judged else "",
@@ -532,18 +567,27 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                              paths=measured(built.items, paths, board.circuit,
                                             rules.copper, rules.rise, fill_as,
                                             thickness=Length(round(board.thickness * 1_000_000)),
-                                            plating=rules.plating))  # fmt: skip
+                                            plating=rules.plating,
+                                            ways_in={t.pin: t.way_in() for t in narrow
+                                                     if t.narrow is not None}))  # fmt: skip
         else:
             stitched = sew(built)
         project = projected(outdir / f"{name}.kicad_pro")
+        held: list[DruRule] = []
         if members:
             # A class's width is what KiCad draws a track at, and no minimum: this is.
-            write_rules(dru, width_rules(classes[1:], "error", why), WRITTEN)
+            held = width_rules(classes[1:], "error", why)
         elif grouped:
-            write_rules(dru, [
-                DruRule(f"{wide} path", "track_width", why[wide][0],
-                        f"A.memberOfGroup('{wide} path')", "error", why[wide][1])
-                for wide in why if wide in grouped], WRITTEN)  # fmt: skip
+            held = [DruRule(f"{wide} path", "track_width", why[wide][0],
+                            f"A.memberOfGroup('{wide} path')", "error", why[wide][1])
+                    for wide in why if wide in grouped]  # fmt: skip
+        # KiCad holds a track to the last rule that is of it, so these are after the rest.
+        held += [DruRule(f"in to {t.pin}", "track_width", ways_in[t.pin],
+                         f"A.memberOfGroup('in to {t.pin}')", "error",
+                         f"{t.pin} has no room for a track {t.wide} wide: it is {t.way_in()}")
+                 for t in narrow if t.pin in ways_in]  # fmt: skip
+        if held:
+            write_rules(dru, held, WRITTEN)
         elif _ours(dru):
             dru.unlink()
     left = tuple(left_of(built.items, s.net.name, s.layer, *fill_as) for s in whole)

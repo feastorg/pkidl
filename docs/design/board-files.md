@@ -813,6 +813,25 @@ a thickness that is not more than nothing is refused.
   than the path's width. Freerouting 2.5.0 keeps a hair more than the clearance: in 0.5 mm
   of room between two pads it brought in a track of 0.496 mm and not one of 0.498 mm
   (2026-12-22), so 4 µm are taken off.
+- **The way in to such a pin is narrower, and nothing else is.** The nets with one are
+  routed first, by a run let narrow a track into a pin. Freerouting does that where it need
+  not and for longer than it must, and to every net it lays, so no other run is let. Each
+  stretch it hands back narrower than its class is made the class's width wherever there is
+  room for that, and as wide as there is room for where there is not. One still narrow more
+  than 2 mm from the copper of a pin with no room has the run thrown away. A stub drawn
+  from the pin and given as fixed copper was tried first: Freerouting did not reliably take
+  a wide track up from the end of one. What is left narrow is a group in KiCad for each pin,
+  `in to U1.17`, with a rule after the class's that holds it to the width it was laid.
+  `Built.tight` and the path's reading say how narrow and how long. Nothing here reckons
+  what that stretch warms by: only that it is short, and between a pad and wide copper.
+
+  On `bldc-gimbal-1d`, laid out by relation, four paths of 1.5 A at the default 10 °C need
+  0.562 mm, and go to a TSSOP with room for 0.496 mm. Eight connections were unmade and
+  none of the paths was made. Now one is, on another net, which is what `rise=20 * degC`
+  leaves at 0.308 mm, and all four paths are made: 0.034, 0.081, 0.081 and 0.726 mm narrow
+  at the path's own pins, 0.176 mm of the last past its pad. KiCad 10.0.8 has the same four
+  errors of both boards, holes with no ring, and with the groups taken out nine more, one
+  for each stretch in them (2026-12-22).
 - **Never narrower than a track.** A net whose current needs no more than
   `rules(track=)` is laid at that, in the Default class, as a net no path goes
   through is.
