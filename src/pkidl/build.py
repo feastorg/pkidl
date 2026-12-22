@@ -16,7 +16,8 @@ its pour that a track joins to its net is taken off the pour, and the result nam
 copper is in the result too (``Routed.kept_out``): the router was told of the area, and
 the board is checked for what it did. Each ``path`` the board file said is measured
 on the routed board, and what its copper comes to is in the result as well
-(``Routed.paths``).
+(``Routed.paths``). Each pin a path goes to that a track of its width cannot come to is
+found before the router is run (``Built.tight``, ``pkidl.reach``).
 
 A net a ``path`` goes through whose current needs a wider track than the board's
 ``rules(track=)`` is in a net class of that width, named for it (``0.562 mm``): the
@@ -84,6 +85,7 @@ from pkidl.measure import Kept, left_of
 from pkidl.paths import carried, measured, widths
 from pkidl.placement import Solution
 from pkidl.project import DruRule, NetClass, width_rules, write_project, write_rules
+from pkidl.reach import Tight, tight
 from pkidl.route import Freerouting
 from pkidl.routing import (
     AVOID,
@@ -120,8 +122,9 @@ class Built:
     file (None for a board with no ``rules``), where each part was put, what the
     router proposed (None for a board that did not say ``route()``), the vias that stitch
     each net said to be stitched, which are not among the router's, what is left of each
-    pour kept ``whole``, and each text that has no clear place on the silkscreen, as a
-    sentence."""
+    pour kept ``whole``, each text that has no clear place on the silkscreen, as a
+    sentence, and each pin of a routed board that its path's track is too wide to come
+    to."""
 
     board: Path
     project: Path | None
@@ -130,6 +133,7 @@ class Built:
     stitched: tuple[Stitched, ...] = ()
     whole: tuple[Kept, ...] = ()
     unprinted: tuple[str, ...] = ()
+    tight: tuple[Tight, ...] = ()
 
 
 KICAD, MODEL = "KiCad", "model"  # whose word a build's pours are checked by
@@ -348,6 +352,7 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
     project = routed = None
     grouped: set[str] = set()
     stitched: tuple[Stitched, ...] = ()
+    narrow: list[Tight] = []
     if rules is not None:
         classes = [NetClass("Default", rules.clearance.mm, rules.track.mm)]
         # A net a path makes wider is in a class of its width, named for the width.
@@ -410,6 +415,12 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
 
         if routes is not None:
             unrouted = list(built.items)  # the board as it is before a track is laid
+            ends: dict[str, set[str]] = {}
+            for stretch in (s for path in paths for s in path.stretches(board.circuit)[0]):
+                ends.setdefault(stretch.net.name, set()).update(
+                    str(pin) for end in stretch.ends for pin in end)  # fmt: skip
+            narrow = tight(unrouted, widths(paths, board.circuit, rules), ends, rules,
+                           Job.hole_clearance)  # fmt: skip
 
             judged: list[str] = []  # who was asked, each time
 
@@ -482,10 +493,6 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 avoid={s.layer: AVOID[0] for s in whole},
             )
             router = Sparing(router or Freerouting())
-            ends: dict[str, set[str]] = {}
-            for stretch in (s for path in paths for s in path.stretches(board.circuit)[0]):
-                ends.setdefault(stretch.net.name, set()).update(
-                    str(pin) for end in stretch.ends for pin in end)  # fmt: skip
 
             def made(router: Router, job: Job) -> Routed:
                 now = poured(router, job, outdir, name, cut, refill)
@@ -544,4 +551,4 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
     path = built.write(outdir / f"{name}.kicad_pcb")
     if board.layout is not None:
         layout.write(board.layout, layout.settled(board.circuit, said, solution))
-    return Built(path, project, solution, routed, stitched, left, unprinted)
+    return Built(path, project, solution, routed, stitched, left, unprinted, tuple(narrow))

@@ -806,6 +806,13 @@ a thickness that is not more than nothing is refused.
   it at `rules(track=)`, and that is the board where it leaves fewer unmade
   (`docs/design/path-widths.md`). The path's tracks are then a KiCad group the rules file
   holds to the width, in place of a class.
+- **A pin with no room for it is said** (#156, `pkidl.reach`). A track ends at the middle of
+  a pad. The widest that can leave it by one of its sides is twice the distance from that way
+  out to the nearest copper of another net, less the clearance. That is worked out for each
+  pin a path goes to before the router is run, and `Built.tight` has each that comes to less
+  than the path's width. Freerouting 2.5.0 keeps a hair more than the clearance: in 0.5 mm
+  of room between two pads it brought in a track of 0.496 mm and not one of 0.498 mm
+  (2026-12-22), so 4 µm are taken off.
 - **Never narrower than a track.** A net whose current needs no more than
   `rules(track=)` is laid at that, in the Default class, as a net no path goes
   through is.

@@ -1524,7 +1524,7 @@ def test_the_corpus_build_says_each_pad_taken_off_its_pour(tmp_path, monkeypatch
     sewn = Stitched("GND", ((1.0, 2.0),))
     whole = Kept("GND", "B.Cu", 0.9, (("B", 4.0),))
     made = SimpleNamespace(routed=routed, solution=SimpleNamespace(poses={}, chosen=()),
-                           stitched=(sewn,), whole=(whole,), unprinted=())  # fmt: skip
+                           stitched=(sewn,), whole=(whole,), unprinted=(), tight=())  # fmt: skip
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "board.py").write_text(
         "from types import SimpleNamespace\n"

@@ -15,6 +15,10 @@ Unreleased. History before this file was reconstructed from the git log.
   it, and where not it is placed as before and the label is in `Built.unprinted`. On a board
   with a `layout=` a new label moves what is in its way, and `Solution.changes` says so. A
   board with no labels is placed as it was. (#155)
+- `Built.tight`: each pin a `path` goes to that a track as wide as the path cannot come to,
+  found before the router is run, with both widths: `U1.17 has room for a track 0.496 mm
+  wide at the most, and the path on /M_PHASE_U needs 0.562 mm`. The router tried such a pin
+  to the end and left it unmade, and nothing said why. (#156)
 - `Board.from_inputs(__file__, layout="layout.json")`: a build that starts from the layout
   it gave last time. A build that succeeds writes the file beside the board file, and the
   next keeps each part where it was, turned as it was, where what is said of it still holds
