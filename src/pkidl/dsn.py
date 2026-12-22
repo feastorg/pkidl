@@ -241,7 +241,8 @@ def write_dsn(
     no track or via may enter on their layer: (layer, polygon in board mm). *planes*
     are pours the router may connect through: (net, layer, hole-free polygon in
     board mm), as ``pkidl.fill.prefill`` makes them; route with ``plane_as_obstacle``
-    so other nets keep out of them.
+    so other nets keep out of them. A curve of either has no more corners than keep it
+    within ``COARSE`` of where it is (``_fewer``).
     """
     padstacks: dict[str, list[str]] = {}
     images: list[str] = []
@@ -348,9 +349,10 @@ def write_dsn(
         "    (layer B.Cu (type signal) (property (index 1)))",
         f"    (boundary (path pcb 0  {closed(inside)}))",
         *(f'    (keepout "" (polygon signal 0  {closed(part)}))' for part in cut),
-        *(f'    (keepout "" (polygon {layer} 0  {closed(poly)}))' for layer, poly in areas or []),
+        *(f'    (keepout "" (polygon {layer} 0  {closed(poly)}))'
+          for layer, whole in areas or [] for poly in _fewer(whole)),
         *(f"    (plane {_q(net)} (polygon {layer} 0  {closed(poly)}))"
-          for net, layer, poly in planes or []),
+          for net, layer, whole in planes or [] for poly in _fewer(whole)),
         f"    (via {_q(via_names[default.name])})",
         f"    (rule (width {_n(default.track_width * 1000)}) "
         f"(clearance {_n(default.clearance * 1000)}))",
@@ -401,6 +403,17 @@ def write_dsn(
     lines += ["  )", ")"]
     path.write_text("\n".join(lines) + "\n")
     return path
+
+
+def _fewer(ring: Sequence[Point]) -> list[Sequence[Point]]:
+    """The polygon *ring*, which may go round holes by slits, with the corners of its curves
+    that ``COARSE`` can spare left out; one with none to spare is itself. A pour's fill
+    goes round every pad and track by fine arcs, 27 000 corners on a board of 26 parts,
+    and Freerouting 2.5.0 takes ten times as long over all of them (2026-12-22)."""
+    few = Polygon(ring).buffer(0).simplify(COARSE)
+    parts = [[(round(x, 4), round(y, 4)) for x, y in _slit(p)]
+             for p in getattr(few, "geoms", [few]) if not p.is_empty]  # fmt: skip
+    return list(parts) if 0 < sum(map(len, parts)) < len(ring) else [ring]
 
 
 def _inset(hull: Polygon, d: float, start: Point, ccw: bool) -> list[Point]:

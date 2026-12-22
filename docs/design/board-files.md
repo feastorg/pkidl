@@ -1250,6 +1250,11 @@ whose relief joins a piece of pour that joins nothing else. What the check finds
 that board is in the result apart (`Routed.left`), since it is of the board that is
 written. The pour stays, and no track is changed for what is found (decided 2026-11-13).
 
+The router is not given a pour's every corner. The fill goes round each pad and track by
+fine arcs, and Freerouting 2.5.0 took ten times as long over a plane with all of them, a
+pass of its autorouter 20 to 30 s where it now takes 2. `write_dsn` leaves out what a
+curve can spare within 0.01 mm. The check is of the fill itself, as before.
+
 One thing is mended (decided 2026-11-14, `pkidl.routing.relieved`). A pad starved of its
 pour, and joined to its net without the pour, is taken off the pour: `(zone_connect 0)`
 on that pad in the board that is written. The piece of pour it held, now joined to

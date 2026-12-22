@@ -3,7 +3,7 @@
 import math
 
 import pytest
-from shapely.geometry import Polygon, box
+from shapely.geometry import Point, Polygon, box
 
 from pkidl.dsn import Via, Wire, write_dsn
 from pkidl.project import NetClass
@@ -74,6 +74,27 @@ def test_planes_are_written_closed_in_the_structure(tmp_path):
     )
     assert plane in text
     assert text.index(plane) < text.index("  (placement")  # in the structure
+
+
+def test_a_pours_curves_are_written_with_the_corners_they_need(tmp_path):
+    """Freerouting 2.5.0 took 306 s over the fan controller with its pour's 9 291 corners,
+    and 30 s with one in ten of them."""
+    from pkidl.fill import _slit
+
+    fine = Point(5, 5).buffer(4, quad_segs=64).difference(Point(5, 5).buffer(1, quad_segs=64))
+    assert isinstance(fine, Polygon)
+    ring = _slit(fine)
+    text = write_dsn(tmp_path / "b.dsn", FOOTPRINTS, OUTLINE, CLASSES, MEMBERS,
+                     planes=[("A", "B.Cu", ring)], areas=[("F.Cu", ring)]).read_text()  # fmt: skip
+    for polygon in (find(parse(line), "polygon") for line in text.splitlines()
+                    if line.startswith(("    (plane", "    (keepout"))):  # fmt: skip
+        assert polygon is not None
+        at = [float(str(v)) / 1000 for v in polygon[3:]]
+        points = list(zip(at[::2], (-y for y in at[1::2]), strict=True))
+        assert len(points) < len(ring) / 5
+        written = Polygon(points).buffer(0)
+        assert isinstance(written, Polygon) and len(written.interiors) == 1
+        assert fine.buffer(0.011).covers(written) and written.buffer(0.011).covers(fine)
 
 
 HOLED = """(footprint "SW" (at 10 10) (property "Reference" "SW1")

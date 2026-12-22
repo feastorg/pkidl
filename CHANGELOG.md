@@ -475,6 +475,11 @@ Unreleased. History before this file was reconstructed from the git log.
   not printed. Every built board's silkscreen changes and nothing else on it does.
   `pkidl.silk.place_references` takes the outline as a polygon as well as a box, and
   `legible=`. (#26)
+- A router is told of a pour with the corners its curves need and no more, to 0.01 mm,
+  where it had every corner of the fill: 27 000 on the bus clock. Freerouting's first run
+  over the fan controller takes 33 s where it took 306 s, and over the Mk2 about 50 s
+  where it took 585 s. A board with a pour can be routed otherwise than before: of the six
+  with a board file, the fan controller and the bus clock are. (#46)
 - `Board.pour` over the whole board is a statement (`pkidl.intent.Pour`): it is given
   back, is in `board.statements()` with its line, and can be added to another board. It
   is still drawn when it is said, after the outline. Said twice it is one pour, where it
