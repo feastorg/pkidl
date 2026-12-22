@@ -1646,7 +1646,70 @@ On the benchmark's `usb-parallel` written by relation, `usb-parallel-revised` mo
 the 23 parts from nothing, and 7 from the layout: the new connector, the processor at the
 centre of a narrower board, and five by them that one or the other now overlaps. The solve
 is 0.1 s for 1.2 s (2026-12-22). A placement that goes round several from nothing does not
-from its layout, where nothing is placed again. The tracks are routed again each time.
+from its layout, where nothing is placed again.
+
+**As built, the copper that is kept** (`pkidl.copper`, #154): the file has the router's
+tracks and vias as well, one to a line by net. A stretch of track stays where its net is
+as wide as it has to be now, and it is as far as the rules say from every pad, hole, area
+kept clear, edge and other net. What hangs then is dropped, back to a pad that did not
+move, a via, a pour or another track. A net whose path is wider now keeps none of its thin
+track, and a layer newly said to be `whole=True` keeps no track. The router has the rest as
+fixed, and is not run where nothing is left to join: built again with nothing changed, the
+board and the file are the same bytes, and no router is run.
+
+Where that leaves a connection unmade, the kept copper near it is let go, a little further
+each time (`TURNS`), and the board is routed again. The router is run four times round
+kept copper at the most (`RUNS`), and then once from nothing, which is the board only where
+it leaves fewer unmade. Where less than a quarter of the track could stay (`LEAST`), or
+where the first run leaves more than four connections unmade (`FEW`), it is routed from
+nothing at once. `Built.kept` says it:
+
+```
+125.0 of 410.3 mm of track and 2 of 22 vias stay as they were
+Net-(D1-Pad2): C3.1 is in its way
+Net-(R8-Pad2): U1, which it joins, moved
+```
+
+A build that leaves a connection unmade does not write the file (`Built.unsaved`): the next
+starts from the last that was whole. Pads taken off their pours, or joined to them
+solidly, stay so, and paths that were laid first are known as that. A track narrowed into
+a pin with no room for it stays as narrow, with its group and its rule; a net that has
+lost one is laid whole again, narrowed as in a first build. The strokes that keep other
+nets out of a pour round parts are no copper and not in the file, and leave room for the
+kept tracks that cross it. Stitching vias, labels and references
+are worked out each time. The grid of the vias is the sheet's and not the outline's, so
+that an edge that moves takes none with it; a reference moves only beside a via that did.
+
+What is not as it was, of the board's track and of its vias, as the benchmark counts it
+(`bench.differences`), with the board routed by Freerouting 2.5.0 (2026-12-22). A cell
+with a dash is a change whose parts have no place from nothing:
+
+| change | from nothing | from the layout |
+| --- | --- | --- |
+| `usb-parallel` to `usb-parallel-revised` | 98 %, 100 % | 72 %, 92 % |
+| the same, with ground on both faces, one kept whole, and stitched | 98 %, 57 % | 71 %, 45 % |
+| `motor-driver` to `motor-driver-revised`, poured as that is and round its power parts | 99 %, 88 % | 98 %, 87 % |
+| `fan_controller`, a capacitor half as large again | 84 %, 100 % | 3 %, 2 % |
+| `fan_controller`, a resistor nearer its pin | — | 6 %, 11 % |
+| `fan_controller`, the right edge 2 mm in | 93 %, 100 % | 88 %, 98 % |
+| `fan_controller`, a part added | 61 %, 54 % | 1 %, 1 % |
+| `nextbusclock`, a regulator half as large again | 43 %, 100 % | 14 %, 0 % |
+| `nextbusclock`, a resistor nearer its pin | — | 7 %, 0 % |
+| `nextbusclock`, a part added | — | 20 %, 0 % |
+
+Every one of them is whole. Where the part most of the nets end on moves, as the processor
+at the centre of a board that is narrower does, most of the track is laid again. On
+`motor-driver-revised` 148 of 901 mm could stay, and it is routed from nothing at once. A
+revision can take longer than from nothing: by the runs round kept copper where one or two
+turns are needed, and where parts that stay where they were are harder to route between.
+
+A run of Freerouting 2.5.0 for some of the nets knows nothing of a via on any other, and
+passes over it. Every such run, a join of what a pour left cut off among them, is given
+the copper on the other nets as areas kept clear (`pkidl.route.alone`).
+
+Copper is not moved with the parts it joins. On `usb-parallel-revised` no net is wholly
+between parts that moved by one shift, and on `motor-driver-revised` 57 of 901 mm of track
+is.
 
 The T0 board file above is `corpus/t0/esp12-breakout_ESP12Breakout/board.py`, and a
 test holds the two to the same text. Built, refilled and checked by KiCad 10.0.6, then

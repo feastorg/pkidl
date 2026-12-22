@@ -616,7 +616,7 @@ def path_first(
 @dataclass(frozen=True)
 class Sparing:
     """A router that is held hard to the layers a job avoids, and no harder than makes the
-    connections. A track there costs it the first of ``AVOID`` times its length. What that
+    connections. A track there costs it the first of its *costs* times its length. What that
     run leaves unmade it is asked for again with the layers open, from the board as the run
     left it, whose tracks it may move to make way; where some are still unmade, all of the
     job is routed at the next cost, and so on. The run is the first that leaves nothing
@@ -627,6 +627,7 @@ class Sparing:
     is."""
 
     router: Router
+    costs: Sequence[float] = AVOID
 
     def route(self, job: Job, outdir: Path, name: str, stage: str = "") -> Run:
         if not (job.avoid or job.held):
@@ -638,7 +639,7 @@ class Sparing:
             return "-".join(filter(None, (stage, *more)))
 
         best: Run | None = None
-        for turn, cost in enumerate(AVOID if job.avoid else AVOID[:1]):
+        for turn, cost in enumerate(self.costs if job.avoid else self.costs[:1]):
             eased = [EASED] * turn
             hard = replace(job, avoid=dict.fromkeys(job.avoid, cost),
                            wires=[*job.wires, *held])  # fmt: skip

@@ -354,7 +354,7 @@ def test_the_file_is_a_part_to_a_line_in_order_with_nothing_of_the_machine(tmp_p
         '"R2": {"at": [1500000, 2], "back": true, "beside": "P1", "footprint": "Device:R", '
         '"rot": 90},\n'
         '"R10": {"at": [1500000, 2], "back": false, "footprint": "Device:R", "rot": 90}\n'
-        '},\n"version": 1\n}\n')  # fmt: skip
+        '},\n"version": 2\n}\n')  # fmt: skip
     assert read(path) == Layout(seats)
 
 
@@ -368,9 +368,9 @@ SEAT = '{"at": [1, 2], "back": false, "footprint": "Device:R", "rot": 0}'
         ("[]", "it has no version"),
         ('{"parts": {}}', "it has no version"),
         ('{"parts": {}, "version": true}', "it has no version"),
-        ('{"parts": {}, "tracks": {}, "version": 2}', "it is version 2, and this pkidl knows"),
+        ('{"parts": {}, "tracks": {}, "version": 3}', "it is version 3, and this pkidl knows"),
         ('{"nets": [], "version": 1}', 'version 1 has "parts" and "version"'),
-        ('{"parts": [], "version": 1}', 'version 1 has "parts" and "version"'),
+        ('{"parts": [], "version": 1}', "its parts is not an object"),
         (f'{{"parts": {{"R1": {SEAT}, "R1": {SEAT}}}, "version": 1}}', "it has 'R1' twice"),
         ('{"parts": {"R1": 3}, "version": 1}', "R1 is not a part's place"),
         (f'{{"parts": {{"R1": {SEAT.replace("rot", "turn")}}}, "version": 1}}', "R1 is to have"),

@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pkidl import annotations, intent
-from pkidl import layout as layouts
 from pkidl.circuit import Area, Circuit, Net, Part, Pin, Selector
 from pkidl.edge import arc_bounds
 from pkidl.edge import shape as edge_shape
@@ -545,6 +544,8 @@ class Board:
             edge = self.edge()
         except ValueError as e:  # an outline that is not one board: nothing is placed on it
             return Solution({}, (), (Problem((), str(e)),), ())
+        from pkidl import layout as layouts  # it holds tracks, which are written from a board
+
         there = self.layout is not None and self.layout.exists()
         was = layouts.read(self.layout) if self.layout and there else None
         solution = solve(self.circuit, self.library, self.extent, self._statements,

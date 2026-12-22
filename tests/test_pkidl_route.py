@@ -17,7 +17,7 @@ from shapely.ops import unary_union
 from pkidl.board import Board
 from pkidl.dsn import Via, Wire, write_dsn
 from pkidl.project import NetClass
-from pkidl.route import Freerouting, RouterError, freerouting, router_command, unrouted
+from pkidl.route import Freerouting, RouterError, alone, freerouting, router_command, unrouted
 from pkidl.routing import AVOID, Job, lay, staged
 from pkidl.sexpr import find, find_all, parse
 
@@ -162,7 +162,8 @@ def test_the_job_is_written_as_the_dsn_writer_writes_it(tmp_path, stub):
         direct = write_dsn(tmp_path / "direct" / "b.dsn", FOOTPRINTS, OUTLINE, CLASSES,
                            {"Wide": ["B"]}, edge_clearance=0.3,
                            only=None if only is None else set(only), fixed=fixed,
-                           class_clearances=gaps, areas=WALLS, planes=plane)  # fmt: skip
+                           class_clearances=gaps, areas=WALLS,
+                           planes=plane if only is None else [])  # fmt: skip
         written[only] = (tmp_path / "b.dsn").read_text()
         assert written[only] == direct.read_text()
     # And each of them is in it: the test is not of two empty files.
@@ -415,3 +416,23 @@ def test_freerouting_brings_a_track_to_a_pour_on_the_front_by_way_of_the_back(tm
     run = router.route(job, tmp_path, "b")
     assert run.unrouted == 0 and len(run.vias) == 2
     assert {w.layer for w in run.wires} == {"F.Cu", "B.Cu"}
+
+
+def test_a_run_of_some_nets_is_told_of_the_others_copper_as_areas():
+    vias = (Via("A", "Via[0-1]_800:400_um", (10.0, 5.0)),
+            Via("B", "Via[0-1]_800:400_um", (10.0, 15.0)))  # fmt: skip
+    wires = (Wire("A", "F.Cu", 0.2, [(5.0, 5.0), (25.0, 5.0)]),
+             Wire("B", "F.Cu", 0.2, [(5.0, 15.0), (25.0, 15.0)]))  # fmt: skip
+    square = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]
+    job = Job([], [], [NetClass("Default", 0.2, 0.2)], {}, wires=wires, vias=vias,
+              planes=[("A", "B.Cu", square), ("B", "B.Cu", square)])  # fmt: skip
+    assert alone(job) is job
+    asked = alone(replace(job, only=frozenset({"B"})))
+    assert list(asked.wires) == [wires[1]] and list(asked.vias) == [vias[1]]
+    assert [net for net, _, _ in asked.planes] == ["B"]
+    track, front, back = asked.keepouts
+    assert [track[0], front[0], back[0]] == ["F.Cu", "F.Cu", "B.Cu"]
+    assert Polygon(front[1]).buffer(1e-6).covers(Point(10, 5).buffer(0.4))
+    line = LineString([(5, 5), (25, 5)])
+    assert Polygon(track[1]).buffer(1e-6).covers(line.buffer(0.1))
+    assert line.buffer(0.11).covers(Polygon(track[1]))

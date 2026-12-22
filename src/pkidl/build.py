@@ -80,6 +80,8 @@ from shapely.geometry import LinearRing, LineString, Point, Polygon
 
 from pkidl import layout
 from pkidl.around import held, outlines
+from pkidl.copper import PASSES, Few, Recalled
+from pkidl.copper import Kept as Stayed
 from pkidl.dsn import Via, Wire, via_padstack
 from pkidl.fill import (
     Cut,
@@ -152,6 +154,10 @@ class Built:
     unprinted: tuple[str, ...] = ()
     tight: tuple[Tight, ...] = ()
     shared: tuple[str, ...] = ()
+    # What stayed of the copper of the layout it started from, where that had any, and why
+    # its layout was not written, where the board has one and it was not.
+    kept: Stayed | None = None
+    unsaved: str = ""
 
 
 KICAD, MODEL = "KiCad", "model"  # whose word a build's pours are checked by
@@ -333,6 +339,8 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
     routes a board that says ``route()``: Freerouting where none is given."""
     said = board.statements()
     solution = board.solve()
+    there = board.layout is not None and board.layout.exists()
+    was = layout.read(board.layout) if board.layout is not None and there else None
     problems = [str(p) for p in solution.problems]  # a conflict is one of them
     problems += [f"{ref} is not placed: nothing says where it goes" for ref in solution.free]
     rules = next((s for s in said if isinstance(s, Rules)), None)
@@ -408,6 +416,9 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
     stitched: tuple[Stitched, ...] = ()
     narrow: list[Tight] = []
     ways_in: dict[str, float] = {}
+    recalled: Recalled | None = None
+    off: tuple[str, ...] = ()  # the pads taken off their pours
+    solid: list[str] = []  # the pads joined to them solidly, as last asked
     if rules is not None:
         classes = [NetClass("Default", rules.clearance.mm, rules.track.mm)]
         # A net a path makes wider is in a class of its width, named for the width.
@@ -577,9 +588,9 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
             )
             job = replace(job, held=held(job.planes, job.wired, unrouted, gap, rules.track.mm,
                                          NetClass.via_diameter))  # fmt: skip
-            router = router or Freerouting()
-            narrowing = Narrowing(router, unrouted, narrow) if narrow else None
-            router = Sparing(narrowing or router)
+            given = router
+            narrowing = Narrowing(router or Freerouting(), unrouted, narrow) if narrow else None
+            router = Sparing(narrowing or router or Freerouting())
 
             def made(router: Router, job: Job) -> Routed:
                 now = poured(router, job, outdir, name, cut, refill)
@@ -587,29 +598,60 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                     return now
                 return path_first(router, job, outdir, name, ends, cut, refill, now)
 
-            routed = opened(router, job, made, made(router, job))
+            def round_it(router: Router, job: Job, copper: layout.Copper) -> Routed:
+                """*job* routed round *copper*, the pads off their pours with it left off."""
+                off = copper.off
+                return poured(router, job, outdir, name,
+                              lambda w, v, more=(): cut(w, v, (*off, *more)),
+                              lambda w, v, more: refill(w, v, (*off, *more)))  # fmt: skip
+
+            def anew() -> Routed:
+                return opened(router, job, made, made(router, job))
+
+            if was is not None and (was.copper.wires or was.copper.vias):
+                recalled = Recalled(
+                    was, built.items, solution, [net.name for net in board.nets()],
+                    {"": rules.track.mm, **{net: c.track_width for net, c in via.items()}},
+                    ends, keepouts, list(job.avoid), *fill_as,
+                    rules.clearance.mm, (outdir, name), narrow)  # fmt: skip
+                # Round kept copper a router makes all of it in few passes or not at all,
+                # and at the first cost of a layer kept for its pour.
+                quick = Few(given or Freerouting(PASSES))
+                again_in = Narrowing(quick, unrouted, narrow, recalled.ways_in) if narrow else None
+                routed = recalled.routed(Sparing(again_in or quick, AVOID[:1]), job, round_it,
+                                         anew, cut)  # fmt: skip
+                narrowing = narrowing if recalled.anew else again_in
+            else:
+                routed = anew()
+            if board.layout is not None:  # in the order the next build has them from it
+                in_wires, in_vias = layout.in_order(routed.wires, routed.vias)
+                routed = replace(routed, wires=in_wires, vias=in_vias)
             off = routed.taken_off
-            solid: list[str] = []  # the pads joined solidly, as last asked
+            stays = recalled.solid if recalled is not None and not recalled.anew else ()
             if judged:
+                solid += stays
                 # The board to be written: as routed with its pours where that run
                 # stood, which the check passed, with any pad a join took off its pour
                 # off it, or as routed again, of which it found ``left``. What its pours
                 # starve was no fault there: KiCad said it, and the model was not asked.
                 wires, vias, found = routed.wires, routed.vias, list(routed.left)
                 if judged[-1] == MODEL:
-                    found += starved(laid(wires, vias, off).items, *fill_as)
+                    found += starved(laid(wires, vias, off, stays).items, *fill_as)
                 else:
-                    was = next((c for of, c in thin if of == (wires, vias, off)), None)
-                    found = cut(wires, vias, off, ()) if was is None else found + was
+                    mild = next((c for of, c in thin if of == (wires, vias, off)), None)
+                    found = (cut(wires, vias, off, stays) if mild is None or stays
+                             else found + mild)  # fmt: skip
 
                 def again(pads: Sequence[str]) -> list[Cut]:
-                    solid[:] = pads
-                    return cut(wires, vias, off, pads)
+                    solid[:] = [*stays, *pads]
+                    return cut(wires, vias, off, tuple(solid))
 
                 def by_others(cuts: Sequence[Cut], pads: Sequence[str]) -> set[str]:
-                    return joined(cuts, laid(wires, vias, off, pads))
+                    return joined(cuts, laid(wires, vias, off, (*stays, *pads)))
 
                 routed = relieved(routed, found, again, by_others)
+                stay = tuple(f"{pad} stays joined solidly to its pour" for pad in stays)
+                routed = replace(routed, solid=(*stay, *routed.solid))
                 built.items = solidly(unjoin(built.items, off), solid)
             lay(built, routed)
             stitched = sew(built, routed.wires, routed.vias, off, tuple(solid))
@@ -655,8 +697,14 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
     left = tuple(left_of(built.items, s.net.name, s.layer, *fill_as) for s in whole)
     unprinted = _print(built, [s for s in canonical(said) if isinstance(s, Label)])
     path = built.write(outdir / f"{name}.kicad_pcb")
-    if board.layout is not None:
-        layout.write(board.layout, layout.settled(board.circuit, said, solution))
+    unsaved = ""
+    if board.layout is not None and routed is not None and routed.unmade:
+        unsaved = f"{board.layout.name} is not written: {routed.unmade} connections are unmade"
+    elif board.layout is not None:
+        copper = layout.Copper() if routed is None else layout.Copper(
+            routed.wires, routed.vias, off, routed.first,
+            tuple(sorted(s.layer for s in whole)), tuple(solid))  # fmt: skip
+        layout.write(board.layout, layout.settled(board.circuit, said, solution, copper))
     shared = tuple(line for one in drawn for line in one.said)
     return Built(path, project, solution, routed, stitched, left, unprinted, tuple(narrow),
-                 shared)  # fmt: skip
+                 shared, recalled.said if recalled is not None else None, unsaved)  # fmt: skip

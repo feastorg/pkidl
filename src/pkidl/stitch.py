@@ -179,7 +179,10 @@ def stitches(
     found: list[Point] = []
     for i, j in sorted(used):
         room = rooms[i, j]
-        at = _grid(room, outline.bounds, every)
+        # On a grid of the sheet, so that an edge that moves takes no via with it.
+        x0, y0, x1, y1 = outline.bounds
+        sheet = (math.floor(x0 / every) * every, math.floor(y0 / every) * every, x1, y1)
+        at = _grid(room, sheet, every)
         there = [nodes[v][1][FACES[0]] for v in sorted(vias)]
         rest = room.difference(unary_union(
             [_grow(SPoint(p), max(reach, apart)) for p in at]

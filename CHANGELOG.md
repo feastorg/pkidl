@@ -41,9 +41,15 @@ Unreleased. History before this file was reconstructed from the git log.
   there. What does not hold, is new or has another footprint is placed round the
   rest, and where it has no place the fewest parts near it make way. `Solution.changes`
   says each part that moved, how far and why, with its line. Built again with nothing
-  changed, the board and the file are the same bytes. Deleting the file lays the board out
-  from nothing. Tracks are not kept yet. A board with no `layout=` is built as it was.
+  changed, the board and the file are the same bytes, and no router is run. Deleting the
+  file lays the board out from nothing. A board with no `layout=` is built as it was.
   `pkidl.layout` reads and writes the file. (#154)
+- The layout keeps the router's tracks and vias too. A track stays that is as wide as its
+  net has to be and that nothing is too near, back to where it still joins something, and
+  the router lays the rest round it. `Built.kept` says how much stayed, and for each net
+  that was laid again, why. A build that leaves a connection unmade does not write the file,
+  and `Built.unsaved` says so. The file is version 2; one of version 1, with parts alone,
+  still reads. (#154)
 - `place(..., against=, overhang=)`: a part that stands past the board's edge, a USB plug
   or a DB25. `overhang=7 * mm` puts its outline that far past the edge, and
   `overhang=True` as far as leaves its pads where `rules(edge=)` let copper be. It takes
@@ -64,7 +70,8 @@ Unreleased. History before this file was reconstructed from the git log.
 - `board.stitch("GND", every=5 * mm)`: vias that join a net's pours on the two faces, a
   statement. A net not poured on both is a problem of the solve with its line, wherever
   the pours are said. The vias go in once the board is routed, on a grid and beside it
-  where it is taken, clear of all other copper, holes, areas kept clear and the edge by
+  where it is taken (a grid of the sheet, which stays where the outline changes), clear of
+  all other copper, holes, areas kept clear and the edge by
   the board's `rules`; a piece of pour that only a via would join gets one where one
   fits. What the pours leave cut off is asked of the board with them in.
   `Built.stitched` has them for each net and says how many. Said with no `every=` it is
@@ -699,6 +706,9 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Fixed
 
+- A run of the router for some of the nets, a join of what a pour left cut off say, keeps
+  off the vias of the others, which Freerouting 2.5.0 passed over. A board with such a join
+  can come out routed otherwise. (#154)
 - A net poured on both faces is no longer left cut off by its own router run, and then
   carried by tracks. The router is told of the pour on one face, the one kept whole or the
   one with more copper, and takes each pad to it, where it was told of both and took pads
