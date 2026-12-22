@@ -2,6 +2,10 @@
 
 import math
 
+import pytest
+from shapely.geometry import Point as Dot
+from shapely.geometry import box
+
 from pkidl.sexpr import parse
 from pkidl.stitch import stitch_points
 
@@ -32,7 +36,7 @@ def test_pads_of_any_net_are_avoided():
     pad = parse('(footprint "P" (at 9 9) (property "Reference" "P1") (pad "1" thru_hole '
                 'circle (at 0 0) (size 2 2) (layers "*.Cu") (net "GND")))')  # fmt: skip
     pts = _points([pad])
-    assert all(math.dist(p, (9, 9)) >= 0.4 + math.hypot(2, 2) / 2 + 0.5 for p in pts)
+    assert all(math.dist(p, (9, 9)) >= 0.4 + 1 + 0.5 for p in pts)
     assert (9.0, 9.0) not in pts
 
 
@@ -53,3 +57,20 @@ def test_no_via_in_an_avoided_area():
     pts = stitch_points([], "GND", OUTLINE, pitch=2.0, diameter=0.8, clearance=0.5, edge=0.5,
                         avoid=[keepout])  # fmt: skip
     assert pts and not [p for p in pts if 3.1 < p[0] < 16.9 and 3.1 < p[1] < 16.9]
+
+
+# A pad whose copper is 3 mm to the right of its hole, on a part turned a quarter: on the
+# board the copper is 3 mm above the hole, at (10, 7), and 3 mm wide by 2 high.
+OFFSET = """(footprint "P" (at 10 10 90) (property "Reference" "P1") (pad "1" thru_hole
+    rect (at 0 0 90) (size 2 3) (drill 1 (offset 3 0)) (layers "*.Cu") (net "{net}")))"""
+
+
+@pytest.mark.parametrize("net", ["GND", "SIG"])
+def test_a_pad_is_kept_clear_of_where_its_copper_is_and_so_is_its_hole(net):
+    pad, copper, hole = parse(OFFSET.format(net=net)), box(8.5, 6, 11.5, 8), Dot(10, 10)
+    grid = stitch_points([pad], "GND", OUTLINE, pitch=0.5, diameter=0.8, clearance=0.5,
+                         edge=0.5, fill_gap=0.5)  # fmt: skip
+    assert min(hole.distance(Dot(p)) for p in grid) >= 0.4 + 0.5 + 0.5
+    # And no further: under the hole, where copper taken to be at it would be.
+    assert (10.25, 11.75) in grid
+    assert all(copper.distance(Dot(p)) >= 0.4 + 0.5 for p in grid)

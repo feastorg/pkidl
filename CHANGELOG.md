@@ -637,6 +637,12 @@ Unreleased. History before this file was reconstructed from the git log.
 
 - `pkidl.silk` keeps text off a pad's copper where the drill is offset from it, and off a
   hole with no copper. (#70)
+- `pkidl.stitch.stitch_points()` keeps off a pad where its copper is, by its shape, and off
+  its hole. It took the copper to be round the hole, so a pad with its copper drawn off
+  its hole (a drill with an `offset`) had vias put on it, and it kept half a diagonal off
+  every pad, whatever its shape, so more places are found than were. The same is so of the
+  pour it takes to be there. A rectangle's corner and a circle are now kept the clearance
+  asked, and no more. (#70)
 - What Freerouting left unmade is read from a log that ends on `1 violation`, in the
   singular. It was read as not said, so `Run.unrouted` was `None`, and a build could keep
   a run with its pours known, connections missing, and not route the board again.
