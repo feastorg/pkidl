@@ -1,9 +1,11 @@
 """The agent benchmark: what an attempt starts from, and what fails a finished board."""
 
 import copy
-import importlib.util
+import importlib
 import json
 import re
+import sys
+import time
 import warnings
 from pathlib import Path
 
@@ -15,10 +17,8 @@ from pkidl.importer import circuit, mechanical
 from pkidl.sexpr import Node, Sym, dumps, find, find_all, num, parse
 
 ROOT = Path(__file__).parents[1]
-_spec = importlib.util.spec_from_file_location("bench_script", ROOT / "bench" / "bench.py")
-assert _spec is not None and _spec.loader is not None
-bench = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(bench)
+sys.path.insert(0, str(ROOT / "bench"))
+bench, runner = importlib.import_module("bench"), importlib.import_module("run")
 
 each_task = pytest.mark.parametrize("task", sorted(bench.TASKS))
 each_board = pytest.mark.parametrize("task", sorted(bench.TASKS.keys() - set(bench.REVISIONS)))
@@ -71,27 +71,34 @@ def test_no_two_parts_of_the_start_overlap(task):
             assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], (a, b)
 
 
-def files_of(task: str, out: Path, layout: Path | None = None) -> tuple[dict, dict]:
-    """What each arm starts from, the free one and the other, once the free one's has been
-    looked through for what it is not to be told."""
+def files_of(task: str, out: Path, layout: Path | None = None) -> list[dict[str, bytes]]:
+    """What each arm starts from, by its files' names, once those of the arms that are not
+    to be told of pkidl have been looked through for it."""
+    found = []
     for arm in bench.ARMS:
         bench.prepare(task, arm, out / arm, layout)
-    free, ours = ({p.relative_to(out / arm).as_posix(): p.read_bytes()
-                   for p in (out / arm).rglob("*") if p.is_file()}
-                  for arm in bench.ARMS)  # fmt: skip
-    assert ours["TASK.md"].startswith(free["TASK.md"])
-    for path, text in free.items():
-        assert b"pkidl" not in path.lower().encode() + text.lower(), path
-        assert b"corpus" not in text.lower(), path
-    assert not re.search(rb"\{\w+\}", free["TASK.md"])
-    return free, ours
+        files = {p.relative_to(out / arm).as_posix(): p.read_bytes()
+                 for p in (out / arm).rglob("*") if p.is_file()}  # fmt: skip
+        assert not re.search(rb"\{\w+\}", files["TASK.md"])
+        for path, text in files.items() if arm != "pkidl" else ():
+            assert b"pkidl" not in path.lower().encode() + text.lower(), path
+            assert b"corpus" not in text.lower(), path
+        found.append(files)
+    return found
+
+
+def differ(a: dict, b: dict) -> set[str]:
+    return {p for p in a.keys() | b.keys() if a.get(p) != b.get(p)}
 
 
 @each_board
-def test_the_arms_differ_in_the_guide_and_the_free_one_is_not_told_of_pkidl(task, tmp_path):
-    free, ours = files_of(task, tmp_path)
-    assert {p for p in ours if free.get(p) != ours[p]} == {"TASK.md", "pkidl-guide.md"}
-    assert free.keys() <= ours.keys()
+def test_each_arm_has_one_thing_more_and_two_are_not_told_of_pkidl(task, tmp_path):
+    free, advice, ours = files_of(task, tmp_path)
+    assert differ(free, advice) == {"TASK.md"}
+    assert differ(advice, ours) == {"TASK.md", "pkidl-guide.md"}
+    said = (ROOT / "bench" / "advice.md").read_bytes()
+    assert advice["TASK.md"] == free["TASK.md"] + b"\n" + said
+    assert ours["TASK.md"].startswith(advice["TASK.md"])
 
 
 @each_board
@@ -188,20 +195,20 @@ def test_the_guides_board_file_says_what_the_library_takes(tmp_path):
         assert callable(getattr(Board, name)), name
 
 
-def test_a_pair_is_shown_without_saying_which_is_which(tmp_path, monkeypatch):
+def test_boards_are_shown_without_saying_whose_they_are(tmp_path, monkeypatch):
     ran = []
     monkeypatch.setattr(bench, "kicad_command", lambda: ["kicad-cli"])
     monkeypatch.setattr(bench.subprocess, "run", lambda cmd, **_: ran.append(cmd))
-    one, other = tmp_path / "free.kicad_pcb", tmp_path / "pkidl.kicad_pcb"
+    boards = [tmp_path / f"{arm}.kicad_pcb" for arm in bench.ARMS]
     seen = set()
-    for i in range(40):
-        bench.pair(one, other, tmp_path / f"pair{i}")
-        key = json.loads((tmp_path / f"pair{i}.key.json").read_text())
-        assert set(key.values()) == {str(one), str(other)}
-        assert sorted(p.name for p in (tmp_path / f"pair{i}").iterdir()) == ["A", "B"]
+    for i in range(60):
+        bench.views(boards, tmp_path / f"views{i}")
+        key = json.loads((tmp_path / f"views{i}.key.json").read_text())
+        assert sorted(key.values()) == sorted(map(str, boards))
+        assert sorted(p.name for p in (tmp_path / f"views{i}").iterdir()) == ["A", "B", "C"]
         seen.add(key["A"])
-    assert seen == {str(one), str(other)}
-    assert len(ran) == 40 * 2 * len(bench.VIEWS)
+    assert seen == {str(board) for board in boards}
+    assert len(ran) == 60 * 3 * len(bench.VIEWS)
 
 
 def test_a_replys_tokens_are_counted_once(tmp_path):
@@ -212,7 +219,7 @@ def test_a_replys_tokens_are_counted_once(tmp_path):
     (tmp_path / "projects").mkdir()
     lines = [line("one", 1), line("one", 9), line("two", 2), '{"type": "summary"}']
     (tmp_path / "projects" / "a.jsonl").write_text("\n".join(lines) + "\n")
-    assert bench.usage(tmp_path) == {
+    assert runner.usage(tmp_path) == {
         "replies": 2, "input_tokens": 10, "cache_creation_input_tokens": 0,
         "cache_read_input_tokens": 0, "output_tokens": 11}  # fmt: skip
 
@@ -228,7 +235,7 @@ def test_the_containers_have_the_kicad_and_the_router_ci_has():
 def test_an_attempt_that_was_cut_short_has_not_ended(tmp_path):
     def ended(*lines: str) -> bool:
         (tmp_path / "events").write_text("\n".join(lines))
-        return bench.ended(tmp_path / "events")
+        return runner.ended(tmp_path / "events")
 
     done, out = '{"type": "result", "is_error": false}', '{"type": "result", "is_error": true}'
     assert ended('{"type": "assistant"}', done)
@@ -306,11 +313,11 @@ def layout(tmp_path_factory) -> Path:
     return out
 
 
-def test_both_arms_revise_one_layout_and_the_free_one_is_not_told_of_pkidl(layout, tmp_path):
+def test_every_arm_revises_one_layout_and_two_are_not_told_of_pkidl(layout, tmp_path):
     task = "usb-parallel-revised"
-    free, ours = files_of(task, tmp_path, layout)
-    assert ours.keys() - free.keys() == {"board.py", "pkidl-guide.md"}
-    assert {p for p in free if free[p] != ours[p]} == {"TASK.md"}
+    free, advice, ours = files_of(task, tmp_path, layout)
+    assert differ(free, advice) == {"TASK.md"}
+    assert differ(advice, ours) == {"TASK.md", "pkidl-guide.md", "board.py"}
     assert ours["board.py"].decode() == STAND_IN
     assert json.loads(free["circuit.json"]) == given(task, "circuit.json")
     assert json.loads(free["mechanical.json"]) == given(task, "mechanical.json")
@@ -479,6 +486,23 @@ def test_a_board_is_held_beside_what_its_file_builds(layout, tmp_path, monkeypat
     assert said(lambda board: None) == {"same": False, "why": "it built no board here"}
 
 
+def test_a_board_kicad_cannot_read_is_a_score_and_a_kicad_that_fails_is_not(tmp_path, monkeypatch):
+    broken = {"finished"}
+
+    def drc(board: Path, **_) -> dict:
+        if board.stem in broken:
+            raise bench.subprocess.CalledProcessError(3, "kicad-cli")
+        return CLEAN
+
+    monkeypatch.setattr(bench, "drc", drc)
+    (tmp_path / "finished.kicad_pcb").write_text("(kicad_pcb")
+    found = bench.check("usb-parallel", tmp_path / "finished.kicad_pcb", tmp_path / "check")
+    assert (found["passes"], found["fails"]) == (False, ["KiCad cannot read the board"])
+    broken.add("start")
+    with pytest.raises(bench.subprocess.CalledProcessError):
+        bench.check("usb-parallel", tmp_path / "finished.kicad_pcb", tmp_path / "check")
+
+
 def start_counts(task: str, text: str, tmp_path: Path) -> dict:
     """How a starting board file says its board, without routing it."""
     bench._inputs(bench.TASKS[task]["revises"], tmp_path)
@@ -515,3 +539,224 @@ def test_the_board_a_revision_starts_from_is_in_the_language(task, tmp_path):
     counts = start_counts(task, file.read_text(), tmp_path)
     assert bench.not_language(counts) == []
     assert bench.TASKS[task].get("start") == counts, "write these counts in bench/tasks.toml"
+
+
+PODMAN = """#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+
+here, args = Path(os.environ["STUB"]), sys.argv[1:]
+said = " ".join(args)
+with (here / "ran").open("a") as ran:
+    ran.write(said + "\\n")
+if args[0] == "rm":
+    (here / "killed").touch()
+if "claude" in args:
+    probe = "Say ok." in args
+    (here / "killed").unlink(missing_ok=True)
+    print((here / ("probe" if probe else "attempt")).read_text(), flush=True)
+    if not probe and (here / "hangs").exists():
+        for _ in range(1000):
+            if (here / "killed").exists():
+                sys.exit(137)
+            time.sleep(0.01)
+if "/repo/bench/bench.py" in args:
+    verb, *rest = args[args.index("/repo/bench/bench.py") + 1:]
+    at = [here / "runs" / a[6:] for a in rest if a.startswith("/runs/")]
+    if verb == "build":
+        at[0].mkdir()
+        (at[0] / "board.py").touch()
+    if verb == "check":
+        if (here / "breaks").exists():
+            sys.exit(1)
+        at[1].mkdir()
+        (at[1] / "finished.kicad_pcb").touch()
+        (at[1] / "score.json").write_text(json.dumps({"task": rest[0], "passes": False,
+                                                      "fails": ["a reason"]}))
+    if verb == "views":
+        Path(str(at[0]) + ".key.json").touch()
+"""
+END = json.dumps({"type": "result", "is_error": False})
+
+
+def limit(share: float = 0.5, resets: float = 3600, **info) -> str:
+    window = {"utilization": share, "resetsAt": time.time() + resets}
+    said = {"status": "allowed", "overageStatus": "rejected", "isUsingOverage": False,
+            "unifiedWindows": {"seven_day": window}, **info}  # fmt: skip
+    return json.dumps({"type": "rate_limit_event", "rate_limit_info": said})
+
+
+class Stub:
+    """The runner over a podman that does nothing but say what it was asked."""
+
+    def __init__(self, at: Path) -> None:
+        self.at = at
+        (at / "bin").mkdir()
+        (at / "bin" / "podman").write_text(PODMAN)
+        (at / "bin" / "podman").chmod(0o755)
+        self.write(probe=limit(), attempt=limit() + "\n" + END)
+
+    def write(self, **files: str) -> None:
+        for name, text in files.items():
+            (self.at / name).write_text(text)
+
+    def run(self, *args: str) -> tuple[int, list[str]]:
+        """What it gave, and each thing asked of the agent or of bench.py, in order."""
+        self.write(ran="")
+        try:
+            code = runner.main(list(args))
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else 1
+        asked = []
+        for line in (self.at / "ran").read_text().splitlines():
+            if "bench.py " in line:
+                asked.append(line.partition("bench.py ")[2])
+            elif " claude -p " in line:
+                asked.append("probe" if "Say ok." in line else "agent")
+        return code, asked
+
+    def rows(self) -> list[dict]:
+        path = self.at / "results.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def kept(self) -> list[dict]:
+        return [json.loads(p.read_text()) for p in (self.at / "runs").glob("*/attempt.json")]
+
+    def log(self) -> str:
+        return (self.at / "runs" / "log.txt").read_text()
+
+
+@pytest.fixture
+def stub(tmp_path, monkeypatch) -> Stub:
+    for task in bench.REVISIONS:
+        (tmp_path / "layouts" / task).mkdir(parents=True)
+        (tmp_path / "layouts" / task / "board.py").touch()
+    monkeypatch.setattr(runner, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(runner, "RESULTS", tmp_path / "results.jsonl")
+    monkeypatch.setattr(runner, "LAYOUTS", tmp_path / "layouts")
+    monkeypatch.setattr(runner.time, "sleep", lambda _: None)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"), prepend=":")
+    monkeypatch.setenv("STUB", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "none")
+    for name in runner.BILLED:
+        monkeypatch.delenv(name, raising=False)
+    return Stub(tmp_path)
+
+
+def test_all_of_it_is_run_once_and_the_free_arm_may_go_first(stub):
+    code, asked = stub.run("revisions", "--arms", "free")
+    assert code == 0, stub.log()
+    assert [a for a in asked if a.startswith("build")] == [
+        f"build {t} /runs/{t}-start" for t in bench.TASKS if t in bench.REVISIONS]  # fmt: skip
+    assert asked.count("agent") == 2 and not any(a.startswith("views") for a in asked)
+    code, asked = stub.run()
+    assert code == 0 and asked.count("agent") == 4 * 3 - 2
+    for line in asked:
+        verb, task, *_ = line.split() if " " in line else ("", "")
+        if verb in ("prepare", "check"):
+            assert (f"--start /runs/{task}-start" in line) == (task in bench.REVISIONS)
+            assert ("--file" in line) == (verb == "check" and f"{task}-pkidl-1" in line)
+    assert sum(a.startswith("views") for a in asked) == 4
+    rows = stub.rows()
+    assert len(rows) == 12
+    for task in bench.TASKS:
+        orders = {r["arm"]: r["order"] for r in rows if r["task"] == task}
+        assert sorted(orders.values()) == [1, 2, 3]
+        assert task not in bench.REVISIONS or orders["free"] == 1
+    assert {(r["model"], r["effort"], r["passes"], r["trial"]) for r in rows} == {
+        (runner.MODEL, runner.EFFORT, False, 1)}  # fmt: skip
+    # What the account had left is kept with the attempt and is not in the tracked results.
+    assert not any("plan" in r for r in rows)
+    for kept in stub.kept():
+        assert kept["plan"] == {w: {"seven_day": 0.5} for w in ("before", "after")}
+    # Nothing is left to do, so Claude is not asked for anything.
+    assert stub.run() == (0, [])
+    assert stub.run("revision")[0] == 2 and stub.run("--arms", "none")[0] == 2
+
+
+def test_the_order_of_the_arms_is_drawn(stub, monkeypatch):
+    monkeypatch.setattr(runner.random, "sample", lambda left, n: list(reversed(left)))
+    assert stub.run("usb-parallel")[0] == 0
+    assert [(r["arm"], r["order"]) for r in stub.rows()] == [
+        ("pkidl", 1), ("advice", 2), ("free", 3)]  # fmt: skip
+
+
+def test_an_attempt_that_ended_is_scored_later_and_not_run_again(stub):
+    stub.write(breaks="")
+    code, asked = stub.run("usb-parallel", "--arms", "free")
+    assert code == 1 and asked.count("agent") == 1 and stub.rows() == []
+    (stub.at / "breaks").unlink()
+    code, asked = stub.run("usb-parallel", "--arms", "free")
+    assert code == 0 and [a.split()[0] for a in asked] == ["check"]
+    assert len(stub.rows()) == 1 and not list((stub.at / "runs").glob("*.void-*"))
+
+
+def test_an_attempt_that_was_cut_short_is_kept_and_run_again(stub):
+    stub.write(attempt=limit())
+    assert stub.run("usb-parallel", "--arms", "free")[0] == 1
+    assert stub.rows() == [] and "does not count" in stub.log()
+    stub.write(attempt=limit() + "\n" + END)
+    code, asked = stub.run("usb-parallel", "--arms", "free")
+    assert code == 0 and asked.count("agent") == 1
+    assert len(list((stub.at / "runs").glob("*.void-*"))) == 1 and len(stub.rows()) == 1
+
+
+def test_a_starting_board_that_is_missing_stops_it_before_anything(stub, capsys):
+    (stub.at / "layouts" / "motor-driver-revised" / "board.py").unlink()
+    assert stub.run() == (2, []) and (stub.at / "ran").read_text() == ""
+    assert "motor-driver-revised has no board to start from" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
+def test_it_does_not_start_where_use_would_be_billed(stub, monkeypatch, capsys, name):
+    monkeypatch.setenv(name, "x")
+    assert stub.run("usb-parallel") == (2, []) and (stub.at / "ran").read_text() == ""
+    assert name in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("info", [{"isUsingOverage": True}, {"status": "rejected"}])
+def test_an_attempt_that_leaves_the_plan_is_stopped_at_once(stub, info):
+    # It goes on for ever unless it is stopped, and the end it came to is no end.
+    stub.write(hangs="", attempt="\n".join([limit(), limit(**info), END]))
+    code, asked = stub.run("usb-parallel")
+    assert code == 1 and asked.count("agent") == 1 and stub.rows() == []
+    assert "does not count" in stub.log()
+    assert stub.run("usb-parallel", "--arms", "free")[1].count("agent") == 1
+
+
+def test_a_status_that_warns_still_allows(stub):
+    stub.write(attempt=limit(status="allowed_warning") + "\n" + END)
+    assert stub.run("usb-parallel", "--arms", "free")[0] == 0
+
+
+def test_nothing_starts_on_a_plan_that_is_all_but_used(stub):
+    stub.write(probe=limit(0.9))
+    code, asked = stub.run("usb-parallel")
+    assert code == 1 and asked == ["probe"] and "90% of the plan's seven_day" in stub.log()
+    # It is known now, and Claude is not asked again until the window resets.
+    assert stub.run("usb-parallel") == (1, [])
+    (stub.at / "runs" / "limits.jsonl").unlink()
+    stub.write(probe=limit(0.95, resets=-1))
+    assert stub.run("usb-parallel", "--arms", "free")[0] == 0
+
+
+def test_the_plan_is_looked_at_between_attempts(stub):
+    stub.write(attempt=limit(0.93) + "\n" + END, probe=limit(0.4))
+    assert stub.run("usb-parallel", "--arms", "free")[0] == 0  # the last word is the probe's
+    (stub.at / "probe").write_text(limit(0.89))
+    stub.write(attempt=END)
+    assert stub.run("usb-parallel", "--arms", "advice")[0] == 0
+    assert sorted(k["plan"]["after"]["seven_day"] for k in stub.kept()) == [0.4, 0.89]
+
+
+def test_extra_usage_has_to_be_off_or_understood(stub):
+    stub.write(probe=limit(overageStatus="allowed"))
+    code, asked = stub.run("usb-parallel")
+    assert (code, asked) == (1, ["probe"]) and "/usage-credits" in stub.log()
+    assert stub.run("usb-parallel", "--extra-usage-understood")[0] == 0
+    assert len(stub.rows()) == 3
+
+
+def test_nothing_starts_where_the_plan_is_not_known(stub):
+    stub.write(probe=END)
+    assert stub.run("usb-parallel") == (1, ["probe"])

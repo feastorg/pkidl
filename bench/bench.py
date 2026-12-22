@@ -4,12 +4,10 @@
 ``python bench/bench.py check <task> <board.kicad_pcb> <dir>`` has KiCad check a
 finished board under the task's own rules and writes ``score.json``.
 ``python bench/bench.py build <task> <dir>`` lays out the board a revision starts from, once
-for both arms. ``prepare`` and ``check`` are given it by ``--start <dir>``.
+for every arm. ``prepare`` and ``check`` are given it by ``--start <dir>``.
 ``python bench/bench.py reference <task> <dir>`` scores the board's reference the same way.
-``python bench/bench.py pair <task> <one> <other> <dir>`` renders two finished boards as
-A and B, in an order drawn at random and kept in ``<dir>.key.json``.
-``python bench/bench.py usage <dir>`` adds up the tokens of an attempt's transcripts.
-``python bench/bench.py ended <events>`` fails for an attempt that was cut short.
+``python bench/bench.py views <dir> <board>...`` renders finished boards as A, B and on, in
+an order drawn at random and kept in ``<dir>.key.json``.
 
 ``bench/README.md`` says how an attempt is run and what the score means.
 """
@@ -50,7 +48,7 @@ from pkidl.units import degC, mm
 
 BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parent
-ARMS = ("free", "pkidl")
+ARMS = ("free", "advice", "pkidl")  # each has what the one before it has, and one thing more
 INPUTS = ("circuit.json", "mechanical.json", "footprints")
 TASKS: dict[str, dict] = tomllib.loads((BENCH / "tasks.toml").read_text())
 REVISIONS = sorted(name for name, t in TASKS.items() if "revises" in t)
@@ -169,9 +167,10 @@ def build(task: str, out: Path) -> None:
 
 
 def prepare(task: str, arm: str, out: Path, layout: Path | None = None) -> None:
-    """Write what an agent of *arm* starts from into *out*, which must not be there. The
-    two arms differ in the guide and the lines of the prompt that name it alone, and in a
-    revision, which starts from the *layout* that ``build`` made, in its ``board.py``."""
+    """Write what an agent of *arm* starts from into *out*, which must not be there. An
+    arm's prompt is the one before's with more at its end: ``advice.md``, and then what
+    names pkidl. The last has the guide too, and in a revision, which starts from the
+    *layout* that ``build`` made, its ``board.py``."""
     if arm not in ARMS:
         raise ValueError(f"arm {arm!r} is not one of {', '.join(ARMS)}")
     if (task in REVISIONS) != (layout is not None):
@@ -184,7 +183,7 @@ def prepare(task: str, arm: str, out: Path, layout: Path | None = None) -> None:
     else:
         for name in ("start.kicad_pcb", "start.kicad_pro", *["board.py"][: arm == "pkidl"]):
             shutil.copy(layout / name, out)
-    # The free agent is not told of pkidl, and every file it wrote names it as the writer.
+    # Only one arm is told of pkidl, and every file it wrote names it as the writer.
     for path in [out / "start.kicad_pcb", *(out / "footprints").rglob("*.kicad_mod")]:
         path.write_text(path.read_text().replace('(generator "pkidl")', '(generator "pcbnew")'))
     r = TASKS[task]["rules"]
@@ -195,6 +194,8 @@ def prepare(task: str, arm: str, out: Path, layout: Path | None = None) -> None:
     text = text.replace("{rules}", f"tracks at least {r['track']} mm wide, {r['clearance']} mm "
                         f"between copper of two nets, copper {r['edge']} mm from the "
                         "board's edge")  # fmt: skip
+    if arm != "free":
+        text += "\n" + (BENCH / "advice.md").read_text()
     if arm == "pkidl":
         text += "\n" + (BENCH / "prompt-pkidl.md").read_text()
         shutil.copy(BENCH / "pkidl-guide.md", out / "pkidl-guide.md")
@@ -409,7 +410,7 @@ def rebuilt(submitted: Node, again: Node) -> dict:
     return {"same": not any(out.values()), **out}
 
 
-def language(file: Path, *, run: Path | None = None, route: bool = True, limit: float = 900
+def language(file: Path, *, run: Path | None = None, route: bool = True, limit: float = 3600
              ) -> tuple[dict, Node | None]:  # fmt: skip
     """How *file* says its board, by ``points.py``, and the last board it builds. It is run
     in a copy of its directory, *run* or a temporary one, to its end, or without *route*
@@ -490,20 +491,26 @@ def check(task: str, board: Path, out: Path, *, refill: bool = True,
     if board.is_file():
         shutil.copy(board, out / "finished.kicad_pcb")
         project(task, out / "finished.kicad_pro")
-        own = drc(out / "start.kicad_pcb")
-        report = drc(out / "finished.kicad_pcb", refill=refill)
-        done = parse((out / "finished.kicad_pcb").read_text())
-        found = score(task, done, report, own)
-        if layout is not None:
-            was = parse((layout / "start.kicad_pcb").read_text())
-            found["disturbed"] = disturbed(task, was, done)
+        own = drc(out / "start.kicad_pcb")  # KiCad works here, if it does on this one
+        try:
+            report = drc(out / "finished.kicad_pcb", refill=refill)
+        except subprocess.CalledProcessError:
+            report = None
+        if report is None:
+            found = {"task": task, "passes": False, "fails": ["KiCad cannot read the board"]}
+        else:
+            done = parse((out / "finished.kicad_pcb").read_text())
+            found = score(task, done, report, own)
+            if layout is not None:
+                was = parse((layout / "start.kicad_pcb").read_text())
+                found["disturbed"] = disturbed(task, was, done)
     else:
         found = {"task": task, "passes": False, "fails": ["no board was written"]}
     if file is not None:
         found["language"], again = language(file, run=run)
         if again is None:
             found["rebuilt"] = {"same": False, "why": "it built no board here"}
-        elif board.is_file():
+        elif "power" in found:  # a board was handed in that KiCad could read
             found["rebuilt"] = rebuilt(parse(board.read_text()), again)
     (out / "score.json").write_text(json.dumps(found, indent=2, ensure_ascii=False) + "\n")
     return found
@@ -519,51 +526,20 @@ VIEWS = {
 }  # fmt: skip
 
 
-def pair(one: Path, other: Path, out: Path) -> None:
-    """Render two finished boards as A and B, whose order nobody is told: it is in
-    ``<out>.key.json``, to be opened once a choice is written down."""
+def views(boards: list[Path], out: Path) -> None:
+    """Render finished boards of one task as A, B and on, whose order nobody is told: it is
+    in ``<out>.key.json``, to be opened once a choice is written down."""
     cmd = kicad_command()
     if cmd is None:
         raise SystemExit("KiCad's command line is not found; set $KICAD_CLI")
-    boards = [one, other]
-    if secrets.randbelow(2):
-        boards.reverse()
-    for name, board in zip("AB", boards, strict=True):
-        (out / name).mkdir(parents=True)
+    key = dict(zip("ABCDEF", secrets.SystemRandom().sample(boards, len(boards)), strict=False))
+    for name, board in key.items():
+        (out / name).mkdir(parents=True, exist_ok=True)
         for view, how in VIEWS.items():
             subprocess.run([*cmd, "pcb", *how, "-o", str(out / name / view), str(board)],
                            check=True, capture_output=True)  # fmt: skip
-    key = {name: str(board) for name, board in zip("AB", boards, strict=True)}
-    out.with_name(out.name + ".key.json").write_text(json.dumps(key, indent=2) + "\n")
-
-
-def usage(claude: Path) -> dict[str, int]:
-    """The tokens of each kind an attempt used, from the transcripts Claude Code left in
-    *claude*. A reply is written there in several lines, each with the usage of the whole
-    reply so far, so the last line of each is the one counted."""
-    replies: dict[str, dict] = {}
-    for path in sorted(claude.rglob("*.jsonl")):
-        for line in path.read_text().splitlines():
-            message = json.loads(line).get("message")
-            if isinstance(message, dict) and message.get("usage") and message.get("id"):
-                replies[message["id"]] = message["usage"]
-    kinds = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
-             "output_tokens")  # fmt: skip
-    total = {kind: sum(u.get(kind) or 0 for u in replies.values()) for kind in kinds}
-    return {"replies": len(replies), **total}
-
-
-def ended(events: Path) -> bool:
-    """Whether an attempt came to an end of its own, by the events ``claude -p`` wrote:
-    not where it was stopped, or ran out of usage."""
-    for line in reversed(events.read_text().splitlines()):
-        try:
-            event = json.loads(line)
-        except ValueError:  # cut off as it was written
-            continue
-        if event.get("type") == "result":
-            return not event.get("is_error")
-    return False
+    kept = {name: str(board) for name, board in key.items()}
+    out.with_name(out.name + ".key.json").write_text(json.dumps(kept, indent=2) + "\n")
 
 
 def main(argv: list[str]) -> int:
@@ -571,7 +547,7 @@ def main(argv: list[str]) -> int:
     sub = parser.add_subparsers(dest="do", required=True)
     for do, names in (("prepare", ("arm", "out")), ("check", ("board", "out")),
                       ("build", ("out",)),
-                      ("reference", ("out",)), ("pair", ("one", "other", "out"))):  # fmt: skip
+                      ("reference", ("out",))):  # fmt: skip
         p = sub.add_parser(do)
         old = sorted(TASKS.keys() - set(REVISIONS))
         p.add_argument("task", choices={"build": REVISIONS, "reference": old}.get(do, TASKS))
@@ -585,22 +561,18 @@ def main(argv: list[str]) -> int:
         if do == "check":
             p.add_argument("--file", type=Path, help="the board file, to run again")
             p.add_argument("--run", type=Path, help="where to run it: a copy goes there")
-    sub.add_parser("usage").add_argument("claude", type=Path)
-    sub.add_parser("ended").add_argument("events", type=Path)
+    p = sub.add_parser("views")
+    p.add_argument("out", type=Path)
+    p.add_argument("boards", type=Path, nargs="+")
     a = parser.parse_args(argv)
-    if a.do == "ended":
-        return 0 if ended(a.events) else 1
-    if a.do == "usage":
-        print(json.dumps(usage(a.claude), indent=2))
-        return 0
     if a.do == "build":
         build(a.task, a.out)
         return 0
     if a.do == "prepare":
         prepare(a.task, a.arm, a.out, a.start)
         return 0
-    if a.do == "pair":
-        pair(a.one, a.other, a.out)
+    if a.do == "views":
+        views(a.boards, a.out)
         return 0
     if a.do == "reference":
         # KiCad does not finish filling some references: they are read as saved.

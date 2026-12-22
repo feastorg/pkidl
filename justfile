@@ -39,9 +39,9 @@ test:
 test-all:
     uv run pytest
 
-# The agent benchmark: attempts by an agent with pkidl and one without (bench/README.md)
-bench:
-    bench/run.sh
+# The agent benchmark (bench/README.md): all of it, or `just bench revisions --arms free`
+bench *args:
+    uv run python bench/run.py {{ args }}
 
 # DRC every corpus reference, build and DRC every board.py, print the scorecard
 corpus:

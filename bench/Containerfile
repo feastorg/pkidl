@@ -1,7 +1,7 @@
 # What an attempt runs in, and what a finished board is checked in: one KiCad for both.
 # `free` has no trace of pkidl, `pkidl` is the same with the library installed, and
 # `proxy` is the one way out of either, to the model's API and nowhere else.
-# Built by bench/run.sh from the root of the repository.
+# Built by bench/run.py from the root of the repository.
 
 FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS proxy
 RUN apk add --no-cache tinyproxy
