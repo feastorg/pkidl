@@ -9,6 +9,15 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- `Board.from_inputs(__file__, layout="layout.json")`: a build that starts from the layout
+  it gave last time. A build that succeeds writes the file beside the board file, and the
+  next keeps each part where it was, turned as it was, where what is said of it still holds
+  there. What does not hold, is new or has another footprint is placed round the
+  rest, and where it has no place the fewest parts near it make way. `Solution.changes`
+  says each part that moved, how far and why, with its line. Built again with nothing
+  changed, the board and the file are the same bytes. Deleting the file lays the board out
+  from nothing. Tracks are not kept yet. A board with no `layout=` is built as it was.
+  `pkidl.layout` reads and writes the file. (#154)
 - `place(..., against=, overhang=)`: a part that stands past the board's edge, a USB plug
   or a DB25. `overhang=7 * mm` puts its outline that far past the edge, and
   `overhang=True` as far as leaves its pads where `rules(edge=)` let copper be. It takes

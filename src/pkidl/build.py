@@ -64,6 +64,7 @@ from typing import TYPE_CHECKING
 
 from shapely.geometry import LinearRing, LineString, Point, Polygon
 
+from pkidl import layout
 from pkidl.dsn import Via, Wire
 from pkidl.fill import Cut, Plane, cut_off, prefill, spare, standing, starved, unjoin
 from pkidl.footprint import Placement, place
@@ -500,5 +501,7 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
         elif _ours(dru):
             dru.unlink()
     unprinted = _print(built, [s for s in canonical(said) if isinstance(s, Label)])
-    return Built(built.write(outdir / f"{name}.kicad_pcb"), project, solution, routed, stitched,
-                 unprinted)  # fmt: skip
+    path = built.write(outdir / f"{name}.kicad_pcb")
+    if board.layout is not None:
+        layout.write(board.layout, layout.settled(board.circuit, said, solution))
+    return Built(path, project, solution, routed, stitched, unprinted)

@@ -1471,6 +1471,34 @@ anything is joined by track, KiCad finds three unconnected without and one with.
 Working out where the vias go took 0.4 to 1.7 s on the first and 2.6 s on the second,
 once for each routing the build tries: five on the first.
 
+**As built, a layout that is kept** (`pkidl.keep`, `pkidl.layout`, #154): solved from
+nothing, a small change moves nearly everything. `Board.from_inputs(__file__,
+layout="layout.json")` names a file beside the board file. A build that succeeds writes in
+it where each part is, and the next starts from it. It is an input, committed with the
+board file: a part to a line, so that a diff of it is what moved. Deleting it lays the
+board out from nothing.
+
+A part stays where what is said of it holds, not where it would be chosen again: anywhere
+within its `within=`, anywhere along the edge it is `against=`, either way round where
+nothing says. An even row, `centre=True`, `between=` and `along=` are places, and follow
+the board. A row stays or moves whole, and one beside a part follows that part away. Where
+a part whose place is given comes down on another, the other makes way, to the nearest place
+that holds. Where one that looks for its place has none, the fewest near it make way, and
+never a part held to an edge or a point. Only where that does not do, and laying it
+out from nothing does better, is it laid out from nothing. `Solution.changes` says it:
+
+```
+P1 moved 3.756 mm: its footprint is Connect:USB_Micro-B, and was Connect:USB_A
+C1 moved 1.4 mm: where it was, C1 and P1 overlap (board.py:16, board.py:10)
+R1 moved 2 mm: it makes way for R2, which had no place with it where it was (board.py:25)
+```
+
+On the benchmark's `usb-parallel` written by relation, `usb-parallel-revised` moves 20 of
+the 23 parts from nothing, and 7 from the layout: the new connector, the processor at the
+centre of a narrower board, and five by them that one or the other now overlaps. The solve
+is 0.1 s for 1.2 s (2026-12-22). A placement that goes round several from nothing does not
+from its layout, where nothing is placed again. The tracks are routed again each time.
+
 The T0 board file above is `corpus/t0/esp12-breakout_ESP12Breakout/board.py`, and a
 test holds the two to the same text. Built, refilled and checked by KiCad 10.0.6, then
 scored (`scripts/corpus.py build`, `kicad-cli pcb drc --refill-zones --save-board

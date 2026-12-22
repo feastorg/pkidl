@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pkidl import annotations, intent
+from pkidl import layout as layouts
 from pkidl.circuit import Area, Circuit, Net, Part, Pin, Selector
 from pkidl.edge import arc_bounds
 from pkidl.edge import shape as edge_shape
@@ -184,6 +185,8 @@ class Board:
     # Each pour whose clearance or thermal gap was not said, by its zone's UUID: a build
     # takes them from the board's rules.
     _unsized: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False)
+    # The file of the layout a build starts from where it is there, and writes.
+    layout: Path | None = None
 
     def __setattr__(self, name: str, value: Any) -> None:
         # A plain list given for what is fixed is still had by name.
@@ -192,7 +195,7 @@ class Board:
         super().__setattr__(name, value)
 
     @classmethod
-    def from_inputs(cls, where: Path | str) -> Board:
+    def from_inputs(cls, where: Path | str, *, layout: Path | str | None = None) -> Board:
         """A board from its inputs: the directory holding ``circuit.json`` (the parts, their
         footprints and pad nets), ``mechanical.json`` (the outline and the mounting holes)
         and ``footprints/`` (laid out as KiCad libraries), or a file in that directory, so
@@ -203,11 +206,22 @@ class Board:
         there (``hole``). The other parts are not placed: where they go is the board
         file's to say. A footprint that pkidl ships an annotation for has its named areas
         (``pkidl.annotations``).
+
+        *layout* is a file in the directory, ``layout="layout.json"``, that keeps the
+        layout from one build to the next (``pkidl.layout``). Where it is there, what still
+        holds where it has it stays there, and a build that succeeds writes it. Deleting
+        it lays the board out from nothing, as a board with no *layout* always is.
         """
         d = Path(where)
         if not d.is_dir():
             d = d.parent
         board = cls(name=d.resolve().name)
+        if layout is not None:
+            board.layout = d / layout
+            if not Path(layout).name or not board.layout.parent.is_dir():
+                raise ValueError(
+                    f"layout= {str(layout)!r} is not a file in a directory that is there"
+                )
         circuit = json.loads((d / "circuit.json").read_text())
         mech = json.loads((d / "mechanical.json").read_text())
         uses = [(p["ref"], p["footprint"]) for p in circuit["parts"]]
@@ -524,13 +538,16 @@ class Board:
     def solve(self) -> Solution:
         """Where everything said puts each part: a pose for each part placed, the parts
         nothing places, and what was said that does not hold, with its lines. Nothing
-        on the board moves. See ``pkidl.placement``."""
+        on the board moves. A board with a layout (``from_inputs``) starts from that, and
+        ``Solution.changes`` says what is not where it was. See ``pkidl.placement``."""
         try:
             edge = self.edge()
         except ValueError as e:  # an outline that is not one board: nothing is placed on it
             return Solution({}, (), (Problem((), str(e)),), ())
+        there = self.layout is not None and self.layout.exists()
+        was = layouts.read(self.layout) if self.layout and there else None
         solution = solve(self.circuit, self.library, self.extent, self._statements,
-                         edge=edge, fixed=self.fixed, held=self.held)  # fmt: skip
+                         edge=edge, fixed=self.fixed, held=self.held, layout=was)  # fmt: skip
         return replace(solution, problems=(*solution.problems, *self._unpoured()))
 
     def _unpoured(self) -> list[Problem]:
