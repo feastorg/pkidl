@@ -184,7 +184,12 @@ whole of it is worth, advice and all, and does not change the answer. Copper, mi
 tokens are reported and decide nothing. Fewer than twelve pairs decide nothing either.
 Attempts that were voided are reported by arm, with the reason.
 
-The `free` arm goes first, alone and once (`just bench revisions --arms free`). A revision is
+The `free` arm goes first, alone and once, in a batch of its own
+(`just bench revisions --arms free --batch calibration`). It is to see whether the revisions
+are hard enough, and its attempts are never among the twelve pairs: it may run before the
+library is done, and what is done to the library after it could be shaped by what it showed.
+What that was is written here. The twelve pairs are of another batch, all arms, `free` among
+them, on starting boards built by the one commit the library is frozen at. A revision is
 too easy to tell the arms apart where it passes with nothing `thin`, at most one part in
 `moved` and less than 0.15 of the track disturbed: nothing could then beat it by the margins
 above. Such a revision is made harder before the others run, and all of them run again in a
