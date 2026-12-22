@@ -24,6 +24,13 @@ of that first run narrower than its class is made as wide as its class wherever 
 room for that, and as wide as there is room for where there is not. What is still narrow
 has to be within ``REACH`` of a pin with no room for the whole width: where any is not,
 that run is thrown away.
+
+That is done once in a build for a net. What the run laid from the pin to where there is
+room to spare, its *way in*, is fixed in every later run, and is never among the tracks one
+may move. The rest of the net's track is what the first of them starts from, and may be
+moved: Freerouting 2.5.0 does not take a wide track up again between two pads that leave it
+no room to spare, and with all of the net's track fixed the pins it goes round can be shut
+in. Given the same track both fixed and loose, it did not finish one pass in 50 s.
 """
 
 from __future__ import annotations
@@ -39,7 +46,7 @@ from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 from pkidl.circuit import natural
-from pkidl.dsn import Wire, via_size
+from pkidl.dsn import Via, Wire, via_size
 from pkidl.fill import _copper, _grow, _layers, _net, _pad_shape
 from pkidl.footprint import pad_at
 from pkidl.intent import Rules
@@ -49,6 +56,7 @@ from pkidl.units import Length
 
 HAIR = 0.002  # mm: what a router keeps to over the clearance
 REACH = 2.0  # mm: how far from a pin's copper a track may be narrow for it
+SPARE = 0.1  # mm: the room to spare each side of a track that a router can take up again
 IN = "in"  # the stage of the run that lays the way in to the pins with no room
 _LEAST = 0.001  # mm: a stretch no longer is left as what it is beside
 
@@ -173,32 +181,97 @@ def _segments(wires: Sequence[Wire]) -> list[Segment]:
 class Narrowing:
     """*router*, let narrow a track into the pins that are *tight*, and nowhere else (see
     the module). *items* is the board with its parts placed. ``laid`` is each stretch laid
-    narrower in any run, with the pin it is for."""
+    narrower, with the pin it is for; ``held`` the way in to the pins of each net that has
+    been routed so, and ``rest`` the rest of its track."""
 
     router: Router
     items: list[Node]
     tight: Sequence[Tight]
     laid: list[tuple[str, Segment]] = field(default_factory=list)
+    held: dict[str, list[Wire]] = field(default_factory=dict)
+    rest: dict[str, tuple[list[Wire], list[Via]]] = field(default_factory=dict)
 
     def route(self, job: Job, outdir: Path, name: str, stage: str = "") -> Run:
-        # A net some earlier run laid track on has its way in to its pins already.
         nets = frozenset(
             net for c in job.netclasses[1:] for net in job.members.get(c.name, ())
             if net in {t.net for t in self.tight} and (job.only is None or net in job.only)
             and net not in {w.net for w in job.wires})  # fmt: skip
-        if not nets:
-            return self.router.route(job, outdir, name, stage)
-        alone = job.only is not None and job.only <= nets
-        named = stage if alone else "-".join(filter(None, (stage, IN)))
-        run = self.router.route(replace(job, only=nets, neck_down=True), outdir, name, named)
-        made = self._mended(job, run)
-        if made is not None and alone:
-            return made
-        if made is not None:
-            had = {(v.net, v.at) for v in made.vias}
-            vias = [v for v in job.vias if (v.net, v.at) not in had]
-            job = replace(job, wires=[*made.wires, *job.wires], vias=[*made.vias, *vias])
-        return self.router.route(job, outdir, name, stage)
+        if new := nets - self.held.keys():
+            alone = replace(job, only=new, neck_down=True, loose=((), ()))
+            named = "-".join(filter(None, (stage, IN)))
+            run = self.router.route(alone, outdir, name, named)
+            run = self._mended(alone, run) or Run((), ())
+            for net in new:
+                self._keep(alone, net, run)
+        return self.router.route(self._round(job, nets), outdir, name, stage)
+
+    def _keep(self, job: Job, net: str, run: Run) -> None:
+        """Hold the way in to each tight pin of *net* as *run* has it, as far as where
+        there is room to spare, and set the rest of its track aside for a later run to
+        start from."""
+        wide = next(t.wide.mm for t in self.tight if t.net == net)
+        gap = max(c.clearance for c in job.netclasses)
+        inside = Polygon(job.outline, job.cutouts).buffer(-job.edge_clearance - wide / 2)
+        roomy = {}
+        for layer in ("F.Cu", "B.Cu"):
+            shut = [
+                _grow(shape, off + wide / 2)
+                for shape, off in _others(self.items, net, layer, gap, job.hole_clearance)
+            ]
+            shut += [_grow(Polygon(area), wide / 2) for on, area in job.keepouts if on == layer]
+            # Where the middle of a track can be, less every way narrower than twice SPARE,
+            # and less what only such a way leads out of: the largest piece is the way out.
+            free = inside.difference(unary_union(shut))
+            core = free.buffer(-SPARE)
+            pieces = getattr(core, "geoms", [core])
+            most = max(pieces, key=lambda piece: piece.area)
+            roomy[layer] = most.buffer(SPARE + _LEAST)
+        narrow = {_key(s) for _, s in self.laid}
+        held: list[Segment] = []
+        close: list[Segment] = []
+        spare: list[Segment] = []
+        for s in _segments([w for w in run.wires if w.net == net]):
+            _, layer, a, b, width = s
+            if _key(s) in narrow:
+                held.append(s)
+                continue
+            for p, q, room in _split(LineString([a, b]), Polygon(), roomy[layer]):
+                (spare if room else close).append((net, layer, p, q, width))
+        # From each pin out: what is close by something else is no part of its way in.
+        pins = {t.pin for t in self.tight}
+        ends = {(s[1], end) for s in held for end in s[2:4]}
+        ends |= {(layer, end) for p in _pads(self.items, {net}) if p.pin in pins
+                for _, layer, a, b, _ in close for end in (a, b)
+                if layer in p.layers and p.copper.distance(SPoint(end)) < _LEAST}  # fmt: skip
+        while more := [s for s in close if (s[1], s[2]) in ends or (s[1], s[3]) in ends]:
+            held += more
+            close = [s for s in close if s not in more]
+            ends |= {(s[1], end) for s in more for end in s[2:4]}
+        self.held[net] = [Wire(net, s[1], s[4], [s[2], s[3]]) for s in dict.fromkeys(held)]
+        self.rest[net] = ([Wire(net, s[1], s[4], [s[2], s[3]]) for s in [*spare, *close]],
+                          [v for v in run.vias if v.net == net])  # fmt: skip
+
+    def _round(self, job: Job, nets: frozenset[str]) -> Job:
+        """*job* with what is held of *nets* there, and none of it loose. A net the job
+        has no track on starts from the rest of its own."""
+        held = [w for net in sorted(nets) for w in self.held[net]]
+        if not held:
+            return job
+        there = {(net, layer): unary_union([LineString(w.points) for w in held
+                                            if (w.net, w.layer) == (net, layer)]).buffer(_LEAST)
+                 for net, layer in {(w.net, w.layer) for w in held}}  # fmt: skip
+        loose: list[Wire] = []
+        for w in job.loose[0]:
+            over = there.get((w.net, w.layer))
+            parts = [(a, b) for a, b in zip(w.points, w.points[1:], strict=False)
+                     if over is None or not over.covers(LineString([a, b]))]  # fmt: skip
+            whole = len(parts) == len(w.points) - 1
+            loose += [w] if whole else [replace(w, points=[a, b]) for a, b in parts]
+        vias = list(job.loose[1])
+        for net in sorted(nets - {w.net for w in job.loose[0]}):
+            loose += self.rest[net][0]
+            vias += self.rest[net][1]
+        return replace(job, wires=[*held, *job.wires], loose=(loose, vias))
 
     def _mended(self, job: Job, run: Run) -> Run | None:
         """*run* with each stretch as wide as its class has it wherever there is room, and

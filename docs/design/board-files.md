@@ -821,7 +821,11 @@ a thickness that is not more than nothing is refused.
   room for that, and as wide as there is room for where there is not. One still narrow more
   than 2 mm from the copper of a pin with no room has the run thrown away. A stub drawn
   from the pin and given as fixed copper was tried first: Freerouting did not reliably take
-  a wide track up from the end of one. What is left narrow is a group in KiCad for each pin,
+  a wide track up from the end of one. That run is made once in a build for a net. What it
+  laid from a pin to where there is 0.1 mm to spare each side of the track is fixed in every
+  later run; the rest is what the next run starts from, and may be moved.
+
+  What is left narrow is a group in KiCad for each pin,
   `in to U1.17`, with a rule after the class's that holds it to the width it was laid.
   `Built.tight` and the path's reading say how narrow and how long. Nothing here reckons
   what that stretch warms by: only that it is short, and between a pad and wide copper.
@@ -833,6 +837,14 @@ a thickness that is not more than nothing is refused.
   at the path's own pins, 0.176 mm of the last past its pad. KiCad 10.0.8 has the same four
   errors of both boards, holes with no ring, and with the groups taken out nine more, one
   for each stretch in them (2026-12-22).
+
+  The same board with ground poured on both faces and stitched, the back kept `whole`, is why
+  only the way in is fixed. The run for what was left unmade was given the narrowed nets'
+  track twice, fixed and loose, and did not finish a pass in 50 s. With it once, and all of
+  it fixed, two connections were unmade after every run: one phase's track shut in two pins
+  of the driver. With only the narrow stretches fixed, a phase that was moved was not brought
+  back to its pin. With the way in fixed nothing is unmade, in 2 minutes. That is so with
+  0.1 mm to spare and with 0.2; with 0.05 some were left.
 - **Never narrower than a track.** A net whose current needs no more than
   `rules(track=)` is laid at that, in the Default class, as a net no path goes
   through is.

@@ -25,13 +25,10 @@ Unreleased. History before this file was reconstructed from the git log.
   it, and where not it is placed as before and the label is in `Built.unprinted`. On a board
   with a `layout=` a new label moves what is in its way, and `Solution.changes` says so. A
   board with no labels is placed as it was. (#155)
-- `Built.tight`: each pin a `path` goes to that a track as wide as the path cannot come to,
-  found before the router is run, with both widths: `U1.17 has room for a track 0.496 mm
-  wide at the most, and the path on /M_PHASE_U needs 0.562 mm`. The router tried such a pin
-  to the end and left it unmade, and nothing said why. (#156)
 - A `path`'s track comes to a pin that has no room for its width, by being narrower for the
   last of the way in and nowhere else. Such pins are found before the router is run, their
-  nets are routed first, and each is narrow only where the copper round it leaves no room.
+  nets are routed first, once in a build, and each is narrow only where the copper round
+  it leaves no room.
   `Built.tight` has each with both widths and what was laid: `U1.17 has room for a track
   0.496 mm wide at the most, and the path on /M_PHASE_U needs 0.562 mm: the track is
   0.496 mm wide for the last 0.034 mm in to U1.17, and 0.562 mm from there on`. The reading

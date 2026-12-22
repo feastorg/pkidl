@@ -1,7 +1,7 @@
 """pkidl.reach: how a path's track comes to each pin the path goes to."""
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
@@ -13,7 +13,7 @@ from pkidl.dsn import Wire
 from pkidl.footprint import Placement, place
 from pkidl.intent import rules
 from pkidl.project import NetClass
-from pkidl.reach import tight
+from pkidl.reach import Narrowing, tight
 from pkidl.route import Freerouting, router_command
 from pkidl.routing import Job, Run
 from pkidl.sexpr import Node, find, find_all, parse
@@ -126,7 +126,8 @@ class Scripted:
 
     def route(self, job: Job, outdir: Path, name: str, stage: str = "") -> Run:
         self.asked.append(job)
-        return Run(tuple(job.wires), tuple(job.vias), 0) if job.wires else self.run
+        there = Run((*job.wires, *job.loose[0]), (*job.vias, *job.loose[1]), 0)
+        return there if job.wires else self.run
 
 
 def test_a_build_says_each_pin_its_path_is_too_wide_for_and_nothing_where_all_fit(tmp_path):
@@ -165,6 +166,7 @@ def test_a_track_laid_narrow_further_than_it_has_to_be_is_as_wide_as_there_is_ro
     # The net is laid first and alone, by a run that may narrow.
     assert [(j.only, j.neck_down) for j in router.asked] == [
         (frozenset("A"), True),
+        (frozenset("A"), False),
         (None, False),
     ]
     first, *rest = _laid(board)
@@ -179,6 +181,66 @@ def test_a_track_laid_narrow_further_than_it_has_to_be_is_as_wide_as_there_is_ro
         "past the pad, and 0.562 mm from there on")  # fmt: skip
     assert built.routed is not None
     assert said.way_in() in str(built.routed.paths[0])
+
+
+def _narrowed(tmp_path: Path, router: Scripted) -> tuple[Narrowing, Job]:
+    """What a build has stand before its router, once it has routed the chip's board."""
+    items = [_put(CHIP, "U1", 10, 10, _2="B", _3="A", _4="B"), _put(PAD, "J1", 20, 11.3, _1="A")]
+    job = Job(items, [(0, 0), (30, 0), (30, 20), (0, 20)],
+              [NetClass("Default", 0.2, 0.2), NetClass("wide", 0.2, 0.562)], {"wide": ["A"]},
+              neck_down=False, fan_out=False)  # fmt: skip
+    found = tight(items, {"A": Length(562_000)}, {"A": {"U1.3", "J1.1"}}, RULES, 0.25)
+    narrowing = Narrowing(router, items, found)
+    narrowing.route(job, tmp_path, "b")
+    return narrowing, job
+
+
+NARROW = Wire("A", "F.Cu", 0.3, [(10, 11.3), (12, 11.3)])
+WIDE = Wire("A", "F.Cu", 0.562, [(12, 11.3), (16, 11.3), (20, 11.3)])
+
+
+def test_the_way_in_to_a_pin_is_fixed_and_the_rest_of_the_track_may_be_moved(tmp_path):
+    router = Scripted(Run((NARROW, WIDE), (), 0))
+    _narrowed(tmp_path, router)
+    first, then = router.asked
+    assert (first.only, first.neck_down, first.wires, first.loose) == (
+        frozenset("A"), True, (), ((), ()))  # fmt: skip
+    assert (then.only, then.neck_down) == (None, False)
+    # It is fixed as far as where there is room to spare, which is just out of the pads.
+    fixed = [x for w in then.wires for x, _ in w.points]
+    assert min(fixed) == 10 and OUT - 0.01 < max(fixed) < 11
+    loose = sorted(x for w in then.loose[0] for x, _ in w.points)
+    assert loose[0] == max(fixed) and loose[-1] == 20
+
+
+def test_a_net_is_narrowed_once_and_its_way_in_is_fixed_and_not_loose_in_a_later_run(tmp_path):
+    router = Scripted(Run((NARROW, WIDE), (), 0))
+    narrowing, job = _narrowed(tmp_path, router)
+    laid = router.asked[-1]
+    # All of the run before is loose, as what is left unmade is asked for, with a track that
+    # has come to be one with the way in.
+    end = max(x for w in laid.wires for x, _ in w.points)
+    moved = Wire("A", "F.Cu", 0.562, [(end, 11.3), (15, 14), (20, 11.3)])
+    other = Wire("B", "F.Cu", 0.2, [(10, 10.65), (5, 10.65)])
+    narrowing.route(replace(job, loose=((*laid.wires, moved, other), ())), tmp_path, "b", "open")
+    assert [j.neck_down for j in router.asked] == [True, False, False]
+    again = router.asked[-1]
+    assert again.wires == laid.wires
+    assert list(again.loose[0]) == [moved, other]
+
+
+def test_a_track_may_be_routed_when_there_is_room_to_spare_nowhere(tmp_path):
+    router = Scripted(Run((NARROW, WIDE), (), 0))
+    narrowing, job = _narrowed(tmp_path, router)
+    narrowing.held.clear()
+    job = replace(job, loose=((WIDE,), ()))
+    small = replace(job, outline=[(9.5, 11), (20.5, 11), (20.5, 11.6), (9.5, 11.6)],
+                    edge_clearance=0.0)  # fmt: skip
+    narrowing.route(small, tmp_path, "b")
+    assert {x for w in router.asked[-1].wires for x, _ in w.points} >= {10, 20}
+    assert not router.asked[-1].loose[0]
+    # Nor is the run that lays the way in given what a run before it laid.
+    assert router.asked[-2].neck_down and not router.asked[-2].loose[0]
 
 
 def test_kicad_is_told_to_let_that_stretch_be_narrow_and_nothing_else(tmp_path):
