@@ -228,3 +228,14 @@ def test_board_closed_in_by_what_is_cut_out_round_it_is_not_kept_out_of(tmp_path
 def test_a_board_all_within_the_edges_clearance_is_said_to_be(tmp_path):
     with pytest.raises(ValueError, match="no part of the board is 0.5 mm in from its edge"):
         _told(tmp_path, [(0.0, 0.0), (40.0, 0.0), (40.0, 0.9), (0.0, 0.9)])
+
+
+def test_loose_routes_are_wiring_the_router_may_move(tmp_path):
+    loose = ([Wire("HV", "F.Cu", 3.0, [(12.0, 10.0), (22.0, 10.5)])],
+             [Via("HV", "Via[0-1]_1000:500_um", (15.0, 12.0))])  # fmt: skip
+    text = write_dsn(
+        tmp_path / "b.dsn", FOOTPRINTS, OUTLINE, CLASSES, MEMBERS, loose=loose
+    ).read_text()
+    assert '(wire (path F.Cu 3000 12000 -10000 22000 -10500) (net "HV") (type normal))' in text
+    assert '(via "Via[0-1]_1000:500_um" 15000 -12000 (net "HV") (type normal))' in text
+    assert '(padstack "Via[0-1]_1000:500_um"' in text and "(type protect)" not in text

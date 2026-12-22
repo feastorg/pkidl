@@ -212,6 +212,7 @@ def write_dsn(
     planes: list[tuple[str, str, list[Point]]] | None = None,
     cutouts: Sequence[Sequence[Point]] = (),
     avoid: Mapping[str, float] | None = None,
+    loose: tuple[Sequence[Wire], Sequence[Via]] = ((), ()),
 ) -> Path:
     """Write *path* for routing *footprints* (placed board nodes) inside *outline*.
 
@@ -237,7 +238,8 @@ def write_dsn(
 
     With *only*, just those nets are routed; every pin stays an obstacle. *fixed*
     routes (as ``read_ses`` returns them) are written as protected wiring: the
-    router keeps them and routes around them. *class_clearances* sets the router's
+    router keeps them and routes around them. *loose* ones are wiring it starts from and
+    may move or take up. *class_clearances* sets the router's
     clearance between two classes' nets, in mm, over their own. *areas* are keepouts
     no track or via may enter on their layer: (layer, polygon in board mm). *planes*
     are pours the router may connect through: (net, layer, hole-free polygon in
@@ -315,7 +317,7 @@ def write_dsn(
         padstacks.setdefault(
             name, [f"(circle {layer} {_n(c.via_diameter * 1000)})" for layer in ("F.Cu", "B.Cu")]
         )
-    for v in fixed[1]:  # fixed vias may be sizes no netclass uses
+    for v in [*fixed[1], *loose[1]]:  # these may be sizes no netclass uses
         diameter = via_size(v.padstack)[0]
         padstacks.setdefault(
             v.padstack, [f"(circle {layer} {_n(diameter * 1000)})" for layer in ("F.Cu", "B.Cu")]
@@ -395,14 +397,14 @@ def write_dsn(
             lines.append(f"    (class_class (classes {_q(a)} {_q(b)}) "
                          f"(rule (clearance {_n(clearance * 1000)})))")  # fmt: skip
     lines += ["  )", "  (wiring"]
-    wires, vias = fixed
-    for w in wires:
+    laid = [("protect", *fixed), ("normal", *loose)]
+    for how, w in ((how, w) for how, wires, _ in laid for w in wires):
         pts = " ".join(f"{_n(x * 1000)} {_n(-y * 1000)}" for x, y in w.points)
         lines.append(f"    (wire (path {w.layer} {_n(w.width * 1000)} {pts}) (net {_q(w.net)}) "
-                     "(type protect))")  # fmt: skip
-    for v in vias:
+                     f"(type {how}))")  # fmt: skip
+    for how, v in ((how, v) for how, _, vias in laid for v in vias):
         lines.append(f"    (via {_q(v.padstack)} {_n(v.at[0] * 1000)} {_n(-v.at[1] * 1000)} "
-                     f"(net {_q(v.net)}) (type protect))")  # fmt: skip
+                     f"(net {_q(v.net)}) (type {how}))")  # fmt: skip
     lines += ["  )", ")"]
     path.write_text("\n".join(lines) + "\n")
     return path

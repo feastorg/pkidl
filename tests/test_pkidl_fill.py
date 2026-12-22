@@ -8,6 +8,7 @@ from pkidl.fill import (
     Cut,
     cut_off,
     fills,
+    grounded,
     landings,
     prefill,
     spare,
@@ -960,3 +961,17 @@ def test_how_the_pours_stand_is_the_pads_to_take_off_the_planes_and_one_pad_of_e
     apart, planes, told = standing(alone, OUTLINE, 0.5, wide=0.5)
     assert apart == {"A.1": "GND"} and len(planes) == 1
     assert "(zone_connect 0)" in dumps(told[0])
+
+
+def test_a_router_is_told_of_a_nets_pour_on_one_face():
+    def pour(net: str, layer: str, w: float) -> tuple[str, str, list[tuple[float, float]]]:
+        return net, layer, [(0.0, 0.0), (w, 0.0), (w, 10.0), (0.0, 10.0)]
+
+    front, back, more = pour("GND", "F.Cu", 5), pour("GND", "B.Cu", 4), pour("GND", "B.Cu", 3)
+    other = pour("VS", "F.Cu", 1)
+    # The face with the most copper, in all its pieces; a net with one face keeps it.
+    assert grounded([front, back, other], {}) == [front, other]
+    assert grounded([front, back, more, other], {}) == [back, more, other]
+    assert grounded([pour("GND", "F.Cu", 4), back], {}) == [back]
+    # Or the one that is kept whole.
+    assert grounded([front, back, more], {"GND": "F.Cu"}) == [front]

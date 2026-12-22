@@ -672,6 +672,16 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Fixed
 
+- A net poured on both faces is no longer left cut off by its own router run, and then
+  carried by tracks. The router is told of the pour on one face, the one kept whole or the
+  one with more copper, and takes each pad to it, where it was told of both and took pads
+  as joined that it went on to cut off. The benchmark's motor board, poured on both faces
+  and stitched, is routed in one stage with nothing unconnected. A run that joins what was
+  cut off is told of the stitching vias. (#46)
+- A board whose pour left pads cut off is not given up for one that leaves more
+  connections unmade: `Routed.again` says which of the two it is. (#46)
+- A connection left unmade with a layer kept for its pour is routed from where the run
+  ended, with leave to move its tracks, where it was routed round them. (#46)
 - `pkidl.silk` keeps text off a pad's copper where the drill is offset from it, and off a
   hole with no copper. (#70)
 - `pkidl.stitch.stitch_points()` keeps off a pad where its copper is, by its shape, and off

@@ -439,7 +439,8 @@ class Mending(InTurn):
 
     def refill(self, wires, vias, off):
         self.stood.append((tuple(wires), tuple(vias), tuple(off)))
-        return self.stands.pop(0)
+        stood = self.stands.pop(0)
+        return stood if len(stood) == 4 else (*stood, [])
 
 
 APART = Cut("GND", ("C5.2",))  # no pour reaches it
@@ -954,15 +955,15 @@ def test_the_board_with_every_layer_open_stands_only_where_it_leaves_fewer_unmad
 
 
 def test_only_what_an_avoided_layer_leaves_unmade_is_routed_with_it_open(tmp_path):
-    one, both = Run((A_ROUTE,), (A_VIA,), 1), Run((A_ROUTE, GND_ROUTE), (A_VIA,), 0)
+    one, both = Run((A_ROUTE, AUTHORED), (A_VIA, STITCH), 1), Run((A_ROUTE, GND_ROUTE), (A_VIA,), 0)
     router = Scripted(poured=one, **{"poured-open": both})
     asked = job(avoid={"B.Cu": AVOID[0]}, wires=[AUTHORED], vias=[STITCH])
     assert Sparing(router).route(asked, tmp_path, "b", "poured") == both
     (_, first), (stage, more) = router.asked
     assert first == asked and stage == "poured-open" and more.avoid == {}
-    # Round what the first run laid and what was there before it.
-    assert more.wires == [A_ROUTE, AUTHORED] and more.vias == [A_VIA, STITCH]
-    assert replace(more, avoid=asked.avoid, wires=asked.wires, vias=asked.vias) == asked
+    # From what the first run laid, which it may move, and round what was there before.
+    assert more.loose == ([A_ROUTE], [A_VIA])
+    assert replace(more, avoid=asked.avoid, loose=asked.loose) == asked
 
 
 @pytest.mark.parametrize(("unmade", "avoid", "stages"), [
@@ -986,3 +987,50 @@ def test_a_layer_costs_less_where_connections_are_unmade_at_the_first_cost(tmp_p
     assert [(stage, dict(j.avoid)) for stage, j in router.asked] == [
         ("poured", {"B.Cu": AVOID[0]}), ("poured-open", {}), ("poured-eased", {"B.Cu": AVOID[1]}),
     ]  # fmt: skip
+
+
+def test_a_join_is_told_of_the_stitches_and_hands_none_of_them_back(tmp_path):
+    first, stitch = Run((A_ROUTE,), (), 0), Via("GND", VIA, (30.0, 20.0))
+    join = Run((JOINING,), (DOWN, stitch), 0)
+    router = Mending([first, join], [[APART], []],
+                     [({"C5.2": "GND"}, [GND_LAND], FOOTPRINTS, [stitch])])  # fmt: skip
+    whole = job(ONE_CLASS, planes=[GND_POUR], avoid={"B.Cu": 9.0})
+    routed = poured(router, whole, tmp_path, "b", router.cut, router.refill)
+    assert list(router.asked[-1][1].vias) == [stitch]
+    assert routed.vias == (DOWN,) and "1 via join" in routed.joined[0]
+    # Its tracks are of the pours' own nets: no layer is dearer to it.
+    assert router.asked[-1][1].avoid == {}
+
+
+@pytest.mark.parametrize(("unmade", "kept"), [(0, False), (1, False), (2, True)])
+def test_a_board_whose_pour_left_a_pad_cut_off_stands_where_the_next_is_worse(
+    tmp_path, unmade, kept
+):
+    first, join = Run((A_ROUTE,), (), 0), Run((), (), 1)
+    again = Run((A_ROUTE, GND_ROUTE), (), unmade)
+    router = Mending([first, join, again], [[APART], []],
+                     [({"C5.2": "GND"}, [GND_LAND], FOOTPRINTS)])  # fmt: skip
+    whole = job(ONE_CLASS, planes=[GND_POUR])
+    routed = poured(router, whole, tmp_path, "b", router.cut, router.refill)
+    assert routed.unmade == min(unmade, 1)
+    if kept:
+        assert routed.wires == (A_ROUTE,) and routed.left == (APART,)
+        assert [stage for stage, _ in routed.runs] == ["poured-join", "", "poured"]
+        assert routed.again == (
+            "routed again with its cut pours' nets carried by tracks: 2 connections unmade, "
+            "and no fewer than the 1 it left before"
+        )
+    else:
+        assert routed.wires == (A_ROUTE, GND_ROUTE) and routed.again == ""
+
+
+def test_what_a_join_did_mend_is_kept_where_the_board_with_no_pour_is_worse(tmp_path):
+    other = Cut("GND", ("R9.1",))
+    first, join = Run((A_ROUTE,), (), 0), Run((JOINING,), (), 1)
+    router = Mending([first, join, Run((), (), 5)], [[APART, other], [other], []],
+                     [({"C5.2": "GND", "R9.1": "GND"}, [GND_LAND], FOOTPRINTS)])  # fmt: skip
+    whole = job(ONE_CLASS, planes=[GND_POUR])
+    routed = poured(router, whole, tmp_path, "b", router.cut, router.refill)
+    assert routed.wires == (JOINING, A_ROUTE) and routed.left == (other,)
+    assert routed.unmade == 1 and routed.unjoined == (OFF_C5,)
+    assert "join some of what was cut off" in routed.joined[0].replace("joins", "join")

@@ -1155,8 +1155,9 @@ def test_a_connection_left_unmade_opens_the_layer_kept_for_a_pour(board, tmp_pat
     built = board.build(tmp_path / "out", router=router)
     # Each run for what is left is with the layer open, and the last of the whole board.
     stages = [stage for stage, *_ in router.asked]
-    assert stages[:3] == ["poured", "poured-open", "poured-eased"]
-    assert "" in stages and stages[-1] == "all-open-poured"
+    assert stages == [
+        "poured", "poured-open", "poured-eased", "poured-eased-open", "all-open-poured",
+    ]  # fmt: skip
     assert [bool(job.avoid) for _, job, *_ in router.asked[:3]] == [True, False, True]
     assert router.asked[-1][1].avoid == {}
     assert built.routed is not None and built.routed.unmade == 0
@@ -1698,13 +1699,14 @@ def test_a_pour_does_not_fill_under_something_fixed_on_the_face_kept_clear(sunk,
         over = {layer: False for layer in ("F.Cu", "B.Cu")}
         for _, layer, piece in fills(items, outline, 0.5):
             over[layer] = over[layer] or piece.contains(At(120, 64))
-        # And the pour the router is told of is the same.
+        # And the pour the router is told of is the same, of the two faces the one with more
+        # copper: the back, where nothing is kept clear and the two are alike.
         told = {layer: False for layer in ("F.Cu", "B.Cu")}
         for _, layer, plane in router.asked[0][1].planes:
             xs, ys = [x for x, _ in plane], [y for _, y in plane]
             told[layer] = told[layer] or (min(xs) < 114 and max(xs) > 126
                                           and min(ys) < 62 and max(ys) > 70)  # fmt: skip
-        assert all(told.values())
+        assert told == {"F.Cu": False, "B.Cu": True}
         return over
 
     assert filled(False) == {"F.Cu": True, "B.Cu": True}

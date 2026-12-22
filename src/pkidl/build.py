@@ -74,8 +74,8 @@ from typing import TYPE_CHECKING
 from shapely.geometry import LinearRing, LineString, Point, Polygon
 
 from pkidl import layout
-from pkidl.dsn import Via, Wire
-from pkidl.fill import Cut, Plane, cut_off, prefill, spare, standing, starved, unjoin
+from pkidl.dsn import Via, Wire, via_padstack
+from pkidl.fill import Cut, Plane, cut_off, grounded, prefill, spare, standing, starved, unjoin
 from pkidl.footprint import Placement, place
 from pkidl.intent import Fixed, Label, Pour, Route, Rules, Stitch, canonical
 from pkidl.intent import Path as Said
@@ -442,17 +442,26 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 return [*found, *starved(tried.items, *fill_as)] if written else found
 
             def refill(wires: Sequence[Wire], vias: Sequence[Via], off: Sequence[str]
-                       ) -> tuple[dict[str, str], list[Plane], list[Node]]:  # fmt: skip
+                       ) -> tuple[dict[str, str], list[Plane], list[Node], list[Via]]:  # fmt: skip
                 """How the pours stand with these laid and the pads *off* taken off
                 them, by pkidl's model, which steers the router as ``prefill`` does and
                 judges nothing (``pkidl.fill.standing``): the pads cut off that the
                 pour joins to nothing; the pours as they fill with those off as well,
                 where a track of the board's widest class can end in them and less
                 each piece that joins only pads cut off; and the footprints, with the
-                pads cut off together that one track joins on no net but for one."""
+                pads cut off together that one track joins on no net but for one; and the
+                vias that stitch the pours."""
                 wide = max(c.track_width for c in classes)
-                apart, planes, items = standing(laid(wires, vias, off).items, *fill_as, wide=wide)
-                return apart, planes, [item for item in items if item[0] == "footprint"]
+                tried = laid(wires, vias, off)
+                apart, planes, items = standing(tried.items, *fill_as, wide=wide)
+                copper = (tuple(wires), tuple(vias), tuple(off))
+                sewn_in = next(done for what, done in known if what == copper)
+                holes = [
+                    Via(s.net, via_padstack(of.via_diameter, of.via_drill), at)
+                    for s in sewn_in for of in [via.get(s.net, classes[0])] for at in s.vias
+                ]  # fmt: skip
+                footprints = [item for item in items if item[0] == "footprint"]
+                return apart, planes, footprints, holes
 
             job = Job(
                 footprints=[item for item in built.items if item[0] == "footprint"],
@@ -469,7 +478,7 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 # Each pour as it fills round the parts before there is a track, sized
                 # as it is built: a net with a pour is joined through it where the
                 # routed board shows it still is.
-                planes=prefill(unrouted, *fill_as),
+                planes=grounded(prefill(unrouted, *fill_as), {s.net.name: s.layer for s in whole}),
                 avoid={s.layer: AVOID[0] for s in whole},
             )
             router = Sparing(router or Freerouting())
@@ -480,6 +489,8 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
 
             def made(router: Router, job: Job) -> Routed:
                 now = poured(router, job, outdir, name, cut, refill)
+                if job.avoid:  # the paths go first where the layer is open, if they must
+                    return now
                 return path_first(router, job, outdir, name, ends, cut, refill, now)
 
             routed = opened(router, job, made, made(router, job))

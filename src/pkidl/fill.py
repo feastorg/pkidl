@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import copy
 import math
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 
 from shapely import affinity
@@ -307,6 +307,21 @@ def prefill(
     slits."""
     return [(net, layer, [(round(x, 4), round(y, 4)) for x, y in _slit(piece)])
             for net, layer, piece in fills(items, outline, edge, clearances)]  # fmt: skip
+
+
+def grounded(planes: Collection[Plane], whole: Mapping[str, str]) -> list[Plane]:
+    """*planes* with each net's on one face: the layer *whole* has for the net, or else the
+    one with the most copper, and of two alike the back. A router told of a pour counts
+    each pad over it as joined and lays tracks across it, so with a pour on both faces the
+    pads among the parts are left to one their own tracks cut to pieces; told of the other
+    alone, it takes each of those to it by a via."""
+    area: dict[tuple[str, str], float] = {}
+    for net, layer, ring in planes:
+        area[net, layer] = area.get((net, layer), 0.0) + Polygon(ring).buffer(0).area
+    on = dict(whole)
+    for net, layer in sorted(area, key=lambda of: (-round(area[of], 3), of[1])):
+        on.setdefault(net, layer)
+    return [p for p in planes if p[1] == on[p[0]] or (p[0], on[p[0]]) not in area]
 
 
 def landings(

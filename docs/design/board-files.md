@@ -1242,7 +1242,19 @@ track for the net would not mend what was found (a net with no pour, a first run
 left connections unmade, a relief that is only starved), nothing laid for the join is
 kept, no pad is taken off, and the board is routed again with that net carried by
 tracks and its pour beside them, as a board was before. `Routed.cut` has what each
-check found, in order, so what a join did not mend is there twice.
+check found, in order, so what a join did not mend is there twice. Which of the two is
+the board is by what each leaves unmade: where the one with the net on tracks leaves
+more than the first had pads cut off, the first stands, with what a join did mend, and
+`Routed.again` says so.
+
+**A pour on both faces** is told to the router on one: the face kept whole, or else the
+one with more copper (`pkidl.fill.grounded`). Told of both, it takes each surface-mounted
+pad of the net as joined where it lies and then cuts the pour round it to pieces. On the
+benchmark's motor board (30 parts, 2026-12-22) that left 9 ground pads cut off on a run
+that said it had made everything, and a join asked for 14 connections: those 9, and 5
+between pieces of pour that the stitching vias joined, of which it was not told. Told of
+the back alone the router takes each pad down by a via and nothing is cut off. A join is
+told of both faces, as they then fill, and of the stitches.
 
 The board routed again is asked the same question. Each check asks KiCad afresh, so
 one can be KiCad's and the next the model's, and `Routed.judge` names who answered
@@ -1262,11 +1274,15 @@ layer costs the router 12 times its length (`pkidl.routing.AVOID`), so it goes r
 the other face, and where it must cross it does so in a short hop. An unmade connection is
 worse than a cut pour, so where a run leaves some unmade (`pkidl.routing.Sparing`):
 
-1. those alone are routed with the layer open, round what the run laid;
-2. the run is made again at 3 times the length, and what it leaves is asked for alone too;
-3. where the board as it ends still has connections unmade, all of it is routed with the
-   layer open, and that is the board where it leaves fewer (`pkidl.routing.opened`), which
-   `Routed.again` says.
+1. the router starts again from what it laid, with the layer open, and may move any of it
+   (`Job.loose`);
+2. the run is made again at 3 times the length, and what that leaves is asked for so too;
+3. where that still has connections unmade, the whole board is routed from nothing with
+   the layer open, and that is the board where it leaves fewer (`pkidl.routing.opened`),
+   which `Routed.again` says.
+
+A run that joins what a pour left cut off is not held off any layer: its tracks are of the
+pour's own net.
 
 `Built.whole` has, for each such pour, the share of it that is copper by pkidl's model and
 the track each other net has on the layer, whatever laid it. Copies of the six corpus board
@@ -1278,15 +1294,16 @@ files that pour the back, as they are and with `whole=True` (2026-12-22, checked
 | ESP-12E breakout | 0, 0 | 69.5, 22.4 | 52%, 72% | 1, 6 | 142, 135 | 6, 7 |
 | Bus clock | 0, 0 | 599.5, 31.8 | 77%, 90% | 2, 8 | 1110, 1267 | 42, 68 |
 | Bench supply | 0, 0 | 636.4, 143.2 | 75%, 83% | 3, 24 | 1236, 1491 | 39, 44 |
-| BB-PWR-8009 | 0, 0 | 18.7, 18.7 | 59%, 59% | 6, 6 | 54, 54 | 6, 110 |
-| Mk2 power switch | 0, 0 | 167.4, 167.4 | 57%, 57% | 11, 11 | 378, 378 | 515, 1190 |
+| BB-PWR-8009 | 0, 0 | 18.7, 18.7 | 59%, 59% | 6, 6 | 54, 54 | 6, 58 |
+| Mk2 power switch | 0, 0 | 167.4, 167.4 | 57%, 57% | 11, 11 | 378, 378 | 515, 1014 |
 | Fan controller | 0, 0 | 216.5, 30.9 | 80%, 86% | 42, 40 | 864, 850 | 44, 46 |
 
 The BB-PWR-8009 and the Mk2 were not made whole with the back held at either cost: each is
-the board it was, and takes longer to come to. The Mk2's row is of a run whose first cost
-was 30 and not 12; at 12 its first run leaves 6 connections unmade. What I tried beside it, on the ESP-12E breakout: the
-layer closed outright leaves 9 connections unmade; Freerouting's optimiser and other via
-costs change nothing worth having. The cost is not one the boards rise or fall by in order
+the board it was, and takes longer to come to. What I tried beside it, on the ESP-12E
+breakout: the layer closed outright leaves 9 connections unmade; Freerouting's optimiser
+and other via costs change nothing worth having. On the motor board: Freerouting stops
+after 10 passes with no gain, which is no setting of 2.5.0, and a limit of 8 or 14 on the
+passes of the first run leaves twice the track on the back (196 and 163 mm, for 83). The cost is not one the boards rise or fall by in order
 (the bench supply is made whole at 12 and at 2, and not at 5, 8 or 30), so 12 is the best
 of eight tried across them and no law. Freerouting 2.5.0 has to be told of the
 cost before the planes: after one it reads neither the cost nor the nets, routes nothing

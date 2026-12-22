@@ -101,6 +101,7 @@ class Freerouting:
             planes=[(net, layer, list(poly)) for net, layer, poly in job.planes],
             cutouts=job.cutouts,
             avoid=dict(job.avoid),
+            loose=job.loose,
         )
         log = outdir / f"freerouting{suffix}.log"
         ses = freerouting(dsn, outdir / f"{name}{suffix}.ses", passes=self.passes, log=log,
