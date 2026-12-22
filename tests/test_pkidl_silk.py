@@ -7,7 +7,7 @@ from shapely.geometry import Polygon
 from pkidl.board import Board
 from pkidl.footprint import board_xy
 from pkidl.sexpr import Node, find, find_all, parse
-from pkidl.silk import nearest_clear_spot, place_references, text_box
+from pkidl.silk import Printed, nearest_clear_spot, place_labels, place_references, text_box
 
 PART = """(footprint "R" (at {x} {y}) (layer "F.Cu")
   (property "Reference" "{ref}" (at 0 0) (layer "F.SilkS")
@@ -156,3 +156,135 @@ def test_reference_keeps_inside_an_outline_that_is_not_a_box():
     fp = parse(PART.format(x=20, y=15.5, ref="R1"))
     assert place_references([fp], notched) == {}
     assert _ref_box(fp)[1] >= 15.5 + 0.6
+
+
+def _header(at: str, pins: int = 4, ref: str = "J1", rows: int = 1, pitch: float = 2.54,
+            face: str = "F") -> Node:  # fmt: skip
+    """A pin header with its pins along x, numbered as a two-row header's are."""
+    pads = "".join(
+        f'(pad "{i * rows + j + 1}" thru_hole circle (at {i * pitch} {j * pitch}) '
+        f'(size {pitch * 0.6} {pitch * 0.6}) (drill {pitch * 0.4}) (layers "*.Cu" "*.Mask"))'
+        for i in range(pins) for j in range(rows))  # fmt: skip
+    far = f"{pitch * (pins - 0.5)} {pitch * (rows - 0.5)}"
+    return parse(f'(footprint "H" (layer "{face}.Cu") (at {at}) (property "Reference" "{ref}" '
+                 f'(at 0 0) (layer "{face}.SilkS")) (fp_rect (start -{pitch / 2} -{pitch / 2}) '
+                 f'(end {far}) (layer "{face}.SilkS")) {pads})')  # fmt: skip
+
+
+def _labels(items, wanted, outline=OUTLINE) -> dict[str, Printed]:
+    """The labels as placed, by their text: every one of them has a place."""
+    placed, missed = place_labels(items, wanted, outline)
+    assert missed == []
+    return {p.text: p for p in placed}
+
+
+FOUR = {"1": "5V", "2": "GND", "3": "SDA", "4": "SCL"}
+
+
+def test_the_labels_of_a_header_line_up_each_by_its_own_pin():
+    found = _labels([_header("10 5")], {"J1": FOUR})
+    assert [found[t].at[0] for t in FOUR.values()] == [10, 12.54, 15.08, 17.62]
+    assert len({(p.at[1], p.angle, p.size, p.justify) for p in found.values()}) == 1
+    assert found["5V"].at[1] > 5 + 1.27  # below, toward the middle of the board
+    assert found["5V"].size == 1.0  # turned: GND at 1 mm is wider than the pitch
+    # Down the board they are level, beside their pins.
+    found = _labels([_header("10 5 -90")], {"J1": FOUR})
+    assert [found[t].at[1] for t in FOUR.values()] == [5, 7.54, 10.08, 12.62]
+    assert {(p.angle, p.justify, p.at[0] > 11.27) for p in found.values()} == {(0, "left", True)}
+
+
+def test_short_labels_are_level_over_their_pins():
+    found = _labels([_header("10 5")], {"J1": {"1": "5V", "2": "RX"}})
+    assert {p.angle for p in found.values()} == {0}
+
+
+def test_labels_go_on_the_side_with_room_and_all_on_that_side():
+    wall = _neighbour("14 10", '(fp_rect (start -1 -3) (end 1 3) (layer "F.Fab"))')
+    found = _labels([_header("10 5"), wall], {"J1": FOUR})
+    assert all(p.at[1] < 5 - 1.27 for p in found.values())
+
+
+def test_the_labels_of_two_rows_are_outside_each_its_own():
+    texts = {"1": "A1", "2": "B1", "3": "A2", "4": "B2"}
+    found = _labels([_header("10 15", 2, rows=2)], {"J1": texts})
+    assert found["A1"].at[1] == found["A2"].at[1] < 15 < found["B1"].at[1] == found["B2"].at[1]
+    # At the edge of the board both rows are inside, the far row's beyond the near one's.
+    found = _labels([_header("10 2", 2, rows=2)], {"J1": texts})
+    assert 2 + 2.54 < found["B1"].at[1] < found["A1"].at[1] == found["A2"].at[1]
+    # With no label of its own the near row's pin is not passed: it would read as its own.
+    placed, missed = place_labels([_header("10 2", 2, rows=2)], {"J1": {"1": "A1"}}, OUTLINE)
+    assert (placed, missed) == ([], [("J1", "1")])
+
+
+def test_labels_shrink_to_a_fine_pitch_and_no_smaller_than_can_be_printed():
+    assert {p.size for p in _labels([_header("10 5", pitch=1.27)], {"J1": FOUR}).values()} == {1.0}
+    assert {p.size for p in _labels([_header("10 5", pitch=1)], {"J1": FOUR}).values()} == {0.8}
+    # Closer than that they are no smaller, and every other one is on the other side.
+    found = _labels([_header("10 5", pitch=0.5)], {"J1": FOUR})
+    assert {p.size for p in found.values()} == {0.8}
+    assert found["5V"].at[1] == found["SDA"].at[1] != found["GND"].at[1] == found["SCL"].at[1]
+
+
+def test_a_label_with_no_clear_place_is_said_and_the_rest_still_line_up():
+    # A part 0.5 mm off on each side of pin 2.
+    walls = [_neighbour(f"12.54 {y}", '(fp_rect (start -1 -1) (end 1 1) (layer "F.Fab"))')
+             for y in (2.6, 7.4)]  # fmt: skip
+    placed, missed = place_labels([_header("10 5"), *walls], {"J1": FOUR}, OUTLINE)
+    assert missed == [("J1", "2")]
+    assert [p.text for p in placed] == ["5V", "SDA", "SCL"] and len({p.at[1] for p in placed}) == 1
+
+
+def test_a_label_is_off_a_vias_hole():
+    board = Board()
+    board.via((10, 7.5), 0.6, 0.3, "")
+    (label,) = _labels([_header("10 5"), *board.items], {"J1": {"1": "5V"}}).values()
+    x0, y0, x1, y1 = label.box
+    assert x1 < 9.85 or x0 > 10.15 or y1 < 7.35 or y0 > 7.65
+
+
+def test_a_parts_label_is_by_it_and_nearer_to_it_than_to_another():
+    led = parse(PART.format(x=20, y=15, ref="D1"))
+    label = _labels([led], {"D1": {"": "PWR"}})["PWR"]
+    assert label.at[0] == 20 and 15 - 3 < label.at[1] < 15 - 1
+    other = _neighbour("20 12", '(fp_rect (start -3 -1) (end 3 1) (layer "F.Fab"))')
+    label = _labels([led, other], {"D1": {"": "PWR"}})["PWR"]
+    assert label.at[1] > 15 + 1
+    # With vias along that side too, the clear place left is above, and by the other.
+    board = Board()
+    for x in range(14, 27):
+        for y in (13.7, 16.5, 17.5, 18.5, 19.5, 20.5):
+            board.via((x, y), 0.3, 0.1, "", tented=False)
+    for y in range(13, 17):
+        for x in (13, 14, 15, 16, 17, 23, 24, 25, 26, 27):
+            board.via((x, y), 0.3, 0.1, "", tented=False)
+    far, near = (_neighbour(f"20 {y}", '(fp_rect (start -9 -1) (end 9 1) (layer "F.Fab"))')
+                 for y in (10, 10.75))  # fmt: skip
+    assert _labels([led, far, *board.items], {"D1": {"": "PWR"}})["PWR"].at[1] < 13
+    placed, missed = place_labels([led, near, *board.items], {"D1": {"": "PWR"}}, OUTLINE)
+    assert (placed, missed) == ([], [("D1", "")])
+
+
+def test_labels_on_the_back_are_on_the_back_and_clear_of_what_is_there():
+    pad = '(pad "1" smd rect (at 0 0) (size 9 2) (layers "B.Cu"))'
+    items = [_header("10 5", face="B"), _neighbour("14 8", pad, "B")]
+    found = _labels(items, {"J1": FOUR})
+    assert {p.layer for p in found.values()} == {"B.SilkS"}
+    assert all(p.box[3] < 5 - 1.27 for p in found.values())
+    # Down the board, a label right of its pins as the front shows them ends at them as
+    # the back is read.
+    found = _labels([_header("10 5 -90", face="B")], {"J1": FOUR})
+    assert {p.justify for p in found.values()} == {"right"}
+    assert all(11.27 < p.at[0] < 12 and p.box[0] > 11.27 for p in found.values())
+
+
+def test_references_keep_off_labels():
+    """A label is on the board as a text that starts at its pin, and is kept off as one."""
+    items = [_header("10 5 -90")]
+    board = Board()
+    labels = _labels(items, {"J1": FOUR}).values()
+    for p in labels:
+        board.text(p.text, p.at, layer=p.layer, size=p.size, angle=p.angle, justify=p.justify)
+    spot = nearest_clear_spot(board.items, "R1", (13, 12.62), OUTLINE)
+    assert spot is not None
+    x0, y0, x1, y1 = text_box("R1", spot, 1.0, 0.15, 0)
+    assert all(x1 < b[0] or x0 > b[2] or y1 < b[1] or y0 > b[3] for b in (p.box for p in labels))

@@ -37,11 +37,12 @@ paths laid first and alone, and the branches of their nets no wider than any oth
 path are in a group named for the width (``0.562 mm path``), and the rules file holds
 KiCad to the width of the group. A track drawn again by hand is in no group.
 
-Last, each part's reference goes where it can be read: off pads, holes, other text,
-other parts and the board's edge (``pkidl.silk``). One with no such place is on the
-fabrication layer and not printed, and the result says so (``Built.unprinted``). A
-footprint with no reference of its own, a mounting hole's ``REF**``, is not printed
-either, and is not said. Nothing else moves for it.
+Last, each ``label`` is printed by its pin or its part, and then each part's reference
+goes where it can be read: off pads, holes, other text, other parts and the board's edge
+(``pkidl.silk``). A label with no such place is not printed, a reference with none is on
+the fabrication layer, and the result says each (``Built.unprinted``). A footprint with no
+reference of its own, a mounting hole's ``REF**``, is not printed either, and is not
+said. Nothing else moves for them.
 
 A router is given the board's outline as it is drawn and each cut-out in it, as the
 placement keeps parts to them and a pour fills to them.
@@ -60,7 +61,7 @@ from shapely.geometry import LinearRing, LineString, Point, Polygon
 from pkidl.dsn import Via, Wire
 from pkidl.fill import Cut, Plane, cut_off, prefill, spare, standing, starved, unjoin
 from pkidl.footprint import Placement, place
-from pkidl.intent import Fixed, Route, Rules, canonical
+from pkidl.intent import Fixed, Label, Route, Rules, canonical
 from pkidl.intent import Path as Said
 from pkidl.kicad import kicad_command, unconnected
 from pkidl.paths import carried, measured, widths
@@ -69,7 +70,7 @@ from pkidl.project import DruRule, NetClass, width_rules, write_project, write_r
 from pkidl.route import Freerouting
 from pkidl.routing import Job, Routed, Router, lay, path_first, poured, relieved
 from pkidl.sexpr import Node, Sym, find, num
-from pkidl.silk import place_references, reference
+from pkidl.silk import STROKE, place_labels, place_references, reference
 from pkidl.units import Length
 
 if TYPE_CHECKING:
@@ -211,9 +212,9 @@ def _grouped(board: Board, wide: Mapping[str, float]) -> set[str]:
     return set(groups)
 
 
-def _print(built: Board) -> tuple[str, ...]:
-    """Put the references of *built*'s parts where they can be read, and say each that
-    is not printed."""
+def _print(built: Board, labels: Sequence[Label]) -> tuple[str, ...]:
+    """Print *labels* on *built*, put the references of its parts where they can be read,
+    and say each that is not printed."""
     # A hole's footprint is the board file's own, which stays as it was.
     built.items = [copy.deepcopy(item) if item[0] == "footprint" else item
                    for item in built.items]  # fmt: skip
@@ -224,9 +225,26 @@ def _print(built: Board) -> tuple[str, ...]:
                 on[1] = str(on[1]).replace(".SilkS", ".Fab")
     outline = built.edge() or built.extent
     assert outline is not None  # a board with no outline has no solution
+    texts: dict[str, dict[str, str]] = {}
+    said: dict[tuple[str, str], Label] = {}
+    for label in labels:
+        for number, text in ([("", label.text)] if label.text is not None else
+                             [(pin.number, text) for pin, text in label.pins]):  # fmt: skip
+            texts.setdefault(label.part.ref, {})[number] = text
+            said.setdefault((label.part.ref, number), label)
+    printed, missed = place_labels(built.items, texts, outline)
+    for p in printed:
+        built.text(p.text, p.at, layer=p.layer, size=p.size, thickness=STROKE, angle=p.angle,
+                   justify=p.justify)  # fmt: skip
+    without = []
+    for ref, number in missed:
+        by = f"{ref}.{number}" if number else ref
+        at = f" ({source})" if (source := said[ref, number].source) else ""
+        without.append(f'{by}\'s label "{texts[ref][number]}"{at} has no clear place by it on '
+                       "the silkscreen: it is not printed")  # fmt: skip
     moved = place_references(built.items, outline, legible=True)
-    return tuple(f"{ref}'s reference has no clear place on the silkscreen: it is on {layer}, "
-                 "and not printed" for ref, layer in moved.items())  # fmt: skip
+    return (*without, *(f"{ref}'s reference has no clear place on the silkscreen: it is on "
+                        f"{layer}, and not printed" for ref, layer in moved.items()))  # fmt: skip
 
 
 def build(board: Board, outdir: Path, name: str, router: Router | None = None) -> Built:
@@ -434,5 +452,5 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 for wide in why if wide in grouped], WRITTEN)  # fmt: skip
         elif _ours(dru):
             dru.unlink()
-    unprinted = _print(built)
+    unprinted = _print(built, [s for s in canonical(said) if isinstance(s, Label)])
     return Built(built.write(outdir / f"{name}.kicad_pcb"), project, solution, routed, unprinted)

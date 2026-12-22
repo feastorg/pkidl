@@ -15,6 +15,15 @@ Unreleased. History before this file was reconstructed from the git log.
   the place of `inset=`. A distance that puts a pad too near the edge, or off the board, is
   a problem that says the most it can be, and so is an overhang with neither `outward=` nor
   `facing=` to say which side is out. A part with nothing said is reported as before. (#34)
+- `board.label(header.pin(1), "5V")` and `board.label(led, "PWR")` print a text on the
+  board by a pin or a part, wherever it is placed. A connector's pins are labelled
+  together with `board.label(header, {1: "5V", 2: "GND"})`, and `board.label(header)`
+  has each pin by its net's name. The labels of a line of pins are in a line on one side
+  of it, each by its own pin, off pads, holes, other text, other parts and the edge.
+  They are 1 mm high, or down to 0.8 mm where that is what fits, and are placed before
+  the references. One with no clear place is not printed and is in `Built.unprinted`.
+  `pkidl.label` makes the statement (`pkidl.intent.Label`) without a board, and
+  `Board.text` takes `justify=`. (#151)
 - `Built.unprinted`: each text a build found no clear place for on the silkscreen, as a
   sentence. `scripts/corpus.py build` prints them. (#26)
 - `Board.via(..., tented=)`: whether solder mask covers a via, on both faces (`True`),

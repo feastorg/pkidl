@@ -1405,6 +1405,38 @@ the assembly drawing still has it, and is not printed; `Built.unprinted` says so
 mounting hole's `REF**` names nothing and is not printed. It is done after the board is
 routed, and moves no copper, part or via.
 
+**As built, labels:** `label` is a statement about what is printed by a pin or a part.
+
+```python
+board.label(header, {1: "5V", 2: "GND", 3: "SDA", 4: "SCL"})
+board.label(header.pin(1), "5V")  # the same, a pin at a time
+board.label(header)               # each pin by its net's name
+board.label(led, "PWR")
+```
+
+It is said of the part and not of a place, so it moves with the part. Two texts for one
+pin are a conflict with both lines. With no text it is the net's name as it is when that
+is said, the last of it where the net is on a sheet (`/power/5V` is `5V`); a net KiCad
+named itself, `Net-(P1-Pad2)`, is refused, and wants a text or `name_nets`.
+
+A line of pins has its labels in one line on one side of it, beyond the part's body: the
+side nearest the pins that has room for all of them, toward the middle of the board where
+both do. They are level where the pitch lets them be, and otherwise turned to read
+upwards. A header of two rows has each row on its own side, or by the board's edge both
+on the other, the far row's beyond the near one's. No label is past another pin that has
+none, whose it would seem, nor past another part. Where one line does not fit, as many as
+do are in one and the rest in another. A part's label is by the middle of a side of it,
+and nearer to it than to any other part.
+
+A label is 1 mm high with a 0.15 mm line, what JLCPCB asks for at the least, and 0.9 or
+0.8 mm where that fits more of a part's pins or fits them in one line: 0.8 mm is the
+least PCBWay prints legibly (both from their capability pages, 2026-12-22). There is no
+option for it. Labels are placed after routing, off the holes of vias, and before the
+references.
+
+Not done: a label under a part that stands over the board on a socket, where the space
+beside its pins is, is not offered, and is said to have no place.
+
 The T0 board file above is `corpus/t0/esp12-breakout_ESP12Breakout/board.py`, and a
 test holds the two to the same text. Built, refilled and checked by KiCad 10.0.6, then
 scored (`scripts/corpus.py build`, `kicad-cli pcb drc --refill-zones --save-board

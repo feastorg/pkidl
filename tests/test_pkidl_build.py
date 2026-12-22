@@ -6,6 +6,7 @@ in ``test_pkidl_route.py``.
 """
 
 import json
+import math
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -17,9 +18,9 @@ from pkidl import Board, Edge, mm
 from pkidl.build import BuildError, Built
 from pkidl.dsn import Via, Wire
 from pkidl.fill import Cut
-from pkidl.footprint import footprint_path, pad_xy
+from pkidl.footprint import board_xy, footprint_path, pad_xy
 from pkidl.importer import circuit, footprints, mechanical
-from pkidl.intent import Route, Rules, route, rules
+from pkidl.intent import Label, Route, Rules, route, rules
 from pkidl.kicad import KicadError
 from pkidl.project import NetClass
 from pkidl.routing import Job, Run
@@ -1808,6 +1809,22 @@ def test_a_build_moves_each_reference_off_the_pads(board, tmp_path):
         assert at is not None and at[1:3] != ["0", "0"]
 
 
+def test_a_build_puts_no_reference_under_another_part(board, tmp_path):
+    def at(name: str) -> tuple[float, float]:
+        parts = find_all(parse(board.build(tmp_path / name).board.read_text()), "footprint")
+        r1 = next(fp for fp in parts if _ref(fp) == "R1")
+        text = next(p for p in find_all(r1, "property") if p[1] == "Reference")
+        where = find(text, "at")
+        assert where is not None
+        return board_xy(r1, float(where[1]), float(where[2]))
+
+    x, y = at("one")
+    board.footprint(parse(f'(footprint "Case" (layer "F.Cu") (at {x} {y}) '
+                          '(property "Reference" "X1" (at 0 0) (layer "F.Fab")) (fp_rect '
+                          '(start -0.5 -0.5) (end 0.5 0.5) (layer "F.Fab")))'))  # fmt: skip
+    assert math.dist(at("two"), (x, y)) > 1
+
+
 def test_a_reference_with_no_clear_place_is_on_the_fabrication_layer_and_said(board, tmp_path):
     # Vias with their mask open, all over: nowhere is there room for a text.
     for x in range(101, 140):
@@ -1834,3 +1851,54 @@ def test_a_build_leaves_the_boards_own_holes_as_they_were(board, tmp_path):
     first = board.build(tmp_path / "one").board.read_bytes()
     assert dumps(board.sexpr()) == before
     assert board.build(tmp_path / "two").board.read_bytes() == first
+
+
+def _texts(built: Built) -> dict[str, Node]:
+    return {str(t[1]): t for t in find_all(parse(built.board.read_text()), "gr_text")}
+
+
+def test_labels_are_printed_where_their_parts_are_and_before_the_references(
+    board, inputs, tmp_path
+):
+    p1 = board["P1"]
+    board.label(p1, {1: "SIG", 2: "BIAS"})
+    board.label(p1.pin(3))
+    board.label(board["R1"], "PULL")
+    built = board.build(tmp_path / "out")
+    texts = _texts(built)
+    assert list(texts) == ["SIG", "BIAS", "GND", "PULL"] and built.unprinted == ()
+    placed = {_ref(fp): fp for fp in find_all(parse(built.board.read_text()), "footprint")}
+    pins = [pad_xy(placed["P1"], n) for n in "123"]
+    run = 0 if pins[0][1] == pins[1][1] else 1
+    at = [[float(v) for v in (find(texts[t], "at") or [])[1:3]] for t in ("SIG", "BIAS", "GND")]
+    assert [a[run] for a in at] == pytest.approx([p[run] for p in pins])
+    assert len({a[1 - run] for a in at}) == 1
+    # The same said the other way about, by hand, is the same board.
+    other = Board.from_inputs(inputs)
+    other.annotate(other["U1"], antenna=((6 * mm, -4 * mm), (9 * mm, -1 * mm)))
+    other.label(other["R1"], "PULL")
+    other.label(other["P1"], {3: "GND", 2: "BIAS"})
+    other.label(other["P1"].pin(1), "SIG")
+    other.add(*(s for s in board.statements() if not isinstance(s, Label)))
+    assert (
+        other.build(tmp_path / "other", "breakout").board.read_bytes() == built.board.read_bytes()
+    )
+
+
+def test_a_label_with_no_clear_place_is_not_printed_and_is_said(board, tmp_path):
+    for x in range(101, 140):
+        for y in range(51, 80):
+            board.via((x, y), 0.8, 0.4, "GND", tented=False)
+    board.label(board["P1"].pin(1), "SIG")
+    at = _line_no() - 1
+    built = board.build(tmp_path / "out")
+    assert built.unprinted[0] == (f'P1.1\'s label "SIG" ({HERE}:{at}) has no clear place by it '
+                                  "on the silkscreen: it is not printed")  # fmt: skip
+    assert _texts(built) == {}
+
+
+def test_a_pin_labelled_two_ways_is_not_built(board, tmp_path):
+    board.label(board["P1"].pin(1), "SIG")
+    board.label(board["P1"], {1: "IN"})
+    with pytest.raises(BuildError, match="P1: label of pin 1 is SIG"):
+        board.build(tmp_path)

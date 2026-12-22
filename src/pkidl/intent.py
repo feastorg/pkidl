@@ -28,6 +28,9 @@ board, stop by stop, and how much of it. It places nothing. The tracks of each n
 goes through are as wide as its current needs, and the copper between each two stops
 is measured on the board that is routed.
 
+``label(header.pin(1), "5V")`` prints a text on the board by a pin, or by a part, wherever
+it is placed.
+
 ``rules(track=0.25 * mm, clearance=0.2 * mm)`` and ``route()`` are about the board, not
 a part: the widths its copper is held to, and that it is routed when it is built.
 ``rules(rise=20 * degC)`` is how much a track may warm with the current it carries.
@@ -39,8 +42,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, fields
 from enum import Enum
 from fractions import Fraction
@@ -587,6 +591,50 @@ class Apart(Statement):
     def data(self) -> dict[str, Any]:
         return {"apart": [p.ref for p in self.parts], "from": _thing(self.thing),
                 "distance": self.distance.nm}  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Label(Statement):
+    """What is printed on the board by a part, or by pins of it. Made with ``label``."""
+
+    part: Part
+    text: str | None = None
+    pins: tuple[tuple[Pin, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        for text in (*([] if self.text is None else [self.text]), *(t for _, t in self.pins)):
+            if not isinstance(text, str) or not text.strip() or "\n" in text:
+                raise ValueError(f"label({self.part}): {text!r} is not a line of text to print")
+        object.__setattr__(self, "pins", tuple(sorted(self.pins, key=lambda p: _by_pin(p[0]))))
+
+    def __str__(self) -> str:
+        if self.text is not None:
+            return f"label({self.part}, {_shown(self.text)})"
+        if len(self.pins) == 1:
+            return f"label({self.pins[0][0]}, {_shown(self.pins[0][1])})"
+        pins = ", ".join(f"{pin.number}: {_shown(text)}" for pin, text in self.pins)
+        return f"label({self.part}, {{{pins}}})"
+
+    def mentions(self) -> tuple[Part, ...]:
+        return (self.part,)
+
+    def claims(self) -> dict[tuple[str, str], object]:
+        ref = self.part.ref
+        said: dict[tuple[str, str], object] = {
+            (ref, f"label of pin {pin.number}"): text for pin, text in self.pins
+        }
+        return said if self.text is None else {(ref, "label"): self.text}
+
+    def data(self) -> dict[str, Any]:
+        if self.text is not None:
+            return {"label": self.part.ref, "text": self.text}
+        return {"label": self.part.ref, "pins": {pin.number: text for pin, text in self.pins}}
+
+    def check(self, circuit: Circuit) -> None:
+        for pin, _ in self.pins or [(None, "")]:
+            part = circuit.part(self.part.ref)
+            if pin is not None:
+                part.pin(pin.number)
 
 
 @dataclass(frozen=True)
@@ -1173,6 +1221,55 @@ def apart(parts: Part | Iterable[Part], thing: Fixed, distance: Length | str) ->
     the one held."""
     return Apart((parts,) if isinstance(parts, Part) else tuple(parts), thing,
                  length(distance), source=_written_at())  # fmt: skip
+
+
+def label(what: Part | Pin, text: str | Mapping[int | str, str] | None = None) -> Label:
+    """Say what is printed on the board by a pin, ``label(header.pin(1), "5V")``, or by a
+    part, ``label(led, "PWR")``. A part's pins are labelled together by their numbers,
+    or their names where the board file named them: ``label(header, {1: "5V", 2: "GND"})``.
+    With no text, a pin, or each pin of a part that is on a net, has its net's name:
+    ``label(header)``. Of a net on a sheet, ``/power/5V``, that is the last of it, ``5V``.
+
+    The label is on the part's face of the board by what it labels, wherever that is
+    placed: off pads, holes, other text, other parts and the board's edge. The labels
+    of a line of pins are in a line on one side of it, each by its own pin. It is 1 mm
+    high, or as little as 0.8 mm where that is what fits. Labels get their places before
+    the parts' references do, and one with no clear place is not printed and is in the
+    build's result (``Built.unprinted``)."""
+    source = _written_at()
+    if not isinstance(what, Part | Pin):
+        raise TypeError("label() takes a pin or a part, such as header.pin(1), not "
+                        f"{what!r}")  # fmt: skip
+    if text is None:
+        pins = [p for p in _pins(what) if p.net is not None
+                and not p.net.name.startswith("unconnected-(")]  # fmt: skip
+        if not pins:
+            raise ValueError(f"label({what}) has no net to name it by: say what it is to read")
+        return Label(_part_of(what), pins=tuple((p, _net_name(p)) for p in pins), source=source)
+    if isinstance(text, Mapping):
+        if isinstance(what, Pin):
+            raise TypeError(f"label({what}) is of one pin: give it one text")
+        if not text:
+            raise ValueError(f"label({what}) names no pins")
+        said: dict[Pin, str] = {}
+        for number, words in text.items():
+            if said.setdefault(pin := what.pin(number), words) != words:
+                raise ValueError(f"label({what}): pin {pin.number} is given two texts, "
+                                 f"{said[pin]!r} and {words!r}")  # fmt: skip
+        return Label(what, pins=tuple(said.items()), source=source)
+    if isinstance(what, Pin):
+        return Label(what.part, pins=((what, text),), source=source)
+    return Label(what, text, source=source)
+
+
+def _net_name(pin: Pin) -> str:
+    """The name of a pin's net as a person would print it by the pin."""
+    name = str(pin.net)
+    # What KiCad and Eagle call a net that nobody named.
+    if re.match(r"Net-\(|N-\d+$|N\$\d+$", name):
+        raise ValueError(f"label(): {pin} is on {name}, which is no name to print: say what "
+                         f"{pin} is to read, or name the net with name_nets first")  # fmt: skip
+    return name.rpartition("/")[2] or name
 
 
 def path(*stops: Part | Pin | Net | str | Iterable[Part | Pin], current: Current) -> Path:

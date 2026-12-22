@@ -467,6 +467,15 @@ class Board:
         self.add(statement)
         return statement
 
+    def label(
+        self, what: Part | Pin, text: str | Mapping[int | str, str] | None = None
+    ) -> intent.Label:
+        """Say what is printed on the board by a pin or a part, and get the statement
+        back. See ``pkidl.label``."""
+        statement = intent.label(what, text)
+        self.add(statement)
+        return statement
+
     def path(
         self, *stops: Part | Pin | Net | str | Iterable[Part | Pin], current: Current
     ) -> intent.Path:
@@ -783,14 +792,19 @@ class Board:
         size: float = 1.0,
         thickness: float = 0.15,
         angle: float = 0.0,
+        justify: str = "",
     ) -> None:
+        """A text with its middle at *at*, or the end of it *justify* names, ``"left"`` or
+        ``"right"`` as it is read."""
         pos = _xy(at, "at")
         if angle:
             pos.append(num(angle))
         effects: Node = [Sym("effects"), [Sym("font"), [Sym("size"), num(size), num(size)],
                                           [Sym("thickness"), num(thickness)]]]  # fmt: skip
-        if layer.startswith("B."):
-            effects.append([Sym("justify"), Sym("mirror")])  # read from the back
+        # On the back it is read from the back.
+        how = [Sym(j) for j in (justify, "mirror" if layer.startswith("B.") else "") if j]
+        if how:
+            effects.append([Sym("justify"), *how])
         self.items.append(
             [Sym("gr_text"), text, pos, [Sym("layer"), layer],
              [Sym("uuid"), self._uuid("text", text, layer)], effects]
