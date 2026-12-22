@@ -25,10 +25,10 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 
 from pkidl import A, Board
-from pkidl.edge import shape
+from pkidl.edge import _arc, shape
 from pkidl.footprint import Placement, footprint_path, pad_at, pads, place
 from pkidl.importer import _pad_form, circuit, footprints, mechanical
 from pkidl.intent import Path as Way
@@ -216,16 +216,21 @@ def power(task: str, board: Node) -> list[dict]:
             for m in found for r in m.stretches]  # fmt: skip
 
 
+def _line(item: Node) -> LineString:
+    """The middle line of a track, straight or an arc."""
+    points = []
+    for key in ("start", "mid", "end"):
+        if (at := find(item, key)) is not None:
+            points.append((float(at[1]), float(at[2])))
+    return LineString(_arc(*points) if len(points) == 3 else points)
+
+
 def numbers(board: Node, report: dict) -> dict:
     """What is counted of any board, and fails nothing."""
-    track = 0.0
-    for s in find_all(board, "segment"):
-        a, e = find(s, "start"), find(s, "end")
-        assert a is not None and e is not None
-        track += math.dist((float(a[1]), float(a[2])), (float(e[1]), float(e[2])))
+    tracks = [_line(item) for item in (*find_all(board, "segment"), *find_all(board, "arc"))]
     pours = regions(board)
     return {
-        "track_mm": round(track, 1),
+        "track_mm": round(sum(line.length for line in tracks), 1),
         "vias": len(find_all(board, "via")),
         "poured_nets": sorted(pours),
         "split_pours": sorted(net for net, r in pours.items() if r.count > 1),

@@ -154,6 +154,16 @@ def test_the_copper_of_each_current_is_measured(task, monkeypatch):
     assert all(not r["neck_mm"] for r in bench.power(task, bare))
 
 
+def test_an_arc_of_track_is_as_long_as_it_goes():
+    def length(items: str) -> float:
+        return bench.numbers(parse(f"(kicad_pcb {items})"), CLEAN)["track_mm"]
+
+    line = '(segment (start 0 0) (end 30 40) (width 0.2) (layer "F.Cu") (net "GND"))'
+    half = '(arc (start 0 0) (mid 20 20) (end 40 0) (width 0.2) (layer "F.Cu") (net "GND"))'
+    assert length(line) == 50
+    assert length(line + half) == pytest.approx(50 + 62.8, abs=0.11)
+
+
 def test_the_guides_board_file_says_what_the_library_takes(tmp_path):
     guide = (ROOT / "bench" / "pkidl-guide.md").read_text()
     said = re.search(r"```python\n(.*?)```", guide, re.S)
