@@ -18,7 +18,7 @@ score.
 | Tools | KiCad 10.0.6, `pcbnew`, Python with numpy and shapely, Freerouting 2.5.0 | the same | the same |
 | Advice | no | `advice.md`: how a board is laid out well | the same |
 | pkidl | no | no | the library, `pkidl-guide.md`, and `prompt-pkidl.md` |
-| In a revision | the finished board's KiCad files | the same | the same, and the `board.py` that built them |
+| In a revision | the finished board's KiCad files, and those of the same board updated | the same | the same, and the `board.py` and `layout.json` that built them |
 
 Each arm has what the one before it has and one thing more. `pkidl` against `advice` is what
 the language does. Without `advice`, a gain could be that of the advice in the guide. The
@@ -40,10 +40,15 @@ working from that arm and none from the others, who may write a script of their 
 |---|---|---|---|
 | `usb-parallel` | `pcb-usb-ft245r-parallel-adapter` | 23 | signals, a USB pair, 500 mA |
 | `motor-driver` | `bldc-gimbal-1d` | 30 | 1.5 A in, three phases, a part cooled by its pad |
+| `usb-serial-card` | `NRC2016_usb_sio` | 26 | mostly signals, through-hole, a 40-pin bus |
+| `solar-charger` | `OpenMPPT` | 42 | 8 A, which no track carries: 5.65 mm of copper |
 
-No pkidl board file had been written for either. The currents are this benchmark's own,
-and the brief gives them to every agent. A board pkidl cannot express yet, one of four
-layers, is a failure of pkidl's and not a board to leave out. The pilot has none.
+No pkidl board file had been written for any of them. `docs/design/board-files.md` has a
+sketch of one for OpenMPPT from the start of the project, which was never built. The
+currents are this benchmark's own, and the brief gives them to every agent, with the width
+each needs. A board pkidl cannot express yet, one of four layers, is a failure of pkidl's
+and not a board to leave out. There is none of those yet. All four are under the MIT
+licence.
 
 ## The revisions
 
@@ -53,30 +58,39 @@ A revision is a finished board that has to change, by three kinds of change at o
 |---|---|---|---|
 | `usb-parallel-revised` | P1, a type A plug, is a micro USB socket | U2 is added, ESD protection, with C6 | the left edge comes in 4 mm, and P1 with it |
 | `motor-driver-revised` | P2, a pin header, is a screw terminal | C5 is a 100 µF can, and C12 is added | the right edge comes in 4 mm, and two mounting holes with it |
+| `usb-serial-card-revised` | CON1, two pins to a cable, is a micro USB socket at the other edge | Y1 is a crystal on the surface, longer and lower | the top edge comes in 2 mm |
+| `solar-charger-revised` | J101, a screw terminal, is a 4-pin header with two signals more | C117, a can, and C118 are added to the input | the right edge comes in 4 mm, and J101 with it |
 
 In `usb-parallel-revised` a current goes up as well, from 500 mA to 1.5 A. The first needs
 less than the narrowest track the rules allow, 0.2 mm, and the second 0.31 mm.
 
-The arms start from one layout: what `revisions/<task>/board.py` builds from the board's
-old inputs, its pours filled by KiCad. It is built once and kept for every attempt, and has
-to pass the gates of the board it is of. Every arm gets its KiCad files, and the `pkidl`
-arm that `board.py` too. All get the new circuit, outline and footprints, and the same
-changes in words. The others have no less of the design than KiCad's files hold. That the
-source says more than they do is what is being tried.
+**What each arm starts from.** `revisions/<task>/board.py` lays out the board from its old
+inputs, KiCad fills its pours, and it has to pass the gates of the board it is of. It is
+built once for a batch. Every arm is given that board as `before.kicad_pcb`, and as
+`start.kicad_pcb` the same board as KiCad's update from a changed circuit leaves it: what
+did not change in place, tracks too, a part that changed at the place of the old one, the new
+parts beside the board, and the new outline. That is what an engineer has in front of them,
+and nobody has to turn JSON into footprints to begin. The rules the build wrote go with both.
+All get the new circuit, outline and footprints as data, and the same changes in words. The
+`pkidl` arm has `board.py` as well, and the `layout.json` beside it where there is one, the
+library's own record of where the parts were. The others have no less of the design than
+KiCad's files hold. That the source says more than they do is what is being tried.
 
-So that `board.py` has to be in the language, or every arm would make the same change by
-hand: it says `route()`, draws no track by coordinates, and puts at most one part in five at
-a point, each with its reason beside it. A test holds it to that and to the counts kept with
-the revision in `tasks.toml`.
+**`board.py` has to be in the language**, or every arm would make the same change by hand: it
+says `route()`, draws no track by coordinates, and puts at most one part in five at a point,
+each with its reason beside it. A test holds it to that and to the counts kept with the
+revision in `tasks.toml`. All four are written before any arm is run, the calibration
+included, and `run.py` runs nothing until they are there. If one cannot be written in
+relations, that is a finding, it is recorded here, and the board is not changed for another.
 
 A revision is said in `tasks.toml` as what it changes, and its inputs are made from that.
 The changes, and the values of the parts in them, are this benchmark's own and no author's.
-Four footprints are new to their board, each from a corpus board under the MIT licence:
+The footprints that are new to a board are each from a corpus board under the MIT licence:
 
 | Footprint | From |
 |---|---|
-| `USB_Micro-B` | `UProgrammer-Hardware` |
-| `SOT-23-6` | `a123-battery-integration` |
+| `USB_Micro-B`, `Crystal_HC49-SD_SMD` | `UProgrammer-Hardware` |
+| `SOT-23-6`, `Pin_Header_Straight_1x04` | `a123-battery-integration` |
 | `TerminalBlock_Pheonix_MPT-2.54mm_2pol`, `CP_Elec_6.3x7.7` | `OpenMPPT` |
 
 ## The score
@@ -89,14 +103,17 @@ board with nothing placed has are let be. A revision is held to its new inputs, 
 let be is counted on its new parts laid apart, not on the board it started from.
 
 **2. Measures**, which fail nothing: the neck of each current the brief states and the
-width it needs, and in `thin` the ones that have less, track length, vias, split pours, warnings, tokens. The neck is measured
-by pkidl's own code, on every board alike.
+width it needs, and in `thin` the ones that have less, track length, vias, split pours,
+warnings, tokens. The neck is the least copper there is to cut to part the two ends, through
+tracks, pours and vias, a via by the length round its hole. It is measured by pkidl's own
+code, on every board alike. What a current needs is by 1 oz copper that may be 20 °C over the
+board, and every arm is told so, with the widths.
 
 Of a revision, `score.json` has in `disturbed` what is otherwise than on the board it
 started from:
 
 - `moved`: each part that moved, turned or changed face, and how far. The parts the changes
-  name and the holes are left out. A part that had to make room is counted, for both arms.
+  name and the holes are left out. A part that had to make room is counted, for every arm.
 - `track` and `vias`: the share of the copper that is not what it was, and the same for each
   net. It is what went and what is new, over all there was and is: 0 is untouched, 1 is all
   drawn again. A track is the same where its line, layer and width are. Pours are not
@@ -110,20 +127,20 @@ Of the `pkidl` arm, `board.py` is run again, in the container that scores, with 
 
 - `language`: how many of its parts it puts at a point, how many tracks, vias and zones it
   draws by coordinates, and in `says` each kind of statement it makes, with what is said in
-  it: `place.near`, `row`, `route`. The board it builds is read and not its text
+  it: `place.near`, `row`, `stitch`, `label`, `route`, and `layout` where it starts from the
+  layout of its last build. The board it builds is read and not its text
   (`points.py`), so a pour that is a statement is no zone drawn. Where it builds none, it
   says why it was not counted.
 - `rebuilt`: whether what it builds is the board that was handed in, by its parts, tracks,
-  vias and zones. The prompt asks for that.
+  vias and zones. The prompt asks for that. It is built in a copy of the attempt's
+  directory, so from the `layout.json` its last build left.
 
 **3. Judgement.** I am shown the boards of a task as A, B and C and put them in the order I
 would send them to fabrication, before the key or the results are opened. Two may be level.
-A model judges the same views against the
-reference (`judge.md`) by PCB Gym's weights. Where it and I disagree, it is the judge that
-is in question.
-
-A revision has no reference. The model sees the board it started from in its place, and the
-changes.
+Of a revision I am shown the board before it and the changes as well. A model judges the
+same views against the reference, or for a revision against the board before it
+(`judge.md`), by PCB Gym's weights. Where it and I disagree, it is the judge that is in
+question.
 
 The references are for judging against, and do not pass the gates: they were drawn to
 other rules (`usb-parallel`'s has clearances of 0.175 mm).
@@ -131,31 +148,47 @@ other rules (`usb-parallel`'s has clearances of 0.175 mm).
 ## What counts as better
 
 Written on 2026-12-22, before any revision was run. It is of revisions alone, by three
-attempts at each of the two by each arm (`just bench revisions --runs 3`): six pairs of
+trials of each of the four by each arm (`just bench revisions --runs 3`): twelve pairs of
 `pkidl` with `advice`. A pair goes to one arm by the first of these that tells its boards
 apart, and is a tie where none does:
 
-1. One passes the gates with nothing `thin`, and the other does not.
-2. I put one before the other, not knowing whose it is.
-3. One has fewer parts in `moved`.
+1. **It works.** One passes the gates with nothing `thin`, and the other does not.
+2. **It leaves alone what was right.** One has at least two fewer parts in `moved`. Where they
+   are within one, one has a share of `track` disturbed that is lower by 0.15 or more.
+3. **It is the better board.** I put one before the other, not knowing whose it is.
+
+The margins are there so that a pair is not decided by next to nothing. One part more can be
+one part that made room on one side of a change and not on the other, and two is the least
+that is more than that. A router lays a net another way for no reason that matters: two
+nets of average length are 0.04 to 0.11 of the track of the four references, and 0.15 is more
+than two. How much two runs of one arm differ is not known yet, so both are my judgement.
 
 A pair the `pkidl` arm wins is a tie all the same where its `board.py` puts half its parts
 or more at a point, draws half the board's tracks or more by coordinates, does not build the
 board that was handed in, or could not be counted: that is a win for Python and not for the
 language.
 
-- **Better**: pkidl wins at least five pairs and loses none.
-- **Worse**: it loses at least five and wins none.
+- **Better**: pkidl wins at least ten of the twelve. A tie is not a win.
+- **Worse**: `advice` wins at least ten of the twelve.
 - **The same**: anything else, whatever the averages look like.
+
+It is a strict rule and a blunt one. Two arms that are equal, each pair a coin's throw, come
+out as better 1.9 % of the time. An arm that truly wins 80 % of its pairs comes out as better
+only 56 % of the time, so "the same" does not show that there is no difference. Both figures
+take the pairs to be independent, and they are not quite: three trials on one board are not
+three boards. The result is given by board too, and one that comes from a single board is
+said to.
 
 `pkidl` with `free` is counted in the same way and reported beside it: it says what the
 whole of it is worth, advice and all, and does not change the answer. Copper, minutes and
-tokens are reported and decide nothing. Fewer than six pairs decide nothing either.
+tokens are reported and decide nothing. Fewer than twelve pairs decide nothing either.
+Attempts that were voided are reported by arm, with the reason.
 
-The `free` arm goes first, alone and once (`just bench revisions --arms free`). If it passes
-both with nothing `thin` and next to nothing in `moved`, the revisions are too easy to tell
-the arms apart, and are made harder before the others run. Its attempts then do not count.
-If the rule turns out wrong, a new one is for the next attempts and not for these.
+The `free` arm goes first, alone and once (`just bench revisions --arms free`). A revision is
+too easy to tell the arms apart where it passes with nothing `thin`, at most one part in
+`moved` and less than 0.15 of the track disturbed: nothing could then beat it by the margins
+above. Such a revision is made harder before the others run, and all of them run again in a
+new batch. If the rule turns out wrong, a new one is for the next attempts and not for these.
 
 ## What it does not show
 
@@ -181,7 +214,7 @@ Anywhere else, or where that breaks, set `CLAUDE_CODE_OAUTH_TOKEN` to it. It has
 for Linux on x86-64.
 
 It runs on the plan and on nothing that is billed. It does not start where an API key is
-set, nor an attempt where 90% of a window of the plan is used, and it stops an attempt as
+set, nor an attempt where 98% of a window of the plan is used, and it stops an attempt as
 soon as Claude Code says that it has gone on to extra usage. That last is a net, and can
 come late: Claude Code says it once or twice in an attempt. The account's own setting is the
 wall. Where extra usage is on, the benchmark says so and stops, unless it is run with
@@ -190,16 +223,28 @@ wall. Where extra usage is on, the benchmark says so and stops, unless it is run
 The one command (`run.py`) builds the containers, tries each thing in them an attempt needs
 (and that the internet is out of reach), runs the attempts one at a time with nobody to
 answer them, scores each board and renders the boards of each task. What is done is not done
-again: stopped, or out of usage, it carries on when it is run again. An attempt that was cut
-short is kept and not counted. One that ended is never run again: where it could not be
-scored, it is scored the next time.
+again: stopped, or out of usage, it carries on when it is run again. An attempt that ended is
+never run again: where it could not be scored, it is scored the next time.
 
-`results.jsonl` has a row for each attempt that was scored: when, the commit (with a `+`
-where the tree was not it), what ran, its place in the order, its time and tokens, its
-score. Everything else is in `build/bench/`,
-which is not tracked: what each agent wrote, its transcript, its `score.json`, the renders
-with their key beside them, and `log.txt`. The board a revision starts from is kept there
-too: after a change to its `board.py`, move `build/bench/` away.
+**What does not count.** An attempt that the plan's limit, the API, the network or the
+container cut short is kept, voided and run again: `usage`, `service`, `container`, or
+`stopped` where the benchmark was. One whose agent ended in an error of its own is not: it
+counts, as a board that fails. Claude Code's events tell the two apart, as far as they go:
+an agent that ended its own process counts as its own error, and one that was killed for
+want of memory is taken for the same. Each run ends by saying, for each arm, how many
+counted, how many did not and why.
+
+**Batches.** All the attempts of a batch are made from the same things. Each has a
+fingerprint of the files it was handed, prompt and layout among them, of its container and
+of the model and its limits. Where what is there now would give another, it says so and
+stops. `just bench revisions --batch 2` starts another, and leaves the first as it is. The
+pkidl container has the library in it, so a change to pkidl is a new batch.
+
+`results.jsonl` has a row for each attempt: when, the commit (with a `+` where the tree was
+not it), the batch, what ran, its place in the order, its time and tokens, and its score, or
+`void` and why. Everything else is in `build/bench/<batch>/`, which is not tracked: what each
+agent wrote, its transcript, its `score.json`, the renders with their key beside them, and
+`log.txt`.
 
 ## The pilot, 2026-12-22
 
