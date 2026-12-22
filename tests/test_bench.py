@@ -410,8 +410,11 @@ def test_the_rules_a_build_wrote_are_handed_over_without_its_name(tmp_path, monk
 def test_every_arm_is_told_what_width_a_current_is_held_to(task):
     said = bench._held_to(task)
     for w in bench.TASKS[task]["power"]:
-        assert f"mm for {w['amps']:g} A" in said
+        assert f" for {w['amps']:g} A" in said
+    least = bench.TASKS[task]["rules"]["track"]
+    assert all(float(mm) > least for mm in re.findall(r"([\d.]+) mm", said))
     assert bench._held_to("usb-parallel-revised") == "0.31 mm for 1.5 A"
+    assert bench._held_to("usb-parallel") == "any track the rules allow for 0.5 A"
     for head in ("prompt.md", "prompt-revision.md"):
         assert "{widths}" in (ROOT / "bench" / head).read_text()
 

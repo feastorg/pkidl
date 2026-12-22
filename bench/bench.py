@@ -216,8 +216,13 @@ def build(task: str, out: Path) -> None:
 
 def _held_to(task: str) -> str:
     """The width of copper each current of the task needs, in words."""
-    amps = sorted({w["amps"] for w in TASKS[task]["power"]})
-    return ", ".join(f"{needed(a * A, RISE, OUNCE).mm:.2f} mm for {a:g} A" for a in amps)
+    said = []
+    for amps in sorted({w["amps"] for w in TASKS[task]["power"]}):
+        width = needed(amps * A, RISE, OUNCE).mm
+        enough = width <= TASKS[task]["rules"]["track"]
+        said.append(("any track the rules allow" if enough else f"{width:.2f} mm")
+                    + f" for {amps:g} A")  # fmt: skip
+    return ", ".join(said)
 
 
 def prepare(task: str, arm: str, out: Path, layout: Path | None = None) -> None:
