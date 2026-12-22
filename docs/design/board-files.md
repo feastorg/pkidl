@@ -1397,6 +1397,14 @@ nothing is written. A router that leaves connections unmade does not stop the bu
 its number is in the result, and KiCad's DRC judges the board. The `Board` is not
 changed by building it, so it can be built again.
 
+**As built, the silkscreen:** the last thing a build does is put each part's reference
+where it can be read (`pkidl.silk`): above, below or beside the part, off pads, holes,
+other text, the bodies of other parts and the board's edge, at the size its footprint
+gives it and then at 0.8 mm. It is no nearer to another part than to its own. One with no such place is on the fabrication layer, where
+the assembly drawing still has it, and is not printed; `Built.unprinted` says so. A
+mounting hole's `REF**` names nothing and is not printed. It is done after the board is
+routed, and moves no copper, part or via.
+
 The T0 board file above is `corpus/t0/esp12-breakout_ESP12Breakout/board.py`, and a
 test holds the two to the same text. Built, refilled and checked by KiCad 10.0.6, then
 scored (`scripts/corpus.py build`, `kicad-cli pcb drc --refill-zones --save-board
@@ -1446,7 +1454,7 @@ scorecard says how much of a pour is left.
 Open after this:
 
 - **Reference text is where the footprint has it**, which on this board is over pads:
-  the 13 warnings. `pkidl.silk` moves references clear, and the build does not call it.
+  the 13 warnings. (Since #26 a build moves them clear, "As built, the silkscreen".)
 - **The pour is not a statement.** `board.pour("GND", layer=)` draws a zone when it is
   called, as `Board.pour` always has, and has no line of its own. (Since #19 it is one,
   with its line, and is still drawn when it is called.) A build does tell

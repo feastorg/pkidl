@@ -1,8 +1,12 @@
 """pkidl places silkscreen text clear of pads, other silk and the board edge."""
 
+import copy
+
+from shapely.geometry import Polygon
+
 from pkidl.board import Board
 from pkidl.footprint import board_xy
-from pkidl.sexpr import find, find_all, parse
+from pkidl.sexpr import Node, find, find_all, parse
 from pkidl.silk import nearest_clear_spot, place_references, text_box
 
 PART = """(footprint "R" (at {x} {y}) (layer "F.Cu")
@@ -75,3 +79,80 @@ def test_text_keeps_off_a_via_whose_mask_is_open_on_its_face():
         assert at is not None
         x0, y0, x1, y1 = text_box("AB", at, 1.0, 0.15, 0)
         assert x1 <= 19 or x0 >= 21 or y1 <= 14 or y0 >= 16
+
+
+def _neighbour(at: str, inside: str, face: str = "F") -> Node:
+    return parse(f'(footprint "N" (layer "{face}.Cu") (at {at}) (property "Reference" "N1" '
+                 f'(at 0 0) (layer "{face}.Fab")) {inside})')  # fmt: skip
+
+
+def test_reference_keeps_off_another_parts_body():
+    """A text under a part is hidden once the part is on the board."""
+    fp = parse(PART.format(x=20, y=15, ref="R1"))
+    body = '(fp_rect (start -6 -4) (end 6 4) (layer "{}.Fab"))'
+    assert (
+        place_references([fp, _neighbour("20 9.5", body.format("F"))], OUTLINE, legible=True) == {}
+    )
+    assert _ref_box(fp)[1] >= 15 + 0.6  # below: above is the neighbour
+    # On the other face it hides nothing.
+    fp = parse(PART.format(x=20, y=15, ref="R1"))
+    place_references([fp, _neighbour("20 9.5", body.format("B"), "B")], OUTLINE, legible=True)
+    assert _ref_box(fp)[3] <= 15 - 0.6
+
+
+def test_reference_is_not_nearer_to_another_part_than_to_its_own():
+    """All round the part are others, and the first clear places are by those."""
+    fp = parse(PART.format(x=20, y=15, ref="R1"))
+    walls = [_neighbour(at, f'(pad "1" smd rect (at 0 0) (size {size}) (layers "F.Cu"))')
+             for at, size in (("20 12.5", "7 2"), ("20 17.5", "7 2"), ("22.5 15", "1.5 2.4"),
+                              ("17.5 15", "1.5 2.4"))]  # fmt: skip
+    assert place_references([copy.deepcopy(fp), *walls], OUTLINE) == {}
+    assert place_references([fp, *walls], OUTLINE, legible=True) == {"R1": "F.Fab"}
+
+
+def test_a_legible_reference_is_beside_a_body_with_no_courtyard():
+    """The library has the reference on the first pin, at one end of the part."""
+    pads = "".join(f'(pad "{n}" smd rect (at {2 * n} 0) (size 1 1) (layers "F.Cu"))'
+                   for n in range(8))  # fmt: skip
+    fp = parse('(footprint "H" (at 10 15) (layer "F.Cu") (property "Reference" "J1" (at 0 0) '
+               f'(layer "F.SilkS")) {pads})')  # fmt: skip
+    place_references([fp], OUTLINE, legible=True)
+    x0, _, x1, _ = _ref_box(fp)
+    assert (x0 + x1) / 2 == 17  # over the middle of it
+
+
+def test_a_legible_reference_is_off_a_vias_hole():
+    board = Board()
+    board.via((20, 13.2), 0.6, 0.3, "")
+    fp = parse(PART.format(x=20, y=15, ref="R1"))
+    place_references([fp, *board.items], OUTLINE, legible=True)
+    assert _ref_box(fp)[1] >= 15 + 0.6  # below: above is the via
+
+
+def test_text_keeps_off_a_pads_copper_where_the_drill_is_offset_from_it():
+    """#70: the copper of this pad is 3 mm below its hole, and turned, 3 mm to its right."""
+    pad = '(pad "1" thru_hole rect (at 0 0{}) (size 2 2) (drill 1 (offset 0 3)) (layers "*.Cu"))'
+
+    def clear(turned: str, at: tuple[float, float]) -> bool:
+        return nearest_clear_spot([_neighbour("20 15", pad.format(turned))], "A", at, OUTLINE) == at
+
+    assert not clear("", (20, 18)) and clear("", (23, 15)) and clear("", (20, 12))
+    assert not clear(" 90", (23, 15)) and clear(" 90", (20, 18)) and clear(" 90", (17, 15))
+    assert not clear("", (20, 15))  # the hole itself
+
+
+def test_text_keeps_off_a_hole_with_no_copper():
+    pad = '(pad "" np_thru_hole circle (at 0 0) (size 3 3) (drill 3) (layers "*.Mask"))'
+    hole = _neighbour("20 15", pad)
+    for layer in ("F.SilkS", "B.SilkS"):
+        assert nearest_clear_spot([hole], "A", (20, 15), OUTLINE, layer=layer) != (20, 15)
+
+
+def test_reference_keeps_inside_an_outline_that_is_not_a_box():
+    """Above the part is a notch in the board, which the board's box takes in."""
+    notched = Polygon(
+        [(0, 0), (15, 0), (15, 13.5), (25, 13.5), (25, 0), (40, 0), (40, 30), (0, 30)]
+    )
+    fp = parse(PART.format(x=20, y=15.5, ref="R1"))
+    assert place_references([fp], notched) == {}
+    assert _ref_box(fp)[1] >= 15.5 + 0.6

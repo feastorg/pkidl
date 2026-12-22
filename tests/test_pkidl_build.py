@@ -118,6 +118,17 @@ def _ref(footprint: Node) -> str:
     return next(str(p[2]) for p in find_all(footprint, "property") if p[1] == "Reference")
 
 
+def _bare(footprint: Node) -> str:
+    """A placed footprint without its reference, which is put where it can be read last."""
+    return dumps([item for item in footprint if item[:2] != ["property", "Reference"]])
+
+
+def _unlettered(board: Path) -> list[str]:
+    """What is on a board written, without its parts' references."""
+    return [_bare(item) if item[0] == "footprint" else dumps(item)
+            for item in parse(board.read_text())[1:]]  # fmt: skip
+
+
 def _rule_areas(written: Node) -> list[tuple[str, str, list[tuple[float, float]]]]:
     """Each rule area of a board: its name, its layer and its corners."""
     found = []
@@ -255,7 +266,7 @@ def test_a_board_that_says_route_is_routed_by_the_router_to_its_rules(board, tmp
     written = parse(built.board.read_text())
     # The router is given the board as it is built: every part placed, and the hole.
     on_board = find_all(written, "footprint")
-    assert [dumps(fp) for fp in job.footprints] == [dumps(fp) for fp in on_board]
+    assert [_bare(fp) for fp in job.footprints] == [_bare(fp) for fp in on_board]
     assert [_ref(fp) for fp in job.footprints] == ["REF**", "P1", "R1", "U1"]
     assert list(job.outline) == [(100.0, 50.0), (140.0, 50.0), (140.0, 80.0), (100.0, 80.0)]
     assert list(job.netclasses) == [NetClass("Default", 0.2, 0.25)]
@@ -997,9 +1008,9 @@ def test_the_pads_kicad_says_are_starved_and_a_track_joins_are_taken_off_the_pou
     # The board written is the one KiCad passed: the two pads off the pour, and every
     # track and the pour as routed.
     assert sorted(_off_the_pour(built.board)) == ["C5.1", "ESP1.2"]
-    assert built.board.read_text() == shown()[-1].read_text()
+    assert _unlettered(built.board) == _unlettered(shown()[-1])
     plain = shown()[1].read_text()
-    assert built.board.read_text().replace("\t\t\t(zone_connect 0)\n", "") == plain
+    assert shown()[-1].read_text().replace("\t\t\t(zone_connect 0)\n", "") == plain
     assert plain.count("(segment") == 2 and plain.count("(zone") == 1
 
 
@@ -1102,7 +1113,7 @@ def test_a_board_whose_pour_starves_no_pad_is_written_as_it_was_and_kicad_asked_
     built = _poured(board).build(tmp_path / "out", router=Scripted())
     assert built.routed is not None
     assert len(shown()) == 1 and built.routed.unjoined == () and built.routed.left == ()
-    assert built.board.read_text() == shown()[0].read_text()
+    assert _unlettered(built.board) == _unlettered(shown()[0])
     assert "zone_connect" not in built.board.read_text()
 
 
@@ -1282,7 +1293,7 @@ def test_kicad_is_asked_of_a_join_with_the_pad_off_its_pour_and_its_word_stands(
     assert len(built.routed.cut) == 2 and built.routed.left == ()
     assert built.routed.taken_off == ("C5.1",) and len(built.routed.unjoined) == 1
     assert len(built.routed.joined) == 1
-    assert built.board.read_text() == shown()[-1].read_text()
+    assert _unlettered(built.board) == _unlettered(shown()[-1])
 
 
 def test_a_join_kicad_finds_nothing_unconnected_of_and_a_relief_starved_is_not_kept(
@@ -1450,7 +1461,8 @@ def test_the_corpus_build_says_each_pad_taken_off_its_pour(tmp_path, monkeypatch
     kept = "GND keeps its pour: 1 via joins what was cut off to the rest of GND"
     routed = Routed((), (), (("", Run((), (), 0)),), left=(left,), unjoined=(line,),
                     judge="model", kept_out=(in_it,), joined=(kept,))  # fmt: skip
-    made = SimpleNamespace(routed=routed, solution=SimpleNamespace(poses={}, chosen=()))
+    made = SimpleNamespace(routed=routed, solution=SimpleNamespace(poses={}, chosen=()),
+                           unprinted=())  # fmt: skip
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "board.py").write_text(
         "from types import SimpleNamespace\n"
@@ -1767,3 +1779,58 @@ def test_the_router_is_given_the_board_as_it_is_drawn(board, inputs, tmp_path):
     )
     assert job.outline == notched
     assert job.cutouts == [[(132.0, 60.0), (136.0, 60.0), (136.0, 64.0), (132.0, 64.0)]]
+
+
+def _references(built: Built) -> dict[str, Node]:
+    """Each footprint's reference as it is on the board written."""
+    found = {}
+    for part in find_all(parse(built.board.read_text()), "footprint"):
+        text = next(p for p in find_all(part, "property") if p[1] == "Reference")
+        found[str(text[2])] = text
+    return found
+
+
+def _on(text: Node) -> str:
+    layer = find(text, "layer")
+    assert layer is not None
+    return str(layer[1])
+
+
+def test_a_build_moves_each_reference_off_the_pads(board, tmp_path):
+    """Every reference of this board's library is drawn over its part's first pad."""
+    built = board.build(tmp_path / "out")
+    assert built.unprinted == ()
+    written = _references(built)
+    assert {ref: _on(text) for ref, text in written.items()} == {
+        "U1": "F.SilkS", "P1": "F.SilkS", "R1": "F.SilkS", "REF**": "F.Fab"}  # fmt: skip
+    for ref in ("U1", "P1", "R1"):
+        at = find(written[ref], "at")
+        assert at is not None and at[1:3] != ["0", "0"]
+
+
+def test_a_reference_with_no_clear_place_is_on_the_fabrication_layer_and_said(board, tmp_path):
+    # Vias with their mask open, all over: nowhere is there room for a text.
+    for x in range(101, 140):
+        for y in range(51, 80):
+            board.via((x, y), 0.8, 0.4, "GND", tented=False)
+    built = board.build(tmp_path / "out")
+    assert "R1's reference has no clear place on the silkscreen: it is on F.Fab, and not " \
+           "printed" in built.unprinted  # fmt: skip
+    assert len(built.unprinted) == 3  # the hole's REF** is no part's, and is not said
+    assert {_on(text) for text in _references(built).values()} == {"F.Fab"}
+
+
+def test_a_reference_nobody_gave_is_not_printed(board, tmp_path):
+    board.hole("Mech:M3", (105, 76), ref="H***")
+    board.hole("Mech:M3", (120, 76), ref="H1")
+    built = board.build(tmp_path / "out")
+    assert {ref: _on(text) for ref, text in _references(built).items() if "H" in ref} == {
+        "H***": "F.Fab", "H1": "F.SilkS"}  # fmt: skip
+    assert built.unprinted == ()
+
+
+def test_a_build_leaves_the_boards_own_holes_as_they_were(board, tmp_path):
+    before = dumps(board.sexpr())
+    first = board.build(tmp_path / "one").board.read_bytes()
+    assert dumps(board.sexpr()) == before
+    assert board.build(tmp_path / "two").board.read_bytes() == first

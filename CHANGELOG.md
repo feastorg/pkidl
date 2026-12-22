@@ -15,6 +15,8 @@ Unreleased. History before this file was reconstructed from the git log.
   the place of `inset=`. A distance that puts a pad too near the edge, or off the board, is
   a problem that says the most it can be, and so is an overhang with neither `outward=` nor
   `facing=` to say which side is out. A part with nothing said is reported as before. (#34)
+- `Built.unprinted`: each text a build found no clear place for on the silkscreen, as a
+  sentence. `scripts/corpus.py build` prints them. (#26)
 - `Board.via(..., tented=)`: whether solder mask covers a via, on both faces (`True`),
   neither (`False`) or the one it names (`"front"`, `"back"`). A via that does not say is
   written as it was, and has the board's default, which KiCad takes to be covered.
@@ -440,6 +442,13 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Changed
 
+- A build puts each part's reference where it can be read: off pads, holes, other text,
+  the bodies of other parts and the board's edge, and no nearer to another part than to
+  its own. One with no clear place is on the
+  fabrication layer, not printed, and in `Built.unprinted`; a mounting hole's `REF**` is
+  not printed. Every built board's silkscreen changes and nothing else on it does.
+  `pkidl.silk.place_references` takes the outline as a polygon as well as a box, and
+  `legible=`. (#26)
 - `Board.pour` over the whole board is a statement (`pkidl.intent.Pour`): it is given
   back, is in `board.statements()` with its line, and can be added to another board. It
   is still drawn when it is said, after the outline. Said twice it is one pour, where it
@@ -617,6 +626,8 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Fixed
 
+- `pkidl.silk` keeps text off a pad's copper where the drill is offset from it, and off a
+  hole with no copper. (#70)
 - What Freerouting left unmade is read from a log that ends on `1 violation`, in the
   singular. It was read as not said, so `Run.unrouted` was `None`, and a build could keep
   a run with its pours known, connections missing, and not route the board again.

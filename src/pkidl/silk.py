@@ -3,7 +3,7 @@
 Each footprint's Reference goes to the first of a few spots around its courtyard (above,
 below, left, right, then where the library put it) whose text box is clear of copper
 pads, of vias with their solder mask open, of silkscreen graphics and text already on
-that side, and of the board edge.
+that side, of the other parts on that side where that is asked, and of the board edge.
 A reference with no clear spot moves to the fab layer: it stays in the assembly
 drawing, off the silkscreen.
 
@@ -15,6 +15,11 @@ by its bounding box, which is conservative.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+
+from shapely import box as area
+from shapely.geometry import Polygon
+from shapely.prepared import prep
 
 from pkidl.board import Point
 from pkidl.footprint import board_xy, pad_at
@@ -23,11 +28,15 @@ from pkidl.sexpr import Node, find, find_all, num
 Box = tuple[float, float, float, float]  # x0, y0, x1, y1
 MIN_TEXT = 0.8  # mm: the smallest reference height tried, the Slice minimum
 NEAR = 4.0  # mm beyond a part's courtyard that its reference may go
+# mm: the width of a line of text, the least JLCPCB and PCBWay print legibly (their
+# capability pages, 2026-12-22).
+STROKE = 0.15
 _GRAPHICS = ("fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly")
 
 
-def _ref(fp: Node) -> Node:
-    return next(p for p in find_all(fp, "property") if p[1] == "Reference")
+def reference(fp: Node) -> Node | None:
+    """A placed footprint's Reference, as the property it is."""
+    return next((p for p in find_all(fp, "property") if p[1] == "Reference"), None)
 
 
 def _side(layer: str) -> str:
@@ -44,6 +53,33 @@ def _contains(outer: Box, b: Box) -> bool:
 
 def _overlap(a: Box, b: Box) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def _off(a: Box, b: Box) -> float:
+    """How far apart two boxes are, along x or along y, the larger: 0 where they meet."""
+    return max(a[0] - b[2], b[0] - a[2], a[1] - b[3], b[1] - a[3], 0.0)
+
+
+def _union(boxes: list[Box]) -> Box:
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))  # fmt: skip
+
+
+def _readable(box: Box, near: list[Box], own: Box | None, others: list[Box], gap: float) -> bool:
+    """Whether a text in *box* is clear of what is *near*, and of the bodies of *others*,
+    with none of those nearer to it than its *own* part's."""
+    if any(_overlap(_grow(box, gap), o) for o in near):
+        return False
+    return own is None or all(_off(box, b) >= max(gap, _off(box, own)) for b in others)
+
+
+def _inside(outline: Box | Polygon, edge: float) -> Callable[[Box], bool]:
+    """Whether a box is on the board, *edge* or more from its outline."""
+    if isinstance(outline, Polygon):
+        within = prep(outline.buffer(-edge))
+        return lambda b: within.contains(area(*b))
+    x0, y0, x1, y1 = outline
+    return lambda b: _contains((x0 + edge, y0 + edge, x1 - edge, y1 - edge), b)
 
 
 def text_box(text: str, at: Point, size: float, thickness: float, angle: float) -> Box:
@@ -88,10 +124,7 @@ def _graphic_boxes(fp: Node, layer_suffix: str) -> list[tuple[str, Box]]:
 def silk_box(fp: Node) -> Box | None:
     """The bounding box of a placed footprint's silkscreen graphics, either side."""
     boxes = [b for _, b in _graphic_boxes(fp, ".SilkS")]
-    if not boxes:
-        return None
-    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
-            max(b[2] for b in boxes), max(b[3] for b in boxes))  # fmt: skip
+    return _union(boxes) if boxes else None
 
 
 def _fp_text_boxes(fp: Node) -> list[tuple[str, Box]]:
@@ -112,6 +145,8 @@ def _fp_text_boxes(fp: Node) -> list[tuple[str, Box]]:
 
 
 def _pad_boxes(fp: Node) -> list[tuple[str, Box]]:
+    """(side, box) of each pad's copper, which is off its hole by the drill's offset, and
+    of its hole, which goes through both sides."""
     out = []
     for pad in find_all(fp, "pad"):
         size, pa, layers = find(pad, "size"), find(pad, "at"), find(pad, "layers")
@@ -124,10 +159,35 @@ def _pad_boxes(fp: Node) -> list[tuple[str, Box]]:
         elif round(angle) % 90:
             w = h = math.hypot(w, h)
         x, y = pad_at(fp, pad)
+        drill = find(pad, "drill")
+        if drill is not None:
+            across = max(
+                (float(v) for v in drill[1:] if not isinstance(v, list) and v != "oval"),
+                default=0.0,
+            )
+            out += [(s, _grow((x, y, x, y), across / 2)) for s in "FB"]
+            if (off := find(drill, "offset")) is not None:
+                # It turns with the pad: counter-clockwise with y down.
+                r, ox, oy = math.radians(angle), float(off[1]), float(off[2])
+                x += ox * math.cos(r) + oy * math.sin(r)
+                y += oy * math.cos(r) - ox * math.sin(r)
         names = [str(n) for n in layers[1:]]
         sides = [s for s, n in (("F", "F.Cu"), ("B", "B.Cu")) if n in names or "*.Cu" in names]
         out += [(s, (x - w / 2, y - h / 2, x + w / 2, y + h / 2)) for s in sides]
     return out
+
+
+def _body(fp: Node) -> Box | None:
+    """The box around a placed footprint's body: its pads and what is drawn of it on the
+    fab layer and the silk, or its courtyard where it has no fab drawing."""
+    drawn = _graphic_boxes(fp, ".Fab") or _graphic_boxes(fp, ".CrtYd")
+    boxes = [b for _, b in (*drawn, *_graphic_boxes(fp, ".SilkS"), *_pad_boxes(fp))]
+    return _union(boxes) if boxes else None
+
+
+def _face(fp: Node) -> str:
+    layer = find(fp, "layer")
+    return "F" if layer is None else _side(str(layer[1]))
 
 
 def _open_via_boxes(via: Node) -> list[tuple[str, Box]]:
@@ -138,6 +198,18 @@ def _open_via_boxes(via: Node) -> list[tuple[str, Box]]:
     x, y, r = float(at[1]), float(at[2]), float(size[1]) / 2
     faces = [(s, find(tenting, face)) for s, face in (("F", "front"), ("B", "back"))]
     return [(s, (x - r, y - r, x + r, y + r)) for s, f in faces if f is not None and f[1] == "no"]
+
+
+def _via_holes(items: list[Node]) -> list[tuple[str, Box]]:
+    """(side, box) of each via's hole, which a tented via has too."""
+    out = []
+    for via in items:
+        if isinstance(via, list) and via and via[0] == "via":
+            at, drill = find(via, "at"), find(via, "drill")
+            assert at is not None and drill is not None
+            x, y = float(at[1]), float(at[2])
+            out += [(s, _grow((x, y, x, y), float(drill[1]) / 2)) for s in "FB"]
+    return out
 
 
 def _local(fp: Node, bx: float, by: float) -> Point:
@@ -172,7 +244,7 @@ def _obstacles(items: list[Node], include_references: bool = True) -> list[tuple
             obstacles += _pad_boxes(fp)
             obstacles += _graphic_boxes(fp, ".SilkS")
             obstacles += _fp_text_boxes(fp)
-            prop = _ref(fp)
+            prop = reference(fp) or []
             layer, pat = find(prop, "layer"), find(prop, "at")
             if (
                 include_references
@@ -243,24 +315,35 @@ def nearest_clear_spot(
 
 def place_references(
     items: list[Node],
-    outline: Box,
+    outline: Box | Polygon,
     *,
     gap: float = 0.25,
     edge: float = 0.5,
     keep: frozenset[str] = frozenset(),
+    legible: bool = False,
 ) -> dict[str, str]:
     """Move each footprint's Reference (refs in *keep* excepted) to a readable spot.
 
-    *items* are the board's footprints, texts and vias; *outline* the board's bounding box.
-    Returns, per reference moved off the silkscreen, the fab layer it went to.
+    *items* are the board's footprints, texts and vias; *outline* the board's outline, or its
+    bounding box. With *legible*, as a build asks, a reference is also off
+    the holes of vias, on no other part's body, which hides it once the part is there,
+    and no nearer to one than to its own, which it would name; a small one's lines are no
+    thinner than can be printed. Returns, per reference moved off the silkscreen, the fab
+    layer it went to.
     """
     footprints = [i for i in items if isinstance(i, list) and i and str(i[0]) == "footprint"]
     obstacles = _obstacles(items, include_references=False)
-    x0, y0, x1, y1 = outline
-    inside = (x0 + edge, y0 + edge, x1 - edge, y1 - edge)
+    if legible:
+        obstacles += _via_holes(items)
+    inside = _inside(outline, edge)
+    bodies = [(fp, _face(fp), box) for fp in footprints
+              if legible and (box := _body(fp)) is not None]  # fmt: skip
     moved: dict[str, str] = {}
+    thin = STROKE if legible else MIN_TEXT * 0.15
     for fp in footprints:
-        prop = _ref(fp)
+        prop = reference(fp)
+        if prop is None:
+            continue
         ref = str(prop[2])
         layer = find(prop, "layer")
         if (
@@ -282,14 +365,15 @@ def place_references(
         angle = float(pat[3]) if len(pat) > 3 else 0.0
         here = board_xy(fp, float(pat[1]), float(pat[2]))
         court = [b for s, b in _graphic_boxes(fp, ".CrtYd")]
-        if court:
-            cx0, cy0 = min(b[0] for b in court), min(b[1] for b in court)
-            cx1, cy1 = max(b[2] for b in court), max(b[3] for b in court)
-        else:
-            cx0, cy0, cx1, cy1 = here[0], here[1], here[0], here[1]
+        own = next((b for part, _, b in bodies if part is fp), None)
+        around = _union(court) if court else own
+        cx0, cy0, cx1, cy1 = (*here, *here) if around is None else around
+        near = [o for s, o in obstacles if s == side]
+        others = [b for part, s, b in bodies if s == side and part is not fp]
+
         placed = False
         # At the library's size first, then at the Slice minimum text height.
-        for sz, th_ in ((size, thick), (min(size, MIN_TEXT), min(thick, MIN_TEXT * 0.15))):
+        for sz, th_ in ((size, thick), (min(size, MIN_TEXT), min(thick, thin))):
             w0, h0, w1, h1 = text_box(ref, (0.0, 0.0), sz, th_, angle)
             tw, th = w1 - w0, h1 - h0
             mx, my = (cx0 + cx1) / 2, (cy0 + cy1) / 2
@@ -299,9 +383,7 @@ def place_references(
                      (left, above), (right, above), (left, below), (right, below)]  # fmt: skip
             for spot in spots:
                 box = text_box(ref, spot, sz, th_, angle)
-                if _contains(inside, box) and not any(
-                    s == side and _overlap(_grow(box, gap), o) for s, o in obstacles
-                ):
+                if inside(box) and _readable(box, near, own, others, gap):
                     lx, ly = _local(fp, *spot)
                     pat[1], pat[2] = num(lx), num(ly)
                     if sz != size and size_node is not None and thick_node is not None:
@@ -313,7 +395,7 @@ def place_references(
                 break
         if not placed:
             # Last, the nearest clear spot within reach of the part, at the minimum size.
-            sz, th_ = min(size, MIN_TEXT), min(thick, MIN_TEXT * 0.15)
+            sz, th_ = min(size, MIN_TEXT), min(thick, thin)
             centre = ((cx0 + cx1) / 2, (cy0 + cy1) / 2)
             reach = max(cx1 - cx0, cy1 - cy0) / 2 + NEAR
             steps = int(2 * reach / 0.25) + 1
@@ -321,9 +403,7 @@ def place_references(
                     for i in range(steps) for j in range(steps)]  # fmt: skip
             for spot in sorted(grid, key=lambda q: (math.dist(q, centre), q)):
                 box = text_box(ref, spot, sz, th_, angle)
-                if _contains(inside, box) and not any(
-                    s == side and _overlap(_grow(box, gap), o) for s, o in obstacles
-                ):
+                if inside(box) and _readable(box, near, own, others, gap):
                     lx, ly = _local(fp, *spot)
                     pat[1], pat[2] = num(lx), num(ly)
                     if size_node is not None and thick_node is not None:

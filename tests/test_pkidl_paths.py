@@ -1444,7 +1444,8 @@ def test_the_corpus_build_says_each_path_as_it_was_measured(board, tmp_path, mon
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
     routed = Routed((), (), (("", Run((), (), 0)),), paths=found)
-    made = SimpleNamespace(routed=routed, solution=SimpleNamespace(poses={}, chosen=()))
+    made = SimpleNamespace(routed=routed, solution=SimpleNamespace(poses={}, chosen=()),
+                           unprinted=())  # fmt: skip
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "board.py").write_text(
         "from types import SimpleNamespace\n"
@@ -1464,7 +1465,7 @@ def test_the_corpus_build_says_each_path_as_it_was_measured(board, tmp_path, mon
         "      OUT, Q1 to J3: not joined by track",
     ]
     # A board that was not routed has none.
-    monkeypatch.setattr("builtins.MADE", SimpleNamespace(routed=None, solution=made.solution))
+    made.routed = None
     assert script.build(tmp_path / "out") == 0
     assert json.loads((tmp_path / "out" / "b" / "built.json").read_text())["paths"] == []
 

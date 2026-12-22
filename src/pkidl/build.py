@@ -37,6 +37,12 @@ paths laid first and alone, and the branches of their nets no wider than any oth
 path are in a group named for the width (``0.562 mm path``), and the rules file holds
 KiCad to the width of the group. A track drawn again by hand is in no group.
 
+Last, each part's reference goes where it can be read: off pads, holes, other text,
+other parts and the board's edge (``pkidl.silk``). One with no such place is on the
+fabrication layer and not printed, and the result says so (``Built.unprinted``). A
+footprint with no reference of its own, a mounting hole's ``REF**``, is not printed
+either, and is not said. Nothing else moves for it.
+
 A router is given the board's outline as it is drawn and each cut-out in it, as the
 placement keeps parts to them and a pour fills to them.
 """
@@ -63,6 +69,7 @@ from pkidl.project import DruRule, NetClass, width_rules, write_project, write_r
 from pkidl.route import Freerouting
 from pkidl.routing import Job, Routed, Router, lay, path_first, poured, relieved
 from pkidl.sexpr import Node, Sym, find, num
+from pkidl.silk import place_references, reference
 from pkidl.units import Length
 
 if TYPE_CHECKING:
@@ -80,18 +87,21 @@ class BuildError(ValueError):
 @dataclass(frozen=True)
 class Built:
     """What ``build`` wrote and what it was built from: the board file, the project
-    file (None for a board with no ``rules``), where each part was put, and what the
-    router proposed (None for a board that did not say ``route()``)."""
+    file (None for a board with no ``rules``), where each part was put, what the
+    router proposed (None for a board that did not say ``route()``), and each text that
+    has no clear place on the silkscreen, as a sentence."""
 
     board: Path
     project: Path | None
     solution: Solution
     routed: Routed | None
+    unprinted: tuple[str, ...] = ()
 
 
 KICAD, MODEL = "KiCad", "model"  # whose word a build's pours are checked by
 # The line under the version of a rules file a build wrote, by which a build knows it.
 WRITTEN = "pkidl's build of this board writes this file, and deletes it when no rule is left"
+NAMELESS = "**"  # what a reference nobody gave ends with: REF** and H***
 _SLIVER = 1e-9  # square millimetres: copper that only touches an area is not in it
 
 
@@ -199,6 +209,24 @@ def _grouped(board: Board, wide: Mapping[str, float]) -> set[str]:
         board.items.append([Sym("group"), name, [Sym("uuid"), board._uuid("group", name)],
                             [Sym("members"), *sorted(ids)]])  # fmt: skip
     return set(groups)
+
+
+def _print(built: Board) -> tuple[str, ...]:
+    """Put the references of *built*'s parts where they can be read, and say each that
+    is not printed."""
+    # A hole's footprint is the board file's own, which stays as it was.
+    built.items = [copy.deepcopy(item) if item[0] == "footprint" else item
+                   for item in built.items]  # fmt: skip
+    for item in built.items:
+        if item[0] == "footprint":
+            prop = reference(item)
+            if prop is not None and prop[2].endswith(NAMELESS) and (on := find(prop, "layer")):
+                on[1] = str(on[1]).replace(".SilkS", ".Fab")
+    outline = built.edge() or built.extent
+    assert outline is not None  # a board with no outline has no solution
+    moved = place_references(built.items, outline, legible=True)
+    return tuple(f"{ref}'s reference has no clear place on the silkscreen: it is on {layer}, "
+                 "and not printed" for ref, layer in moved.items())  # fmt: skip
 
 
 def build(board: Board, outdir: Path, name: str, router: Router | None = None) -> Built:
@@ -406,4 +434,5 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 for wide in why if wide in grouped], WRITTEN)  # fmt: skip
         elif _ours(dru):
             dru.unlink()
-    return Built(built.write(outdir / f"{name}.kicad_pcb"), project, solution, routed)
+    unprinted = _print(built)
+    return Built(built.write(outdir / f"{name}.kicad_pcb"), project, solution, routed, unprinted)

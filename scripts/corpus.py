@@ -217,6 +217,7 @@ def build(out: Path) -> int:
             "again": built.routed.again if built.routed is not None else "",
             "kept_out": list(built.routed.kept_out) if built.routed is not None else [],
             "paths": [str(m) for m in built.routed.paths] if built.routed is not None else [],
+            "unprinted": list(built.unprinted),
         })  # fmt: skip
         held = f" ({len(board.held)} held where the board has them)" if board.held else ""
         print(f"{BOARDS[board_id][0]} {board_id}: built, {len(built.solution.poses)} parts placed"
@@ -239,6 +240,8 @@ def build(out: Path) -> int:
         for measured in built.routed.paths if built.routed is not None else ():
             for line in str(measured).splitlines():
                 print(f"    {line}")
+        for line in built.unprinted:
+            print(f"    {line}")
     return 1 if failed else 0
 
 
