@@ -12,6 +12,13 @@ What each statement means here:
   has no pads; with no inset the part's outline touches the edge from inside, or the
   part is as far in as the rules keep its copper from the edge. Along the
   edge it is centred, unless a second edge makes a corner, where it may lie along either.
+- ``overhang=`` past the edge a part is ``against=``: the part's outline reaches that far
+  past it, or with ``True`` as far as leaves its copper where the rules let it be. The
+  edge is the side of the box around the outline, as for ``against=``, and the part may be
+  over what is cut out of that side, a notch or a rounded corner. It may be off the board
+  nowhere else. Its pads are held to the outline as it is drawn: a distance that puts one
+  off the board, or nearer the edge than the rules say, is a problem that says the most it
+  can be. Which way round the part is has to be said.
 - ``facing=`` an edge: the side of the part that is up in its footprint, as a library
   draws it, is turned to that edge of the board as the front shows it, whichever face
   the part is on.
@@ -142,6 +149,8 @@ from shapely.affinity import rotate, scale, translate
 from shapely.geometry import LineString, Polygon
 from shapely.geometry import Point as _Point
 from shapely.geometry import box as _area
+from shapely.geometry.base import BaseGeometry
+from shapely.ops import unary_union
 from shapely.prepared import prep
 
 from pkidl.circuit import Area, Circuit, Pin, natural
@@ -450,6 +459,16 @@ def _turned(shape: _Shape, rot: float, back: bool) -> _Shape:
 _PASSES = 24  # how many times everything is placed before a placement is said not to settle
 
 
+# Which side of a box is toward an edge, and which way is out of it.
+_SIDE = {Edge.LEFT: (0, -1), Edge.TOP: (1, -1), Edge.RIGHT: (2, 1), Edge.BOTTOM: (3, 1)}
+
+
+def _reach(turned: _Shape, edge: Edge) -> int:
+    """How far a part's outline is past the outermost of its copper, toward *edge*."""
+    i, out = _SIDE[edge]
+    return min(out * (turned.box[i] - box[i]) for _, box in turned.copper)
+
+
 def _listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
@@ -682,8 +701,13 @@ class _Solver:
         # What places each part: its place statements, then the rows it is in.
         self.rows: dict[str, list[Row]] = {}
         self.said: dict[str, list[Statement]] = {}
+        # The edges each part overhangs, each with the statement that says so.
+        self.past: dict[str, dict[Edge, Place]] = {}
+        self._lands: dict[frozenset[Edge], BaseGeometry] = {}
         for s in statements:
             if isinstance(s, Place):
+                if s.overhang is not False and s.against is not None:
+                    self.past.setdefault(s.part.ref, {})[s.against] = s
                 self.asks.setdefault(s.part.ref, []).append(s)
                 self.said.setdefault(s.part.ref, []).append(s)
         self.unordered: list[Problem] = []  # found once, before anything is placed
@@ -870,12 +894,17 @@ class _Solver:
                           f"moved on pass {_PASSES}, each placed by where the others are",
                           *(s for ref in moved for s in self.said[ref]))  # fmt: skip
         # A part against an edge with no inset that is in from it is there for its copper.
-        for ref in sorted(set(self.poses) - set(self.held) if self.margin else (), key=natural):
+        # One that overhangs it as far as its copper allows is as far out as that leaves it.
+        for ref in sorted(set(self.poses) - set(self.held) if self.margin else self.past.keys()
+                          & self.poses.keys() - self.held.keys(), key=natural):  # fmt: skip
             box = self._box(ref)
             for edge, s in self._edges(ref).items():
                 held = {Edge.LEFT: box[0] - self.board[0], Edge.RIGHT: self.board[2] - box[2],
                         Edge.TOP: box[1] - self.board[1],
                         Edge.BOTTOM: self.board[3] - box[3]}[edge]  # fmt: skip
+                if isinstance(s, Place) and s.overhang is True and held <= 0:
+                    self._chose(f"{ref}: {Length(-held)} past the {edge.value} edge, as far as "
+                                "its copper allows")  # fmt: skip
                 if s.inset is None and held > 0:
                     self._chose(f"{ref}: {Length(held)} in from the {edge.value} edge, to "
                                 f"keep its copper {Length(self.margin)} from it")  # fmt: skip
@@ -1470,7 +1499,7 @@ class _Solver:
                 ys.append((ay - oy, s))
         # With no inset, against the edge: its outline on the edge, or as near as the
         # rules let its copper be, whichever is further in.
-        cx0, cy0, cx1, cy1 = (
+        held = (
             (min(c[1][0] for c in turned.copper) - self.margin,
              min(c[1][1] for c in turned.copper) - self.margin,
              max(c[1][2] for c in turned.copper) + self.margin,
@@ -1479,14 +1508,25 @@ class _Solver:
         )  # fmt: skip
         for edge, s in edges.items():
             d = None if s.inset is None else s.inset.nm
+            # The line across the part that is on the edge, where no inset says.
+            i, out = _SIDE[edge]
+            line = min(turned.box[i], held[i]) if out < 0 else max(turned.box[i], held[i])
+            if (past := self.past.get(ref, {}).get(edge)) is not None:
+                if past.overhang is True and not turned.copper:
+                    self._problem((ref,), f"{ref} has no pads to say how far past the "
+                                  f"{edge.value} edge it can be: give overhang= a distance",
+                                  past)  # fmt: skip
+                    return None
+                far = past.overhang
+                line = turned.box[i] - out * far.nm if isinstance(far, Length) else held[i]
             if edge is Edge.LEFT:
-                xs.append((x0 - min(bx0, cx0) if d is None else x0 + d - min(px), s))
+                xs.append((x0 - line if d is None else x0 + d - min(px), s))
             elif edge is Edge.RIGHT:
-                xs.append((x1 - max(bx1, cx1) if d is None else x1 - d - max(px), s))
+                xs.append((x1 - line if d is None else x1 - d - max(px), s))
             elif edge is Edge.TOP:
-                ys.append((y0 - min(by0, cy0) if d is None else y0 + d - min(py), s))
+                ys.append((y0 - line if d is None else y0 + d - min(py), s))
             else:
-                ys.append((y1 - max(by1, cy1) if d is None else y1 - d - max(py), s))
+                ys.append((y1 - line if d is None else y1 - d - max(py), s))
         # Where along its edge, where that is said: the middle of the part's outline a
         # share of the edge, or a distance, from the edge's top end or its left end.
         for s in self.asks[ref]:
@@ -1613,8 +1653,10 @@ class _Solver:
 
     def _outside(self, ref: str, box: Box) -> list[tuple[Region, tuple[Inside, ...], int, str]]:
         """Each area *ref* is said to be inside that *box* is not wholly in: the area,
-        the statements that say so, how far past it reaches, and past which side."""
+        the statements that say so, how far past it reaches, and past which side.
+        What of it is past an edge it overhangs is not counted."""
         out = []
+        box = self._inner(ref, box)
         for area, (x0, y0, x1, y1), said in self.areas.get(ref, []):
             past = (x0 - box[0], y0 - box[1], box[2] - x1, box[3] - y1)
             if max(past) > 0:
@@ -1733,6 +1775,40 @@ class _Solver:
                 faces = {False, True} if s.both_sides else {pose.back}
                 yield s, _moved(box, pose.x.nm, pose.y.nm), faces
 
+    def _inner(self, ref: str, box: Box) -> Box:
+        """*box* without what of it is past an edge of the board that *ref* overhangs."""
+        past, (x0, y0, x1, y1) = self.past.get(ref, {}), self.board
+        return (max(box[0], x0) if Edge.LEFT in past else box[0],
+                max(box[1], y0) if Edge.TOP in past else box[1],
+                min(box[2], x1) if Edge.RIGHT in past else box[2],
+                min(box[3], y1) if Edge.BOTTOM in past else box[3])  # fmt: skip
+
+    def _land(self, ref: str) -> BaseGeometry:
+        """Where in the box around the outline *ref* may be: on the board, and over each
+        piece cut out of a side of the box that it overhangs."""
+        assert self.edge is not None
+        past = frozenset(self.past.get(ref, ()))
+        if not past:
+            return self.edge
+        if past not in self._lands:
+            off = _area(*self.board).difference(self.edge)
+            sides = [_SIDE[edge][0] for edge in past]
+            shut = [piece for piece in getattr(off, "geoms", [off])
+                    if all(piece.bounds[i] != self.board[i] for i in sides)]  # fmt: skip
+            self._lands[past] = _area(*self.board).difference(unary_union(shut))
+        return self._lands[past]
+
+    def _fits(self, ref: str, box: Box) -> bool:
+        """Whether *box*, the outline of *ref* somewhere, is on the board but for what is
+        past an edge the part overhangs."""
+        if ref not in self.past:
+            return self._on(box)
+        box = self._inner(ref, box)
+        if not (self.board[0] <= box[0] <= box[2] <= self.board[2]
+                and self.board[1] <= box[1] <= box[3] <= self.board[3]):  # fmt: skip
+            return False
+        return self.edge is None or self._land(ref).covers(_area(*box))
+
     def _on(self, box: Box) -> bool:
         """Whether *box* is inside the board's outline; touching it is inside."""
         if not (self.board[0] <= box[0] and self.board[1] <= box[1]
@@ -1742,11 +1818,12 @@ class _Solver:
             return True
         return self.within.covers(_area(*box))
 
-    def _shy(self, turned: _Shape, x: int, y: int) -> tuple[int, str] | None:
+    def _shy(self, turned: _Shape, x: int, y: int, ref: str = "") -> tuple[int, str] | None:
         """The pad of a part, turned and put there, that is nearer the board's edge than
-        the rules keep copper from it: how near, and which, the nearest."""
+        the rules keep copper from it: how near, and which, the nearest. A pad of a part
+        *ref* that overhangs an edge is on the board whatever the rules say."""
         m = self.margin
-        if not m:
+        if not m and ref not in self.past:
             return None
         box = _moved(turned.box, x, y)
         if self._on((box[0] - m, box[1] - m, box[2] + m, box[3] + m)):
@@ -1762,14 +1839,43 @@ class _Solver:
             else:
                 # By a slanted or rounded edge the box grown by the margin reaches
                 # outside before the pad is that near: the distance itself says.
-                d = round(self.edge.boundary.distance(_area(*pad)))
-                d = d if self.within.covers(_area(*pad)) else 0
-                if d >= m:
+                on = self.within.covers(_area(*pad))
+                d = round(self.edge.boundary.distance(_area(*pad))) if on else 0
+                if on and d >= m:
                     continue
             d = max(d, 0)
             if worst is None or (d, natural(n)) < (worst[0], natural(worst[1])):
                 worst = (d, n)
         return worst
+
+    def _most(self, ref: str, turned: _Shape, x: int, y: int) -> str:
+        """What a problem says of how far *ref*, turned and put there with a pad too near
+        the edge, can overhang: nothing where less of an overhang does not help."""
+        told = ""
+        for edge in self.past[ref] if turned.copper else ():
+            i, out = _SIDE[edge]
+            asked = out * (_moved(turned.box, x, y)[i] - self.board[i])
+
+            def shy(far: int, i: int = i, back: int = -out, asked: int = asked) -> bool:
+                by = back * (asked - far)
+                at = (x, y + by) if i % 2 else (x + by, y)
+                return self._shy(turned, *at, ref) is not None
+
+            # By the side of the box, which is all there is to a board that is its box.
+            most = _reach(turned, edge) - self.margin
+            if self.edge is not None and most > 0 and shy(most):
+                if shy(0):
+                    continue
+                least = 0
+                while most - least > 1:
+                    middle = (least + most) // 2
+                    least, most = (least, middle) if shy(middle) else (middle, most)
+                most = least
+            if most <= 0:
+                told += f": it cannot overhang the {edge.value} edge"
+            elif most < asked:
+                told += f": overhang= can be {Length(most)} at the most"
+        return told
 
     def _over(self, box: Box, back: bool, through: bool, ref: str = "") -> Fixed | None:
         """What is fixed on the board that *box*, on that face, overlaps: the first,
@@ -1869,11 +1975,11 @@ class _Solver:
         that is kept clear, and as far from each of those parts and things as the rules
         keep parts apart. With *at*, the part's shape and where it is, its pads are as
         far from theirs as the rules say as well."""
-        if not self._on(box) or self._over(box, back, through, ref) is not None:
+        if not self._fits(ref, box) or self._over(box, back, through, ref) is not None:
             return False
         if self._close(box, back, through, ref):
             return False
-        if at is not None and self._shy(*at) is not None:
+        if at is not None and self._shy(*at, ref) is not None:
             return False
         for _, kept, faces in self._kept(of if keeps else ()):
             if (through or back in faces) and _overlap(box, kept):
@@ -2135,7 +2241,8 @@ class _Solver:
             if ref in self.held:
                 self._check_held(ref)
                 continue
-            box = self._box(ref)
+            box, pose = self._box(ref), self.poses[ref]
+            turned = _turned(self.shapes[ref], pose.rot, pose.back)
             if self.circuit.part(ref).way_up_matters and not self._turned(ref):
                 self._problem((ref,), f"{ref}'s way round matters and nothing says it: give "
                               "facing= an edge, or outward= a side of it",
@@ -2147,15 +2254,29 @@ class _Solver:
                               *said, *self.said[ref])  # fmt: skip
             over = (self.board[0] - box[0], self.board[1] - box[1],
                     box[2] - self.board[2], box[3] - self.board[3])  # fmt: skip
+            if ref in self.past:  # what is past an edge it overhangs is not off the board
+                inner = self._inner(ref, box)
+                if inner[0] >= inner[2] or inner[1] >= inner[3]:
+                    self._problem((ref,), f"{ref} is wholly off the board"
+                                  + self._most(ref, turned, pose.x.nm, pose.y.nm),
+                                  *self.said[ref])  # fmt: skip
+                    continue
+                if not (self._turned(ref) or self.circuit.part(ref).way_up_matters):
+                    edges = " and ".join(edge.value for edge in self.past[ref])
+                    self._problem((ref,), f"{ref} overhangs the {edges} edge and nothing says "
+                                  "which way round it is: give outward= the side of it that "
+                                  "does, or facing= an edge", *self.said[ref])  # fmt: skip
+                over = (self.board[0] - inner[0], self.board[1] - inner[1],
+                        inner[2] - self.board[2], inner[3] - self.board[3])  # fmt: skip
             for name, past in zip(names, over, strict=True):
                 if past > 0:
                     self._problem((ref,), f"{ref} does not fit on the board: it reaches "
                                   f"{Length(past)} past the {name} edge",
                                   *self.said[ref])  # fmt: skip
-            if max(over) <= 0 and not self._on(box):
+            if max(over) <= 0 and not self._fits(ref, box):
                 assert self.edge is not None
                 # The point of the part furthest outside the outline, and how far.
-                off = _area(*box).difference(self.edge)
+                off = _area(*self._inner(ref, box)).difference(self._land(ref))
                 rings = [piece.exterior.coords for piece in getattr(off, "geoms", [off])]
                 far, (x, y) = max((self.edge.distance(_area(x, y, x, y)), (x, y))
                                   for ring in rings for x, y in ring)  # fmt: skip
@@ -2163,7 +2284,6 @@ class _Solver:
                 self._problem((ref,), f"{ref} does not fit on the board: it reaches "
                               f"{Length(round(far))} outside the outline at {where}",
                               *self.said[ref])  # fmt: skip
-            pose = self.poses[ref]
             if (f := self._over(box, pose.back, self.shapes[ref].through, ref)) is not None:
                 self._problem((ref,), f"{ref} is over {f.label}", *self.said[ref])
             for f, d, far, said in self._close(box, pose.back, self.shapes[ref].through, ref):
@@ -2175,14 +2295,21 @@ class _Solver:
                 self._problem((ref,), f"{ref} is {Length(d)} from {f.label}, and the rules "
                               f"keep parts {Length(self.bodies_apart)} apart",
                               *self.said[ref], *self.rules)  # fmt: skip
-            turned = _turned(self.shapes[ref], pose.rot, pose.back)
             if (
                 max(over) <= 0
-                and self._on(box)
-                and (shy := self._shy(turned, pose.x.nm, pose.y.nm)) is not None
+                and self._fits(ref, box)
+                and (shy := self._shy(turned, pose.x.nm, pose.y.nm, ref)) is not None
             ):
                 d, n = shy
                 pad = f"{ref}.{n}" if n else f"a hole of {ref}"
+                if ref in self.past:
+                    where = f"{Length(d)} from" if d else "on or past"
+                    rule = (f", and the rules keep copper {Length(self.margin)} from it"
+                            if self.margin else "")  # fmt: skip
+                    self._problem((ref,), f"{pad} is {where} the board's edge{rule}"
+                                  + self._most(ref, turned, pose.x.nm, pose.y.nm),
+                                  *self.said[ref], *self.rules)  # fmt: skip
+                    continue
                 self._problem((ref,), f"{pad} is {Length(d)} from the board's edge, and the "
                               f"rules keep copper {Length(self.margin)} from it",
                               *self.said[ref], *self.rules)  # fmt: skip

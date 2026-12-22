@@ -567,6 +567,143 @@ def test_past_which_edge_a_part_reaches_is_named(edge, names):
     ]
 
 
+# A module's body, up in its footprint, is 3.5 mm past the copper of its pads 1 and 4,
+# whose centres are 4 mm in from the end of it.
+@pytest.mark.parametrize("face", ["front", "back"])
+@pytest.mark.parametrize(
+    ("edge", "inside"),
+    [
+        (Edge.LEFT, lambda x, y: x - 100),
+        (Edge.RIGHT, lambda x, y: 130 - x),
+        (Edge.TOP, lambda x, y: y - 50),
+        (Edge.BOTTOM, lambda x, y: 80 - y),
+    ],
+)
+def test_a_part_overhangs_an_edge_by_what_is_said_or_as_far_as_its_copper_allows(
+    edge, inside, face
+):
+    def pad(how: Length | bool, rules: bool = True) -> tuple[float, Solution]:
+        board = _ruled(U1="A B C D E") if rules else _board(U1="A B C D E")
+        board.annotate(board["U1"], sides={"body": Edge.TOP})
+        board.place(board["U1"], against=edge, outward="body", overhang=how, side=face)
+        solution = board.solve()
+        assert _told(solution) == []
+        return inside(*_pads(board, solution, "U1")["1"]), solution
+
+    assert pad(2 * mm)[0] == pytest.approx(2)
+    in_from, solution = pad(True)
+    assert in_from == pytest.approx(1)  # half the pad, and the rules' 0.5 mm
+    assert f"U1: 3 mm past the {edge.value} edge, as far as its copper allows" in solution.chosen
+    assert pad(True, rules=False)[0] == pytest.approx(0.5)  # its copper on the edge
+
+
+def test_an_overhang_that_puts_a_pad_too_near_the_edge_is_told_the_most_it_can_be():
+    def told(far: float, rules: bool = True) -> list[str]:
+        board = _ruled(U1="A B C D E") if rules else _board(U1="A B C D E")
+        board.place(board["U1"], against=Edge.RIGHT, facing=Edge.RIGHT, overhang=far * mm)
+        return [p.text for p in board.solve().problems]
+
+    kept = "and the rules keep copper 0.5 mm from it"
+    assert told(3) == []
+    assert told(3.2) == [
+        f"U1.1 is 0.3 mm from the board's edge, {kept}: overhang= can be 3 mm at the most"
+    ]
+    assert told(6) == [
+        f"U1.1 is on or past the board's edge, {kept}: overhang= can be 3 mm at the most"
+    ]
+    assert told(3.5, rules=False) == []
+    assert told(3.6, rules=False) == [
+        "U1.1 is on or past the board's edge: overhang= can be 3.5 mm at the most"
+    ]
+    assert told(20) == ["U1 is wholly off the board: overhang= can be 3 mm at the most"]
+
+
+def test_a_part_with_no_body_past_its_copper_cannot_overhang():
+    # A test point is its pad: as far out as its copper allows is in from the edge.
+    board = _ruled(T1="A")
+    board.place(board["T1"], against=Edge.LEFT, facing=Edge.LEFT, overhang=True)
+    solution = board.solve()
+    assert solution.ok
+    assert "T1: 0.5 mm in from the left edge, to keep its copper 0.5 mm from it" in solution.chosen
+    board = _ruled(T1="A")
+    board.place(board["T1"], against=Edge.LEFT, facing=Edge.LEFT, overhang=0.1 * mm)
+    assert [p.text for p in board.solve().problems] == [
+        "T1.1 is on or past the board's edge, and the rules keep copper 0.5 mm from it: "
+        "it cannot overhang the left edge"
+    ]
+
+
+def test_a_part_overhangs_the_edge_it_is_said_to_and_no_other():
+    board = _ruled(U1="A B C D E")
+    board.place(board["U1"], against=Edge.TOP, facing=Edge.TOP, overhang=2 * mm, along=4 * mm)
+    assert [p.text for p in board.solve().problems] == [
+        "U1 does not fit on the board: it reaches 1 mm past the left edge"
+    ]
+    # In a corner it is held to the other edge, and may be past both where both say.
+    board = _ruled(K1="A B")
+    board.place(board["K1"], against=Edge.TOP, facing=Edge.TOP, overhang=True)
+    board.place(board["K1"], against=Edge.LEFT, overhang=3 * mm)
+    solution = board.solve()
+    assert _told(solution) == []
+    assert _pads(board, solution, "K1")["2"] == pytest.approx((101, 51))
+
+
+def test_an_overhang_needs_to_know_which_side_of_the_part_is_out():
+    board = _ruled(U1="A B C D E")
+    board.place(board["U1"], against=Edge.TOP, overhang=True)
+    assert (
+        "U1 overhangs the top edge and nothing says which way round it is: give outward= "
+        "the side of it that does, or facing= an edge"
+    ) in [p.text for p in board.solve().problems]
+    board.place(board["U1"], facing=Edge.TOP)
+    assert board.solve().ok
+
+
+def test_a_part_with_no_pads_overhangs_by_a_distance_and_stays_on_the_board():
+    def told(how: Length | bool) -> list[str]:
+        board = _ruled(F1="")
+        board.place(board["F1"], against=Edge.LEFT, facing=Edge.LEFT, overhang=how)
+        return [p.text for p in board.solve().problems]
+
+    assert told(2 * mm) == []  # a circle 3 mm across
+    assert told(3 * mm) == ["F1 is wholly off the board"]
+    assert told(True) == [
+        "F1 has no pads to say how far past the left edge it can be: give overhang= a distance"
+    ]
+
+
+def test_an_overhanging_part_is_found_a_place_after_another_and_inside_an_area():
+    board = _ruled(R1="A B", U1="C D E F G")
+    board.place(board["R1"], against=Edge.TOP, along=4 * mm)
+    board.place(board["U1"], against=Edge.TOP, facing=Edge.TOP, overhang=2 * mm, after=board["R1"])
+    board.inside(board.area(Edge.TOP, share=1 / 2), [board["U1"]])
+    solution = board.solve()
+    assert _told(solution) == []
+    x, y = _pads(board, solution, "U1")["1"]
+    assert y == pytest.approx(52) and x >= 106.8
+
+
+def test_an_overhanging_part_may_be_over_what_is_cut_out_of_its_edge_and_its_pads_not():
+    def told(cut: tuple[float, float, float, float], far: float) -> list[str]:
+        made = _board(U1="A B C D E")
+        board = Board(circuit=made.circuit, library=made.library)
+        board.outline([{"type": "gr_rect", "start": (100, 50), "end": (130, 80)},
+                       {"type": "gr_rect", "start": cut[:2], "end": cut[2:]}])  # fmt: skip
+        board.rules(track=0.25 * mm, clearance=0.2 * mm)
+        board.place(board["U1"], against=Edge.TOP, facing=Edge.TOP, overhang=far * mm)
+        return [p.text for p in board.solve().problems]
+
+    # A notch 1 mm deep in the top edge takes that much off how far its pads can go,
+    # and nothing off where its body can be. The edge is the box's, as for against=.
+    assert told((108, 50, 122, 51), 2) == []
+    (problem,) = told((108, 50, 122, 51), 2.5)
+    assert problem == ("U1.1 is on or past the board's edge, and the rules keep copper 0.5 mm "
+                       "from it: overhang= can be 2 mm at the most")  # fmt: skip
+    # A slot inside the board is past no edge.
+    (problem,) = told((114, 50.5, 116, 51), 2)
+    assert problem.startswith("U1 does not fit on the board: it reaches")
+
+
 def test_parts_on_one_face_may_touch_and_not_overlap():
     def tried(inset: Length, side: str | None = None) -> Solution:
         board = _board(R1="A B", R2="C D")

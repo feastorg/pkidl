@@ -353,13 +353,14 @@ class Board:
         at: tuple[Length | str, Length | str] | None = None,
         of: Pin | None = None,
         on: Fixed | None = None,
+        overhang: Length | str | bool = False,
     ) -> Place:
         """Say where *part* goes, and get the statement back. See ``pkidl.place``."""
         statement = intent.place(part, against=against, inset=inset, between=between,
                                  facing=facing, near=near, within=within, side=side,
                                  toward=toward, centre=centre, outward=outward, along=along,
                                  after=after, before=before, at_least=at_least, at=at, of=of,
-                                 on=on)  # fmt: skip
+                                 on=on, overhang=overhang)  # fmt: skip
         self.add(statement)
         return statement
 

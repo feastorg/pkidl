@@ -9,6 +9,12 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- `place(..., against=, overhang=)`: a part that stands past the board's edge, a USB plug
+  or a DB25. `overhang=7 * mm` puts its outline that far past the edge, and
+  `overhang=True` as far as leaves its pads where `rules(edge=)` let copper be. It takes
+  the place of `inset=`. A distance that puts a pad too near the edge, or off the board, is
+  a problem that says the most it can be, and so is an overhang with neither `outward=` nor
+  `facing=` to say which side is out. A part with nothing said is reported as before. (#34)
 - `Board.via(..., tented=)`: whether solder mask covers a via, on both faces (`True`),
   neither (`False`) or the one it names (`"front"`, `"back"`). A via that does not say is
   written as it was, and has the board's default, which KiCad takes to be covered.

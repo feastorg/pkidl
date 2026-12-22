@@ -157,6 +157,14 @@ def test_a_statement_about_something_the_board_has_not_got_is_refused_whole(boar
          "U1: inset= is measured from an edge"),
         (lambda b: place(b["U1"], against=Edge.TOP, inset=-mm), ValueError,
          "U1: inset= -1 mm is outside the board"),
+        (lambda b: place(b["U1"], facing=Edge.TOP, overhang=mm), ValueError,
+         "U1: overhang= is past an edge: give against="),
+        (lambda b: place(b["U1"], against=Edge.TOP, overhang=True, inset=mm), ValueError,
+         "U1: inset= is in from the edge and overhang= is past it: give one"),
+        (lambda b: place(b["U1"], against=Edge.TOP, overhang=0 * mm), ValueError,
+         "U1: overhang= 0 mm is not past the edge"),
+        (lambda b: place(b["U1"], against=Edge.TOP, overhang=7), TypeError,
+         "U1: overhang= takes a distance, such as 7 \\* mm, or True, not 7"),
         (lambda b: place(b["R1"], near=b["U1"]), ValueError, "R1: near= and within= go together"),
         (lambda b: place(b["R1"], against=Edge.TOP, within=mm), ValueError,
          "R1: near= and within= go together"),
@@ -263,6 +271,25 @@ def test_a_third_way_is_held_to_the_first_and_a_repeat_is_not_reported_again(boa
     board.add(said[0], said[1], again, said[2])
     found = board.conflicts()
     assert [(x.first, x.second) for x in found] == [(said[0], said[1]), (said[0], said[2])]
+
+
+def test_an_overhang_reads_as_it_was_written_and_is_one_aspect_with_the_inset(board):
+    u1 = board["U1"]
+    far = board.place(u1, against=Edge.TOP, overhang="7mm")
+    assert str(far) == "place(U1, against=Edge.TOP, overhang=7 mm)"
+    assert far.data() == {"place": "U1", "against": "top", "overhang": 7_000_000}
+    full = place(u1, against=Edge.TOP, overhang=True)
+    assert str(full) == "place(U1, against=Edge.TOP, overhang=True)"
+    assert full.data() == {"place": "U1", "against": "top", "overhang": True}
+    # Not said, it is not there.
+    assert place(u1, against=Edge.TOP, overhang=False) == place(u1, against=Edge.TOP)
+    assert "overhang" not in place(u1, against=Edge.TOP).data()
+    a = _line() - 9
+    board.place(u1, against=Edge.TOP, inset=mm)
+    b = _line() - 1
+    (found,) = board.conflicts()
+    assert str(found) == (f"U1: inset from the top edge is 7 mm past it ({HERE}:{a}) and "
+                          f"1 mm ({HERE}:{b})")  # fmt: skip
 
 
 def test_conflicts_come_by_part_as_references_are_read():

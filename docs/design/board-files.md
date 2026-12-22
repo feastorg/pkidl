@@ -136,6 +136,8 @@ the board is the build's.
   or the part is as far in as keeps its copper the distance the board's `rules(edge=)`
   say from it, whichever is further, and the choices say which. Along the edge it is
   centred. Two edges are a corner.
+- `overhang=` with `against=` an edge, in place of `inset=`: past the edge ("As built, a
+  part past the edge", below).
 - `facing=` an edge: the side that is up in the library footprint is turned to it.
 - `outward=` a side of the part, with `against=` an edge: that side is the one at the
   edge. A side is named once, by where it is on the footprint as it is drawn:
@@ -232,8 +234,9 @@ the board is the build's.
   drawing. A footprint with neither a courtyard nor a fabrication drawing has its body
   on the silk, as older libraries draw it, and its outline takes that in: seven of the
   fan controller's ten footprints are such, its fan headers among them, whose housing
-  reaches 2.4 mm past their pads. What follows from it and is not settled: a connector
-  drawn to overhang the board's edge is now off the board (#34), a through-hole part's
+  reaches 2.4 mm past their pads. A connector
+  drawn to overhang the board's edge is off the board unless it is said to (`overhang=`,
+  below). What follows from it and is not settled: a through-hole part's
   housing on the front keeps parts off the back beneath it (#35), and a row moved in
   for its copper can meet a hole it cleared (#36).
 - `align`: the parts' first pins are a whole number of grid steps apart. Checked, not
@@ -1046,6 +1049,35 @@ Open after this:
 - **A cut-out left unfinished is ignored**, as a stub is: three sides of a slot drawn
   inside a closed outline leave the board whole, with nothing said.
 
+**As built, a part past the edge** (#34): a USB plug or a DB25 is drawn with a body that
+has to stand past the edge to be of use. `place(j1, against=Edge.RIGHT,
+outward="socket", overhang=7 * mm)` puts its outline 7 mm past that edge, and
+`overhang=True` as far past it as its copper allows: until a pad, or a hole of it, is as
+near the edge as `rules(edge=)` let copper be. The choices say how far that is. It goes
+with `along=`, `after=` and `before=` as any part against an edge does. With nothing said,
+a part past the edge is off the board, as it was.
+
+The edge is a side of the box around the outline, as it is for `against=`, and `overhang=`
+is measured from there on an outline of any shape. The part may be past that side, and
+over what is cut out of it: a rounded corner, or a notch that opens on it. Past any other
+edge, or over a slot inside the board, it does not fit. Its pads are held to the outline
+as it is drawn, notches and all, and `overhang=True` does not look for a notch: it is
+reported where its pads are too near one. A problem says the most there is:
+
+```
+P1.5 is on or past the board's edge, and the rules keep copper 0.5 mm from it: overhang= can be 8.53525 mm at the most
+```
+
+Which way round the part is has to be said, by `outward=` or `facing=`: turned for its
+shortest connections, a plug could as well open onto the board. What of a part is past the
+edge is not counted against an `inside`.
+
+On `pcb-usb-ft245r-parallel-adapter`, whose edge narrows to a tab with rounded corners, the USB
+plug is 8.535 mm past the left edge and the DB25 14.74 mm past the right, both by
+`overhang=True`. Placed, routed and checked by KiCad 10.0.8 (2026-12-22): no error,
+nothing unconnected, and six `silk_edge_clearance` warnings, where the silk of the two
+bodies crosses the edge. That silk is the footprints' own and is left as it is.
+
 **As built, the centre and a side:** `place(u1, centre=True)` puts the middle of the
 part's outline at the middle of the board. It is one place, so an edge or `between=`
 beside it is held to it and reported where they are apart.
@@ -1742,8 +1774,7 @@ board.route()
 ```
 
 **Needs:** a stackup and impedance-driven width and gap; `diff_pair` with skew and a
-reference plane that must be unbroken under it (checked); `overhang`; keepouts relative
-to a part.
+reference plane that must be unbroken under it (checked); keepouts relative to a part.
 
 **Question:** on two layers, a 90 Ohm pair over a 1.6 mm board is wide; pkidl should say
 so ("the pair needs 1.9 mm width at this stackup") rather than silently route it narrow.

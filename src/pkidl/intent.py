@@ -160,6 +160,7 @@ class Place(Statement):
     at: tuple[Length, Length] | None = None
     of: Pin | None = None
     on: Fixed | None = None
+    overhang: Length | bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.part, Part):
@@ -247,6 +248,17 @@ class Place(Statement):
             raise ValueError(f"{self.part}: inset= is measured from an edge: give against=")
         if self.inset is not None and self.inset < Length(0):
             raise ValueError(f"{self.part}: inset= {self.inset} is outside the board")
+        if not isinstance(self.overhang, bool | Length):
+            raise TypeError(f"{self.part}: overhang= takes a distance, such as 7 * mm, or True, "
+                            f"not {self.overhang!r}")  # fmt: skip
+        if self.overhang is not False:
+            if self.against is None:
+                raise ValueError(f"{self.part}: overhang= is past an edge: give against=")
+            if self.inset is not None:
+                raise ValueError(f"{self.part}: inset= is in from the edge and overhang= is "
+                                 "past it: give one")  # fmt: skip
+            if isinstance(self.overhang, Length) and self.overhang <= Length(0):
+                raise ValueError(f"{self.part}: overhang= {self.overhang} is not past the edge")
         if (self.near is None) != (self.within is None):
             raise ValueError(f"{self.part}: near= and within= go together: what it is near, "
                              "and how near")  # fmt: skip
@@ -275,8 +287,8 @@ class Place(Statement):
             object.__setattr__(self, "between", tuple(sorted(pair, key=_by_ref)))
 
     def _said(self) -> Iterator[tuple[str, Any]]:
-        for name in ("on", "at", "of", "against", "inset", "between", "facing", "near",
-                     "within", "side", "toward", "centre", "outward", "along", "after",
+        for name in ("on", "at", "of", "against", "inset", "overhang", "between", "facing",
+                     "near", "within", "side", "toward", "centre", "outward", "along", "after",
                      "before", "at_least"):  # fmt: skip
             if (value := getattr(self, name)) is not None and value is not False:
                 yield name, value
@@ -293,7 +305,10 @@ class Place(Statement):
     def claims(self) -> dict[tuple[str, str], object]:
         claims: dict[tuple[str, str], object] = {}
         if self.against is not None:
-            claims[self.part.ref, f"inset from the {self.against.value} edge"] = self.inset
+            # One aspect: a part is in from an edge or past it.
+            how = (self.inset if self.overhang is False else "as far past it as its copper allows"
+                   if self.overhang is True else f"{self.overhang} past it")  # fmt: skip
+            claims[self.part.ref, f"inset from the {self.against.value} edge"] = how
         if self.facing is not None:
             claims[self.part.ref, "facing"] = self.facing
         if self.along is not None:
@@ -1027,12 +1042,14 @@ def place(
     at: tuple[Length | str, Length | str] | None = None,
     of: Pin | None = None,
     on: Fixed | None = None,
+    overhang: Length | str | bool = False,
 ) -> Place:
     """Say where *part* goes: *at* a point of the board, two lengths across and down
     from its top left corner, where the footprint's origin goes, or the pin *of* the
     part that is named; *on* something fixed on the board, as ``board.fixed`` gives it,
     *at* a point of that thing in its own footprint's coordinates, and free to overlap
-    it; *against* an edge of the board, *inset* from it, with the
+    it; *against* an edge of the board, *inset* from it, or with its outline an
+    *overhang* past it, ``True`` for as far as its copper may go, with the
     side of it named *outward* to that edge (``annotate(sides=)`` names a part's sides),
     and *along* the edge by a share of it, ``1 / 3``, or a distance, ``12 * mm``, from
     its top end or its left end to the part's middle, or *after* or *before* another
@@ -1053,7 +1070,9 @@ def place(
                  length(along) if isinstance(along, str)
                  else float(along) if isinstance(along, Fraction) else along,
                  after, before, None if at_least is None else length(at_least),
-                 at=at, of=of, on=on, source=_written_at())  # type: ignore[arg-type]  # fmt: skip
+                 at=at, of=of, on=on,  # type: ignore[arg-type]
+                 overhang=length(overhang) if isinstance(overhang, str) else overhang,
+                 source=_written_at())  # fmt: skip
 
 
 def align(*parts: Part, grid: Length | str) -> Align:
