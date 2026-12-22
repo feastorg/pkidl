@@ -50,10 +50,14 @@ Every part needs a place. `board.place(part, ...)` takes one way of saying where
 | Say | Means |
 |---|---|
 | `near=pin_or_part, within=5 * mm` | the nearest clear place; add `toward=Edge.TOP` for a side of it, `at_least=1 * mm` for room |
-| `against=Edge.LEFT` | along that edge; add `inset=`, `along=0.3` (a share of the edge) or `after=`/`before=` a part |
+| `against=Edge.LEFT` | along that edge; add `inset=` (from the edge to the middle of its nearest pads), `along=0.3` (a share of the edge) or `after=`/`before=` a part |
 | `between=(a, b)` | midway; an edge may be added |
 | `centre=True` | the middle of the board |
 | `at=(10 * mm, 4 * mm)` | a point, across and down from the outline's top left corner; `of=pin` puts that pin there |
+
+`within=` and `at_least=` are from pad to pad, and not between outlines. A part that hangs
+over the edge, a plug or a connector whose body stands past it, says `overhang=True`, or how
+far, with `against=`.
 
 With any of them: `side="back"`, and `facing=Edge.TOP`, the edge that the top of the
 footprint as it is drawn turns to. For a connector whose opening matters, name a side of
@@ -62,7 +66,10 @@ then `board.place(j1, against=Edge.RIGHT, outward="socket")`.
 
 - `board.row(parts, along=Edge.BOTTOM)`, or `board.row(parts, beside=u1,
   toward=Edge.RIGHT, pitch=3 * mm)`.
-- `board.decouple(u1, [c1, c2], within=3 * mm)`: capacitors by its supply pins, one each.
+- `board.decouple(u1, [c1, c2], within=3 * mm)`: capacitors by its supply pins, one each,
+  the supply's pad to the pin. `near=` a pin may bring the ground pad to it.
+- Which way round a part is, where nothing says, is by its shortest wiring. Where it matters
+  say `facing=`.
 - `board.inside(board.area(Edge.LEFT, share=1 / 3), parts)` keeps parts in an area.
 - `place(...)` and `row(...)` imported from pkidl make the same statements without a
   board, so a repeated block is a function that returns a list for `board.add(*...)`.
@@ -77,15 +84,37 @@ A mounting hole that is a part of the circuit is placed already.
   current goes: parts, pins, or nets by name. The nets on it are laid as wide as it needs,
   and the build measures the copper it got. **A supply with no path is laid as thin as a
   signal.** Say the return as well.
-- `board.pour("GND", layer="B.Cu")`: a net over all of a layer, `"F.Cu"` or `"B.Cu"`. One
-  net to a layer this way. For a pour of your own shape, `board.zone("VIN", "F.Cu", [(x,
-  y), ...], priority=1)`.
+- `board.pour("GND", layer="B.Cu", whole=True)`: a net over all of a layer, `"F.Cu"` or
+  `"B.Cu"`. With `whole=True` the router keeps other tracks off it but for short hops.
+- `board.pour("VIN", layer="F.Cu", around=[j1, q1.pin(5), c3])`: a net in copper round those
+  parts and pins, which follows them. This is how to carry a current, or to give a supply
+  more copper than its current asks for. A `path` both of whose ends are in it is held to
+  the pour's width and needs no wide track.
+- `board.stitch("GND", every=5 * mm)`: vias between a net's pours on the two faces. They take
+  room labels would have: where labels are left out, say more than 5 mm.
 - `board.route()` routes the board when it is built.
 
+## Labels
+
+`board.label(j1, {1: "5V", 2: "GND"})` prints a text by each pin, `board.label(j1)` each pin's
+net, and `board.label(led, "PWR")` one by the part. They follow the part, and parts are kept
+out of their way. References are placed by the build. What has no clear place is in
+`built.unprinted`.
+
+## Drawing directly
+
 `zone`, `track(start, end, width, net, layer)`, `via(at, size, drill, net)` and
-`text("5V", at, layer="F.SilkS")` draw directly. They take plain millimetres in KiCad's
+`text("REV A", at, layer="F.SilkS")` draw at a place. They take plain millimetres in KiCad's
 own coordinates, and not from the outline's corner: `board.extent` is the outline's
-`(left, top, right, bottom)` in them. Label connectors with `text`.
+`(left, top, right, bottom)` in them.
+
+## Changing a board that is built
+
+`Board.from_inputs(__file__, layout="layout.json")` keeps what the last good build settled in
+that file. The next build starts from it: a part stays where it was while what is said of it
+holds there, and a track while nothing is in its way. `board.solve().changes` says each part
+that moved and why. So change what the file says and build again. Deleting the file lays the
+board out from nothing.
 
 ## When it does not build
 
