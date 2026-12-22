@@ -5,7 +5,7 @@ import math
 import pytest
 from shapely.geometry import Point, Polygon, box
 
-from pkidl.dsn import Via, Wire, write_dsn
+from pkidl.dsn import Via, Wire, read_ses, write_dsn
 from pkidl.project import NetClass
 from pkidl.sexpr import find, find_all, parse
 
@@ -239,3 +239,22 @@ def test_loose_routes_are_wiring_the_router_may_move(tmp_path):
     assert '(wire (path F.Cu 3000 12000 -10000 22000 -10500) (net "HV") (type normal))' in text
     assert '(via "Via[0-1]_1000:500_um" 15000 -12000 (net "HV") (type normal))' in text
     assert '(padstack "Via[0-1]_1000:500_um"' in text and "(type protect)" not in text
+
+
+def test_a_plane_of_a_wired_net_is_an_area_of_wiring(tmp_path):
+    square = [(1.0, 1.0), (5.0, 1.0), (5.0, 4.0), (1.0, 4.0)]
+    planes = [("A", "F.Cu", square), ("HV", "B.Cu", square)]
+    text = write_dsn(tmp_path / "b.dsn", FOOTPRINTS, OUTLINE, CLASSES, MEMBERS,
+                     planes=planes, wired={"A"}).read_text()  # fmt: skip
+    corners = "1000 -1000  5000 -1000  5000 -4000  1000 -4000  1000 -1000"
+    area = f'(wire (polygon F.Cu 0  {corners}) (net "A") (type protect))'
+    assert text.index(area) > text.index("  (wiring") and '(plane "A"' not in text
+    assert f'(plane "HV" (polygon B.Cu 0  {corners}))' in text
+
+
+def test_an_area_in_a_session_is_no_track(tmp_path):
+    (tmp_path / "b.ses").write_text("""(session b (routes (resolution um 10) (network_out
+      (net A (wire (polygon F.Cu 0 0 0 10000 0 10000 -10000 0 0))
+             (wire (path F.Cu 5000 50000 -100000 60000 -100000))))))""")
+    wires, vias = read_ses(tmp_path / "b.ses")
+    assert [w.points for w in wires] == [[(5.0, 10.0), (6.0, 10.0)]] and vias == []

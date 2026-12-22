@@ -16,7 +16,7 @@ KiCad's DRC judges the result.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -213,6 +213,7 @@ def write_dsn(
     cutouts: Sequence[Sequence[Point]] = (),
     avoid: Mapping[str, float] | None = None,
     loose: tuple[Sequence[Wire], Sequence[Via]] = ((), ()),
+    wired: Collection[str] = (),
 ) -> Path:
     """Write *path* for routing *footprints* (placed board nodes) inside *outline*.
 
@@ -236,17 +237,19 @@ def write_dsn(
     between copper and a hole (0.25 mm unless a project says), is more than the first
     class's clearance, the circle is wider by the rest.
 
-    With *only*, just those nets are routed; every pin stays an obstacle. *fixed*
-    routes (as ``read_ses`` returns them) are written as protected wiring: the
-    router keeps them and routes around them. *loose* ones are wiring it starts from and
-    may move or take up. *class_clearances* sets the router's
-    clearance between two classes' nets, in mm, over their own. *areas* are keepouts
-    no track or via may enter on their layer: (layer, polygon in board mm). *planes*
-    are pours the router may connect through: (net, layer, hole-free polygon in
-    board mm), as ``pkidl.fill.prefill`` makes them; route with ``plane_as_obstacle``
-    so other nets keep out of them. A curve of either has no more corners than keep it
-    within ``COARSE`` of where it is (``_fewer``). On each layer of *avoid* a track costs the router
-    that many times its length, whichever way it runs.
+    With *only*, just those nets are routed; every pin stays an obstacle. *fixed* routes
+    (as ``read_ses`` returns them) are written as protected wiring: the router keeps
+    them and routes around them. *loose* ones are wiring it starts from and may move or
+    take up. *class_clearances* sets the router's clearance between two classes' nets,
+    in mm, over their own. *areas* are keepouts no track or via may enter on their
+    layer: (layer, polygon in board mm). *planes* are pours the router may connect
+    through: (net, layer, hole-free polygon in board mm), as ``pkidl.fill.prefill``
+    makes them; route with ``plane_as_obstacle`` so other nets keep out of them. Those
+    of the nets in *wired* are written as wiring and not as planes, which other nets may
+    cross all the same: Freerouting 2.5.0 reaches a plane on the front by the front
+    alone, and never up from the back by a via. A curve of either has no more corners
+    than keep it within ``COARSE`` of where it is (``_fewer``). On each layer of *avoid*
+    a track costs the router that many times its length, whichever way it runs.
     """
     padstacks: dict[str, list[str]] = {}
     images: list[str] = []
@@ -357,7 +360,8 @@ def write_dsn(
         *(f'    (keepout "" (polygon {layer} 0  {closed(poly)}))'
           for layer, whole in areas or [] for poly in _fewer(whole)),
         *(f"    (plane {_q(net)} (polygon {layer} 0  {closed(poly)}))"
-          for net, layer, whole in planes or [] for poly in _fewer(whole)),
+          for net, layer, whole in planes or [] if net not in wired
+          for poly in _fewer(whole)),
         f"    (via {_q(via_names[default.name])})",
         f"    (rule (width {_n(default.track_width * 1000)}) "
         f"(clearance {_n(default.clearance * 1000)}))",
@@ -397,6 +401,9 @@ def write_dsn(
             lines.append(f"    (class_class (classes {_q(a)} {_q(b)}) "
                          f"(rule (clearance {_n(clearance * 1000)})))")  # fmt: skip
     lines += ["  )", "  (wiring"]
+    for net, layer, whole in planes or []:
+        lines += [f"    (wire (polygon {layer} 0  {closed(poly)}) (net {_q(net)}) (type protect))"
+                  for poly in _fewer(whole) if net in wired]  # fmt: skip
     laid = [("protect", *fixed), ("normal", *loose)]
     for how, w in ((how, w) for how, wires, _ in laid for w in wires):
         pts = " ".join(f"{_n(x * 1000)} {_n(-y * 1000)}" for x, y in w.points)
@@ -504,7 +511,8 @@ def read_ses(path: Path) -> tuple[list[Wire], list[Via]]:
         name = str(net[1])
         for wire in find_all(net, "wire"):
             p = find(wire, "path")
-            assert p is not None
+            if p is None:  # an area it was given, and not a track
+                continue
             coords = [float(v) for v in p[3:] if not isinstance(v, list)]
             pts = [(round(coords[i] / scale, 6), round(-coords[i + 1] / scale, 6))
                    for i in range(0, len(coords), 2)]  # fmt: skip

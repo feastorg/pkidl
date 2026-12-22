@@ -102,6 +102,7 @@ class Freerouting:
             cutouts=job.cutouts,
             avoid=dict(job.avoid),
             loose=job.loose,
+            wired=job.wired,
         )
         log = outdir / f"freerouting{suffix}.log"
         ses = freerouting(dsn, outdir / f"{name}{suffix}.ses", passes=self.passes, log=log,

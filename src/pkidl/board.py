@@ -336,13 +336,14 @@ class Board:
                 there = _listed([f.label for f in self.fixed]) if self.fixed else "nothing"
                 raise LookupError(f"{statement}: {on} is not fixed on this board, which "
                                   f"has {there}")  # fmt: skip
-            if isinstance(statement, Pour) and self.extent is None:
+            if isinstance(statement, Pour) and not statement.around and self.extent is None:
                 raise ValueError("pour over the whole board before its outline is drawn")
         # One made for another board may have its net by the name it goes by here.
         statements = tuple(replace(s, net=self._net(s.net)) if isinstance(s, Pour | Stitch) else s
                            for s in statements)  # fmt: skip
         for statement in statements:
-            if isinstance(statement, Pour) and statement not in self._statements:
+            if (isinstance(statement, Pour) and not statement.around
+                    and statement not in self._statements):  # fmt: skip
                 self._draw(statement)
             self._statements.setdefault(statement)
         return statements
@@ -734,23 +735,33 @@ class Board:
         net: Net | str,
         layer: str,
         *,
-        around: Iterable[Node] | None = None,
+        around: Iterable[Part | Pin] | Iterable[Node] | None = None,
         margin: float = 0.0,
         whole: bool = False,
         **zone: Any,
     ) -> Pour | None:
-        """Pour *net* on *layer*: over the whole board, or around its pads on the parts
-        *around* (their convex hull, each pad grown by *margin*), which follows the
-        placement, so a block placed twice gets its pour twice. Where the pour meets other
-        copper the fill keeps its clearance; where it meets another pour, priorities
-        decide. *zone* is as for ``zone``.
+        """Pour *net* on *layer*: over the whole board, or *around* some parts and pins,
+        ``around=[q1, q3, c115]``. Where the pour meets other copper the fill keeps its
+        clearance. *zone* is as for ``zone``.
+
+        Around parts and pins it takes in the pads of *net* on those and the board
+        between them, wherever they are placed: it is a statement, drawn when the board
+        is built, and again at each build. It fills where a pour over the whole layer
+        would, and two of different nets that would overlap share the room, each part of
+        it to the one whose pads are nearer; what one loses is in the build's result
+        (``Built.shared``). Its pads join it solidly, which takes more heat to solder: a
+        relief would be the neck of it. A ``path`` whose stretch it takes in, both ends
+        in one piece, is carried by it: the tracks of the net need not be as wide as the
+        current asks, and the reading says where the pour's neck is narrower than that.
+        See ``pkidl.around``.
 
         Over the whole board it is a statement, and given back: said twice it is one
         pour, and said twice with other settings it is a conflict, with both lines. The
         net is one of the circuit's, by its name there or the one ``name_nets`` gave it;
         a board with no circuit takes any name. It is drawn when it is said, so the
         outline is drawn first, and a board that is written and not built has it. Around
-        parts that are placed already it is no statement: it is drawn, and that is all.
+        placed footprints, as nodes, it is no statement: it is drawn there and then, the
+        convex hull of the net's pads on them, each grown by *margin*.
 
         A pour whose ``clearance`` or ``thermal_gap`` is not said has them from the
         board's ``rules`` when the board is built: both the rules' clearance, so the
@@ -768,11 +779,18 @@ class Board:
             raise ValueError("pour(): whole= keeps a layer for a pour over the whole board, "
                              "not for one around= parts")  # fmt: skip
         net = self._net(net)
-        if around is None:
-            statement = Pour(net, layer, **zone, whole=whole, source=intent._written_at())
+        placed: list[Any] = [] if around is None else list(around)
+        parts = tuple(of for of in placed if isinstance(of, Part | Pin))
+        if parts and len(parts) < len(placed):
+            raise TypeError("pour(): around= takes parts and pins, or placed footprints, not both")
+        if parts and margin:
+            raise TypeError("pour(): margin= is for around= placed footprints, not parts and pins")
+        if around is None or parts:
+            statement = Pour(net, layer, **zone, whole=whole, around=parts,
+                             source=intent._written_at())  # fmt: skip
             self.add(statement)
             return statement
-        self._pour(net.name, layer, pad_hull(around, net.name, margin), zone)
+        self._pour(net.name, layer, pad_hull(placed, net.name, margin), zone)
         return None
 
     def stitch(self, net: Net | str, *, every: Length | str = intent.EVERY) -> Stitch:
@@ -802,16 +820,22 @@ class Board:
             return self.circuit.net(net)
         return net if isinstance(net, Net) else Net(net, self.circuit)
 
-    def _draw(self, pour: Pour) -> None:
-        """The zone of a pour over the whole board."""
-        assert self.extent is not None  # ``add`` asks
-        x0, y0, x1, y1 = self.extent
+    def _draw(self, pour: Pour, pieces: Iterable[list[Point]] | None = None, over: int = 0
+              ) -> None:  # fmt: skip
+        """The zone of a pour over the whole board, or one for each of *pieces*, filled
+        before what has a priority under *over*."""
+        if pieces is None:
+            assert self.extent is not None  # ``add`` asks
+            x0, y0, x1, y1 = self.extent
+            pieces = [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]]
         said = {"min_thickness": pour.min_thickness, "thermal_bridge": pour.thermal_bridge,
-                "priority": pour.priority, "solid": pour.solid}  # fmt: skip
+                "priority": pour.priority + over,
+                "solid": pour.solid or bool(pour.around)}  # fmt: skip
         for key in ("clearance", "thermal_gap"):
             if (value := getattr(pour, key)) is not None:
                 said[key] = value
-        self._pour(pour.net.name, pour.layer, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], said)
+        for outline in pieces:
+            self._pour(pour.net.name, pour.layer, outline, said)
 
     def _pour(self, net: str, layer: str, outline: list[Point], zone: Mapping[str, Any]) -> None:
         """Draw a pour as a zone, and keep what its board's rules are to size of it."""

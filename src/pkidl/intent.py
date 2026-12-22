@@ -1010,7 +1010,9 @@ class Pour(Statement):
     """A net poured over the whole of a layer. Made with ``Board.pour``: lengths are in
     millimetres, as ``Board.zone`` takes them, and a clearance or thermal gap that is None
     was not said, and is the board's rules' to give. One kept *whole* has its layer to
-    itself, as far as a router can leave it that."""
+    itself, as far as a router can leave it that. One said *around* parts and pins is
+    poured round the pads of its net on those, and drawn when they are placed
+    (``pkidl.around``)."""
 
     net: Net
     layer: str
@@ -1021,9 +1023,12 @@ class Pour(Statement):
     priority: int = 0
     solid: bool = False
     whole: bool = False
+    around: tuple[Part | Pin, ...] = ()
 
     def __post_init__(self) -> None:
         poured_on(self.layer)
+        # The same ones in any order, and each once.
+        object.__setattr__(self, "around", tuple(sorted(dict.fromkeys(self.around), key=_by_pin)))
         if not isinstance(self.whole, bool):
             raise TypeError(f"pour(): whole= {self.whole!r} is not True or False")
         for name in ("clearance", "min_thickness", "thermal_gap", "thermal_bridge"):
@@ -1037,20 +1042,27 @@ class Pour(Statement):
         """What it says of the pour beyond its net and layer, where that is not what one
         that says nothing has."""
         return {f.name: getattr(self, f.name) for f in fields(self)
-                if f.name not in ("source", "net", "layer")
+                if f.name not in ("source", "net", "layer", "around")
                 and getattr(self, f.name) != f.default}  # fmt: skip
+
+    def _where(self) -> str:
+        return f", around=[{', '.join(map(str, self.around))}]" if self.around else ""
 
     def __str__(self) -> str:
         said = "".join(f", {k}={v}" for k, v in self._said().items())
-        return f"pour({self.net}, layer={_shown(self.layer)}{said})"
+        return f"pour({self.net}, layer={_shown(self.layer)}{self._where()}{said})"
 
     def mentions(self) -> tuple[Part, ...]:
-        return ()
+        return tuple(dict.fromkeys(_part_of(of) for of in self.around))
 
     def claims(self) -> dict[tuple[str, str], object]:
         said = ", ".join(f"{k}={v}" for k, v in self._said().items())
         claims: dict[tuple[str, str], object] = {
-            (BOARD, f"pour of {self.net} on {self.layer}"): said or "plain"
+            (
+                BOARD,
+                f"pour of {self.net} on {self.layer}"
+                + (f" around {', '.join(map(str, self.around))}" if self.around else ""),
+            ): said or "plain"
         }
         if self.whole:
             claims[(BOARD, f"the pour {self.layer} is kept whole for")] = self.net
@@ -1059,11 +1071,21 @@ class Pour(Statement):
     def data(self) -> dict[str, Any]:
         said = {k: round(v * 1_000_000) if k not in ("priority", "solid", "whole") else v
                 for k, v in self._said().items()}  # fmt: skip
+        if self.around:
+            said["around"] = [of.ref if isinstance(of, Part) else {"pin": [of.part.ref, of.number]}
+                              for of in self.around]  # fmt: skip
         return {"pour": self.net.name, "layer": self.layer, **said}
 
     def check(self, circuit: Circuit) -> None:
+        super().check(circuit)
         if circuit.nets():  # a board drawn with no circuit has no nets to know
             circuit.net(self.net)
+        for of in self.around:
+            part = circuit.part(_part_of(of).ref)
+            pins = part.pins() if isinstance(of, Part) else (part.pin(of.number),)
+            if not any(pin.net == self.net for pin in pins):
+                raise LookupError(f"{of} {'has no pad' if isinstance(of, Part) else 'is not'} "
+                                  f"on {self.net}")  # fmt: skip
 
 
 @dataclass(frozen=True)

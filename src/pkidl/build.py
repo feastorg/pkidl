@@ -5,22 +5,23 @@ area kept clear of copper as a rule area, has a router route the board if the bo
 file said ``route()``, and writes the board and its project. The ``Board`` is left as
 it was: built twice, it gives the same files twice.
 
-A board is not built from statements that conflict or do not hold, or with a part
-nothing places: ``BuildError`` says each, with the line it was written on. A router that
-leaves connections unmade does not stop the build. What it says is in the result
-(``Built.routed``), and KiCad's DRC judges the board that was written. What a run with
-the pours known leaves cut off is joined to the rest of its net by a track where one can
-be laid, the pour kept, and the result says so (``Routed.joined``). A pad whose relief
-its pour starves and that its net joins by something else is joined to the pour solidly,
-which is no reason to route again, and the result names it (``Routed.solid``). A track
-or a via the routed board has in an area kept clear of copper is in the result too
-(``Routed.kept_out``): the router was told of the area, and the board is checked for
-what it did. Each ``path`` the board file said is measured on the routed board, and what
-its copper comes to is in the result as well (``Routed.paths``). Each pin a path goes to that a track of its width cannot come to is
-found before the router is run, and the track is laid narrower for the last of the way in
-to it (``Built.tight``, ``pkidl.reach``). Those stretches are in a group for the pin
-(``in to U1.17``), and ``<name>.kicad_dru`` lets that group, and nothing else, be as narrow
-as it was laid. The reading of a path that goes to such a pin says how narrow and how far.
+A board is not built from statements that conflict or do not hold, or with a part nothing
+places: ``BuildError`` says each, with the line it was written on. A router that leaves
+connections unmade does not stop the build. What it says is in the result
+(``Built.routed``), and KiCad's DRC judges the board that was written. What a run with the
+pours known leaves cut off is joined to the rest of its net by a track where one can be
+laid, the pour kept, and the result says so (``Routed.joined``). A pad whose relief its pour
+starves and that its net joins by something else is joined to the pour solidly, which is no
+reason to route again, and the result names it (``Routed.solid``). A track or a via the
+routed board has in an area kept clear of copper is in the result too (``Routed.kept_out``):
+the router was told of the area, and the board is checked for what it did. Each ``path`` the
+board file said is measured on the routed board, and what its copper comes to is in the
+result as well (``Routed.paths``). Each pin a path goes to that a track of its width cannot
+come to is found before the router is run, and the track is laid narrower for the last of
+the way in to it (``Built.tight``, ``pkidl.reach``). Those stretches are in a group for the
+pin (``in to U1.17``), and ``<name>.kicad_dru`` lets that group, and nothing else, be as
+narrow as it was laid. The reading of a path that goes to such a pin says how narrow and how
+far.
 
 A net a ``path`` goes through whose current needs a wider track than the board's
 ``rules(track=)`` is in a net class of that width, named for it (``0.562 mm``): the
@@ -78,6 +79,7 @@ from typing import TYPE_CHECKING
 from shapely.geometry import LinearRing, LineString, Point, Polygon
 
 from pkidl import layout
+from pkidl.around import held, outlines
 from pkidl.dsn import Via, Wire, via_padstack
 from pkidl.fill import (
     Cut,
@@ -137,8 +139,9 @@ class Built:
     router proposed (None for a board that did not say ``route()``), the vias that stitch
     each net said to be stitched, which are not among the router's, what is left of each
     pour kept ``whole``, each text that has no clear place on the silkscreen, as a
-    sentence, and each pin of a routed board that its path's track is too wide to come
-    to, with how it was laid there."""
+    sentence, each pin of a routed board that its path's track is too wide to come to,
+    with how it was laid there, and what each pour round some parts gave up to another,
+    as a sentence."""
 
     board: Path
     project: Path | None
@@ -148,6 +151,7 @@ class Built:
     whole: tuple[Kept, ...] = ()
     unprinted: tuple[str, ...] = ()
     tight: tuple[Tight, ...] = ()
+    shared: tuple[str, ...] = ()
 
 
 KICAD, MODEL = "KiCad", "model"  # whose word a build's pours are checked by
@@ -360,8 +364,18 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                             pose.back, nets=nets))
         )  # fmt: skip
 
+    # Each pour round some parts, now that they are placed, before what it is sized by.
+    rounds = [s for s in canonical(said) if isinstance(s, Pour) and s.around]
+    gap = rules.clearance.mm if rules is not None else 0.4  # as ``Board.zone`` has it
+    drawn, cannot = outlines(rounds, [i for i in built.items if i[0] == "footprint"], gap)
+    if cannot:
+        raise BuildError(name, cannot)
+    over = 1 + max((s.priority for s in said if isinstance(s, Pour) and not s.around), default=0)
+    for one in drawn:
+        built._draw(one.pour, [list(piece) for piece in one.pieces], over)
+
     if rules is not None:
-        built.items = [_sized(item, board._unsized, rules.clearance.mm)
+        built.items = [_sized(item, built._unsized, rules.clearance.mm)
                        for item in built.items]  # fmt: skip
 
     keepouts: list[tuple[str, list[tuple[float, float]]]] = []
@@ -399,7 +413,18 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
         # A net a path makes wider is in a class of its width, named for the width.
         paths = [s for s in canonical(said) if isinstance(s, Said)]
         members: dict[str, list[str]] = {}
+        # A stretch with both ends in one piece of a pour round some parts is carried by
+        # it, as is one of a net with a layer kept whole for its pour. A net with no other
+        # stretch has no need of wider tracks.
+        stretches = [s for path in paths for s in path.stretches(board.circuit)[0]]
+        planes = {s.net.name for s in whole}
+        poured_in = [s for s in stretches if s.net.name in planes or any(
+            one.pour.net == s.net and {str(pin) for end in s.ends for pin in end} <= pads
+            for one in drawn for pads in one.pads)]  # fmt: skip
+        tracked = {s.net.name for s in stretches if s not in poured_in}
         for net, wide in widths(paths, board.circuit, rules).items():
+            if net not in tracked:
+                continue
             if str(wide) not in members:
                 classes.append(NetClass(str(wide), rules.clearance.mm, wide.mm))
             members.setdefault(str(wide), []).append(net)
@@ -460,8 +485,10 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
             for stretch in (s for path in paths for s in path.stretches(board.circuit)[0]):
                 ends.setdefault(stretch.net.name, set()).update(
                     str(pin) for end in stretch.ends for pin in end)  # fmt: skip
-            narrow = tight(unrouted, widths(paths, board.circuit, rules), ends, rules,
-                           Job.hole_clearance)  # fmt: skip
+            # A net its pours carry is laid no wider than any other, and comes to any pin.
+            wider = {net: w for net, w in widths(paths, board.circuit, rules).items()
+                     if net in tracked}  # fmt: skip
+            narrow = tight(unrouted, wider, ends, rules, Job.hole_clearance)
 
             judged: list[str] = []  # who was asked, each time
 
@@ -545,14 +572,18 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 # routed board shows it still is.
                 planes=grounded(prefill(unrouted, *fill_as), {s.net.name: s.layer for s in whole}),
                 avoid={s.layer: AVOID[0] for s in whole},
+                wired=frozenset(s.net.name for s in rounds)
+                - {s.net.name for s in said if isinstance(s, Pour) and not s.around},
             )
+            job = replace(job, held=held(job.planes, job.wired, unrouted, gap, rules.track.mm,
+                                         NetClass.via_diameter))  # fmt: skip
             router = router or Freerouting()
             narrowing = Narrowing(router, unrouted, narrow) if narrow else None
             router = Sparing(narrowing or router)
 
             def made(router: Router, job: Job) -> Routed:
                 now = poured(router, job, outdir, name, cut, refill)
-                if job.avoid:  # the paths go first where the layer is open, if they must
+                if job.avoid or job.held:  # the paths go first with it all open, if at all
                     return now
                 return path_first(router, job, outdir, name, ends, cut, refill, now)
 
@@ -599,25 +630,26 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                                             thickness=Length(round(board.thickness * 1_000_000)),
                                             plating=rules.plating,
                                             ways_in={t.pin: t.way_in() for t in narrow
-                                                     if t.narrow is not None}))  # fmt: skip
+                                                     if t.narrow is not None},
+                                            carried=poured_in))  # fmt: skip
         else:
             stitched = sew(built)
         project = projected(outdir / f"{name}.kicad_pro")
-        held: list[DruRule] = []
+        kept_to: list[DruRule] = []
         if members:
             # A class's width is what KiCad draws a track at, and no minimum: this is.
-            held = width_rules(classes[1:], "error", why)
+            kept_to = width_rules(classes[1:], "error", why)
         elif grouped:
-            held = [DruRule(f"{wide} path", "track_width", why[wide][0],
+            kept_to = [DruRule(f"{wide} path", "track_width", why[wide][0],
                             f"A.memberOfGroup('{wide} path')", "error", why[wide][1])
                     for wide in why if wide in grouped]  # fmt: skip
         # KiCad holds a track to the last rule that is of it, so these are after the rest.
-        held += [DruRule(f"in to {t.pin}", "track_width", ways_in[t.pin],
+        kept_to += [DruRule(f"in to {t.pin}", "track_width", ways_in[t.pin],
                          f"A.memberOfGroup('in to {t.pin}')", "error",
                          f"{t.pin} has no room for a track {t.wide} wide: it is {t.way_in()}")
                  for t in narrow if t.pin in ways_in]  # fmt: skip
-        if held:
-            write_rules(dru, held, WRITTEN)
+        if kept_to:
+            write_rules(dru, kept_to, WRITTEN)
         elif _ours(dru):
             dru.unlink()
     left = tuple(left_of(built.items, s.net.name, s.layer, *fill_as) for s in whole)
@@ -625,4 +657,6 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
     path = built.write(outdir / f"{name}.kicad_pcb")
     if board.layout is not None:
         layout.write(board.layout, layout.settled(board.circuit, said, solution))
-    return Built(path, project, solution, routed, stitched, left, unprinted, tuple(narrow))
+    shared = tuple(line for one in drawn for line in one.said)
+    return Built(path, project, solution, routed, stitched, left, unprinted, tuple(narrow),
+                 shared)  # fmt: skip

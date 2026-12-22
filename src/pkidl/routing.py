@@ -77,17 +77,20 @@ Refill = Callable[[Sequence[Wire], Sequence[Via], Sequence[str]],
 class Job:
     """One run of a router: what it routes, around what, and how.
 
-    *footprints* are placed board nodes and *outline* the board edge as a closed polygon,
-    in board millimetres, with *cutouts* the closed polygons cut out of the board within
-    it; the router is kept *edge_clearance* from both and
-    *hole_clearance* from an unplated hole, as KiCad is asked to hold them. *netclasses* and
-    their *members* are as ``pkidl.project.write_project`` takes them: the first is
-    Default. With *only*, just those nets are routed and every pin stays an obstacle.
-    *wires* and *vias* are there before routing and kept; those of *loose* the router
-    starts from, and may move. *class_clearances* is the
-    clearance between two classes' nets, in mm, over their own. *keepouts* (layer,
-    polygon) hold every track and via out. *planes* (net, layer, hole-free polygon, as
-    ``pkidl.fill.prefill`` makes them) are pours the router may connect through.
+    *footprints* are placed board nodes and *outline* the board edge as a closed
+    polygon, in board millimetres, with *cutouts* the closed polygons cut out of the
+    board within it; the router is kept *edge_clearance* from both and *hole_clearance*
+    from an unplated hole, as KiCad is asked to hold them. *netclasses* and their
+    *members* are as ``pkidl.project.write_project`` takes them: the first is Default.
+    With *only*, just those nets are routed and every pin stays an obstacle. *wires* and
+    *vias* are there before routing and kept; those of *loose* the router starts from,
+    and may move. The planes of the nets of *wired* are areas of a face that a track may
+    be brought to by either face, and *held* are strokes across those, which keep other
+    nets' tracks out and are no copper of the board (``pkidl.around.held``).
+    *class_clearances* is the clearance between two classes' nets, in mm, over their
+    own. *keepouts* (layer, polygon) hold every track and via out. *planes* (net, layer,
+    hole-free polygon, as ``pkidl.fill.prefill`` makes them) are pours the router may
+    connect through.
 
     How: *neck_down* lets a track narrow into a pin; *fan_out* lets the router lead
     each SMD pad out to a via before it routes, which a router may do with a narrower
@@ -107,7 +110,7 @@ class Job:
     vias: Sequence[Via] = ()
     class_clearances: Mapping[tuple[str, str], float] | None = None
     keepouts: Sequence[tuple[str, Sequence[Point]]] = ()
-    planes: Sequence[tuple[str, str, Sequence[Point]]] = ()
+    planes: Sequence[Plane] = ()
     neck_down: bool = True
     fan_out: bool = True
     cross_planes: bool = True
@@ -115,6 +118,8 @@ class Job:
     cutouts: Sequence[Sequence[Point]] = ()
     avoid: Mapping[str, float] = field(default_factory=dict)
     loose: tuple[Sequence[Wire], Sequence[Via]] = ((), ())
+    wired: frozenset[str] = frozenset()
+    held: Sequence[Wire] = ()
 
 
 @dataclass(frozen=True)
@@ -360,7 +365,7 @@ def poured(
         if not found and not run.unrouted:
             return Routed(tuple(_with(list(run.wires), list(job.wires))), tuple(run.vias),
                           tuple(runs), tuple(cuts))  # fmt: skip
-        if job.avoid and run.unrouted:
+        if (job.avoid or job.held) and run.unrouted:
             # Too dense for a layer to be kept: ``opened`` has it routed with none.
             return Routed(tuple(_with(list(run.wires), list(job.wires))), tuple(run.vias),
                           tuple(runs), tuple(cuts), left=tuple(found))  # fmt: skip
@@ -378,7 +383,7 @@ def poured(
         # is no net to blame and every pour gives way: each turn has fewer than the last.
         lost = {c.net for c in found} & {net for net, _, _ in planes}
         planes = [p for p in planes if p[0] not in lost] if lost else []
-    rest = staged(router, replace(job, planes=()), outdir, name)
+    rest = staged(router, replace(job, planes=(), held=()), outdir, name)
     left = tuple(cut(rest.wires, rest.vias)) if job.planes else ()
     last = Routed(rest.wires, rest.vias, (*runs, *rest.runs), tuple(cuts), left)
     best = min(stood, key=lambda r: r.unmade or 0, default=last)
@@ -432,6 +437,7 @@ def _join(
                 vias=[*vias, *stitches],
                 # Its tracks are of the nets whose pours are theirs to cut.
                 avoid={},
+                held=(),
                 # The pour of a net not routed here is whole by the check: no track
                 # is laid across as much of it as is its plane. The nets that are
                 # routed here cross each other's, as in the run with the pours known.
@@ -581,7 +587,7 @@ def path_first(
            and f"{_ref(fp)}.{pad[1]}" not in ends[str(n[-1])]}  # fmt: skip
     first = router.route(
         replace(job, footprints=unnet(list(job.footprints), off), only=frozenset(wide),
-                planes=(), neck_down=False),
+                planes=(), held=(), neck_down=False),
         outdir, name, PATH,
     )  # fmt: skip
     if first.unrouted != 0:
@@ -615,23 +621,29 @@ class Sparing:
     left it, whose tracks it may move to make way; where some are still unmade, all of the
     job is routed at the next cost, and so on. The run is the first that leaves nothing
     unmade, or the one that leaves the least. Files are named for the stage, with ``eased``
-    for each later cost and ``open`` for what was asked for again. A job that avoids no
-    layer is the router's as it is."""
+    for each later cost and ``open`` for what was asked for again. The strokes
+    a job holds its pours by (``Job.held``) are there at each cost, and not for what is
+    asked for again. A job that avoids no layer and holds no pour is the router's as it
+    is."""
 
     router: Router
 
     def route(self, job: Job, outdir: Path, name: str, stage: str = "") -> Run:
-        if not job.avoid:
+        if not (job.avoid or job.held):
             return self.router.route(job, outdir, name, stage)
+        held = list(job.held)
+        job = replace(job, held=())
 
         def named(*more: str) -> str:
             return "-".join(filter(None, (stage, *more)))
 
         best: Run | None = None
-        for turn, cost in enumerate(AVOID):
+        for turn, cost in enumerate(AVOID if job.avoid else AVOID[:1]):
             eased = [EASED] * turn
-            held = replace(job, avoid=dict.fromkeys(job.avoid, cost))
-            run = self.router.route(held, outdir, name, named(*eased))
+            hard = replace(job, avoid=dict.fromkeys(job.avoid, cost),
+                           wires=[*job.wires, *held])  # fmt: skip
+            run = self.router.route(hard, outdir, name, named(*eased))
+            run = replace(run, wires=_less(run.wires, held))
             if run.unrouted:
                 kept = {(v.net, v.at) for v in job.vias}
                 own = {s for w in job.wires for s in _segments(w)}
@@ -664,10 +676,11 @@ def opened(
     each run that left some was asked for those alone (``Sparing``). Nothing is run for a board
     *now* makes whole, or a job that avoids no layer. ``Routed.again`` says what came of
     it."""
-    if not now.unmade or not job.avoid:
+    if not now.unmade or not (job.avoid or job.held):
         return now
-    of = " and ".join(sorted(job.avoid))
-    free = make(_Within(router, f"all-{OPEN}"), replace(job, avoid={}))
+    pours = sorted({w.net for w in job.held})
+    of = " and ".join([*sorted(job.avoid), *(f"the pour of {net}" for net in pours)])
+    free = make(_Within(router, f"all-{OPEN}"), replace(job, avoid={}, held=()))
     said = [now.again] if now.again else []
     if free.unmade is None or free.unmade >= now.unmade:
         said.append(f"{now.unmade} connections are unmade, and no fewer with {of} open to every "
@@ -692,6 +705,35 @@ def lay(board: Board, routed: Routed) -> None:
             board.track(a, b, w.width, w.net, w.layer)
     for v in routed.vias:
         board.via(v.at, *via_size(v.padstack), v.net)
+
+
+def _less(wires: Sequence[Wire], strokes: Sequence[Wire]) -> tuple[Wire, ...]:
+    """*wires* without what of them lies along one of *strokes* of their net, which a router
+    may hand back in pieces, or with a track it brought to one."""
+    if not strokes:
+        return tuple(wires)
+    along: dict[tuple[str, str], list[Wire]] = {}
+    for s in strokes:
+        along.setdefault((s.net, s.layer), []).append(s)
+
+    def on(at: Point, s: Wire) -> bool:
+        (x0, y0), (x1, y1) = s.points[0], s.points[-1]
+        long = math.hypot(x1 - x0, y1 - y0)
+        t = ((at[0] - x0) * (x1 - x0) + (at[1] - y0) * (y1 - y0)) / long
+        off = abs((at[0] - x0) * (y1 - y0) - (at[1] - y0) * (x1 - x0)) / long
+        return off < 0.001 and -0.001 < t < long + 0.001
+
+    left = []
+    for w in wires:
+        own: list[Point] = []
+        for a, b in zip(w.points, w.points[1:], strict=False):
+            if any(on(a, s) and on(b, s) for s in along.get((w.net, w.layer), ())):
+                left += [replace(w, points=own)] if own else []
+                own = []
+            else:
+                own = [*(own or [a]), b]
+        left += [replace(w, points=own)] if own else []
+    return tuple(left)
 
 
 def _with(wires: list[Wire], authored: list[Wire]) -> list[Wire]:

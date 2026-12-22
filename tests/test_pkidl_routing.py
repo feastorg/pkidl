@@ -21,6 +21,7 @@ from pkidl.routing import (
     Routed,
     Run,
     Sparing,
+    _less,
     lay,
     opened,
     path_first,
@@ -1033,3 +1034,17 @@ def test_what_a_join_did_mend_is_kept_where_the_board_with_no_pour_is_worse(tmp_
     assert routed.wires == (JOINING, A_ROUTE) and routed.left == (other,)
     assert routed.unmade == 1 and routed.unjoined == (OFF_C5,)
     assert "join some of what was cut off" in routed.joined[0].replace("joins", "join")
+
+
+def test_what_lies_along_a_stroke_is_taken_out_of_a_track():
+    stroke = Wire("A", "F.Cu", 0.2, [(0.0, 5.0), (10.0, 5.0)])
+    # A stroke handed back in pieces, and with a track that ends on it.
+    pieces = [replace(stroke, points=[(0.0, 5.0), (4.0, 5.0)]),
+              replace(stroke, points=[(9.0, 5.0), (4.0, 5.0), (4.0, 9.0), (6.0, 9.0)])]  # fmt: skip
+    assert _less(pieces, [stroke]) == (
+        replace(stroke, points=[(4.0, 5.0), (4.0, 9.0), (6.0, 9.0)]),
+    )
+    # Another net's, another layer's, and a track across it are as they were.
+    others = [replace(stroke, net="B"), replace(stroke, layer="B.Cu"),
+              replace(stroke, points=[(5.0, 0.0), (5.0, 9.0)])]  # fmt: skip
+    assert _less(others, [stroke]) == tuple(others) and _less(pieces, []) == tuple(pieces)

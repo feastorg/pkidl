@@ -401,3 +401,17 @@ def test_freerouting_crosses_a_layer_it_is_to_avoid_in_a_short_hop(tmp_path, rou
     open_ = back(router.route(job, tmp_path, "b"))
     kept = back(router.route(replace(job, avoid={"B.Cu": AVOID[0]}), tmp_path, "b", "kept"))
     assert kept < 6 and kept < open_ / 2
+
+
+def test_freerouting_brings_a_track_to_a_pour_on_the_front_by_way_of_the_back(tmp_path, router):
+    """A wall across the front between a pour with a pad in it and the pad to join. As a
+    plane, Freerouting 2.5.0 leaves the one connection unmade."""
+    pad = ('(footprint "R" (at {x} 10) (property "Reference" "{ref}") '
+           '(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "C")))')  # fmt: skip
+    pour = [(3.0, 5.0), (10.0, 5.0), (10.0, 15.0), (3.0, 15.0)]
+    job = Job([parse(pad.format(x=x, ref=ref)) for x, ref in ((5, "C1"), (8, "C2"), (25, "C3"))],
+              OUTLINE, CLASSES[:1], {}, keepouts=[("F.Cu", WALL)], planes=[("C", "F.Cu", pour)],
+              fan_out=False, quick=True, wired=frozenset({"C"}))  # fmt: skip
+    run = router.route(job, tmp_path, "b")
+    assert run.unrouted == 0 and len(run.vias) == 2
+    assert {w.layer for w in run.wires} == {"F.Cu", "B.Cu"}

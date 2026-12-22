@@ -9,6 +9,16 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- `board.pour("VIN", layer="F.Cu", around=[q1, q3, c115])` pours a net round its pads on
+  parts and pins, as a statement: it is drawn when they are placed and is where they are at
+  each build. It fills where a pour over the whole layer would; two of different nets that
+  would overlap share the room, each part of it to the one whose pads are nearer, and
+  `Built.shared` says what each gave up and which pour is in pieces. Its pads join it
+  solidly. The router keeps other nets' tracks out of it unless a connection is left for
+  it. A `path` it takes in both ends of is carried by it, as is one on a net with a
+  layer kept `whole`: the tracks of the net are not made as wide as the current asks, and
+  the reading says where the neck is narrower than that. Given placed footprints,
+  `around=` draws a pour there and then, as it did. (#157)
 - Placement leaves room for labels. A part with labelled pins keeps a strip clear beside
   them, as deep as the longest, and one with a label of its own keeps room for that. A part
   `near=` something, or a row beside a part, goes outside that room where its `within=` lets

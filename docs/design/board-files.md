@@ -73,6 +73,7 @@ Under thirty lines, blank ones counted; no coordinates except the outline's (fro
 | `board.stitch("GND", every=5 * mm)` | vias that join a net's pours on the two faces | yes: a statement about a net poured on both faces; the vias go in once the board is routed (`pkidl.stitch`), and the build's result says how many |
 
 | `board.pour("GND", layer=, whole=True)` | a layer kept for its pour | yes: other nets' tracks cost the router many times their length there, and the build's result has what is on the layer all the same and how much of the pour is left |
+| `board.pour("VIN", layer=, around=[q1, q3, c115.pin(1)])` | a pour round some parts | yes: a statement, drawn when the parts are placed; two of different nets share the room between them, and a path both ends of which it takes in is carried by it |
 | `board.route()` | staged routing | yes: a statement; the build has a router (`pkidl.route.Freerouting` unless given another) route the board, with its pours known and checked (`pkidl.routing`) |
 | the build and the scorecard | KiCad files, refill, DRC, measures | yes: `board.build(dir)` writes the board and its project; `just corpus` builds each `board.py`, has KiCad refill and check it, and scores it under its reference |
 
@@ -1324,16 +1325,52 @@ files that pour the back, as they are and with `whole=True` (2026-12-22, checked
 | Mk2 power switch | 0, 0 | 167.4, 167.4 | 57%, 57% | 11, 11 | 378, 378 | 515, 1014 |
 | Fan controller | 0, 0 | 216.5, 30.9 | 80%, 86% | 42, 40 | 864, 850 | 44, 46 |
 
-The BB-PWR-8009 and the Mk2 were not made whole with the back held at either cost: each is
-the board it was, and takes longer to come to. What I tried beside it, on the ESP-12E
-breakout: the layer closed outright leaves 9 connections unmade; Freerouting's optimiser
-and other via costs change nothing worth having. On the motor board: Freerouting stops
-after 10 passes with no gain, which is no setting of 2.5.0, and a limit of 8 or 14 on the
-passes of the first run leaves twice the track on the back (196 and 163 mm, for 83). The cost is not one the boards rise or fall by in order
-(the bench supply is made whole at 12 and at 2, and not at 5, 8 or 30), so 12 is the best
-of eight tried across them and no law. Freerouting 2.5.0 has to be told of the
+The BB-PWR-8009 and the Mk2 were not made whole with the back held at either cost: each
+is the board it was, and takes longer to come to. Since #157 a path on a net with a
+layer kept whole asks no wide track of it, and the BB-PWR-8009 is routed at the first
+cost, in 9 s, to much the same: 18.9 mm of other nets' track on the back, 4 vias. What I
+tried beside it, on the ESP-12E breakout: the layer closed outright leaves 9 connections
+unmade; Freerouting's optimiser and other via costs change nothing worth having. On the
+motor board: Freerouting stops after 10 passes with no gain, which is no setting of
+2.5.0, and a limit of 8 or 14 on the passes of the first run leaves twice the track on
+the back (196 and 163 mm, for 83). The cost is not one the boards rise or fall by in
+order (the bench supply is made whole at 12 and at 2, and not at 5, 8 or 30), so 12 is
+the best of eight tried across them and no law. Freerouting 2.5.0 has to be told of the
 cost before the planes: after one it reads neither the cost nor the nets, routes nothing
 and says nothing is unrouted.
+
+**A pour round some parts** (#157): `board.pour("VIN", layer="F.Cu", around=[q1, q3, c115])`
+(`pkidl.around`). It takes parts and pins, is drawn once they are placed, and is worked
+out again at each build, so it is where they are.
+
+- **Its outline** is the hull of the net's pads on what is named, each grown by the
+  clearance. Its pads join it solidly: a relief of four half-millimetre spokes would be
+  the neck of a pour that is there to carry a current. They take more heat to solder.
+- **It fills where a pour over the whole layer would**: its priority is above the highest
+  of those.
+- **Two of different nets share the room** where their outlines come within the clearance
+  of each other: each part of it goes to the one whose pads are nearer, whatever order
+  they are said in. What each gives up, in square millimetres, is a line of
+  `Built.shared`, and so is one that other nets' pads or pours leave in pieces, with the
+  pads on each.
+- **The router** is told of it, so a pin of the net in it is joined by it. It is written as
+  an area of wiring and not as a plane, which Freerouting 2.5.0 can reach from its own
+  face only, never from the other by a via. Other nets' tracks are kept out of it by
+  strokes laid across it for the router alone (`pkidl.around.held`), which leave room by
+  each pad of another net for a via to the other face: free to cross, the router fenced
+  the solar charger's sense and battery pours into pieces with signals. A connection that
+  is left for it is asked for again with the pours open, as for a layer kept `whole`.
+- **A `path`** with both ends of a stretch in one piece of it is carried by it, and so is
+  one on a net with a layer kept `whole` for its pour. A net all of whose stretches are
+  carried has tracks as wide as any net's, not as wide as the current asks. The reading
+  has the neck of the stretch through its pour, as before, and says where it is narrower
+  than a track for the current would be: `a neck of 2 mm where 8 A needs 5.647 mm`. That
+  is a long track's width, and a neck a millimetre long is cooled by what it joins, so it
+  is said and fails nothing.
+
+The motor driver's battery and three phases are four such lines. Its driver is a TSSOP,
+and no wide track is asked for at it: the phases have necks of 0.61 to 0.79 mm, and the
+battery one of 1.92 mm, where 1.5 A needs 0.308 mm.
 
 One thing is mended (decided 2026-11-14, and as it is now 2026-12-22,
 `pkidl.routing.relieved`). A pad whose relief a pour starves, and that its net joins by
