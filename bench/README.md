@@ -41,7 +41,7 @@ working from that arm and none from the others, who may write a script of their 
 | `usb-parallel` | `pcb-usb-ft245r-parallel-adapter` | 23 | signals, a USB pair, 500 mA |
 | `motor-driver` | `bldc-gimbal-1d` | 30 | 1.5 A in, three phases, a part cooled by its pad |
 | `usb-serial-card` | `NRC2016_usb_sio` | 26 | mostly signals, through-hole, a 40-pin bus |
-| `solar-charger` | `OpenMPPT` | 42 | 8 A, which no track carries: 5.65 mm of copper |
+| `solar-charger` | `OpenMPPT` | 42 | a charging current that takes a pour and not a track |
 
 No pkidl board file had been written for any of them. `docs/design/board-files.md` has a
 sketch of one for OpenMPPT from the start of the project, which was never built. The

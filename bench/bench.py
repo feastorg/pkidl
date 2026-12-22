@@ -51,8 +51,21 @@ ARMS = ("free", "advice", "pkidl")  # each has what the one before it has, and o
 INPUTS = ("circuit.json", "mechanical.json", "footprints")
 TASKS: dict[str, dict] = tomllib.loads((BENCH / "tasks.toml").read_text())
 REVISIONS = sorted(name for name, t in TASKS.items() if "revises" in t)
-for _name in REVISIONS:  # one has the rules, power and brief of the board it revises
-    TASKS[_name] = {**TASKS[TASKS[_name]["revises"]], **TASKS[_name]}
+
+
+def _filled(task: dict) -> dict:
+    """*task* with the figure of each of its ``currents`` where its name is."""
+    named = task.get("currents", {})
+    power = [{**w, "amps": named.get(w["amps"], w["amps"])} for w in task["power"]]
+    words = {key: task[key] for key in ("brief", "changes") if key in task}
+    for name, amps in named.items():
+        words = {key: text.replace(f"{{{name}}}", f"{amps:g}") for key, text in words.items()}
+    return {**task, **words, "power": power}
+
+
+for _name in sorted(TASKS, key=lambda name: name in REVISIONS):
+    # A revision has the rules, power and brief of the board it revises, which comes first.
+    TASKS[_name] = _filled({**TASKS.get(TASKS[_name].get("revises", ""), {}), **TASKS[_name]})
 LAYOUTS = BENCH / "revisions"  # <task>/board.py: the board each revision starts from
 POINTS = 0.2  # the share of its parts that board may put at a point
 # Findings about a footprint library an attempt does not have, and not about its layout.

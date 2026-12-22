@@ -419,6 +419,23 @@ def test_every_arm_is_told_what_width_a_current_is_held_to(task):
         assert "{widths}" in (ROOT / "bench" / head).read_text()
 
 
+def test_a_named_current_is_said_once():
+    raw = bench.tomllib.loads((ROOT / "bench" / "tasks.toml").read_text())
+    named = [t for t in raw if "currents" in raw[t]]
+    assert named == ["solar-charger"]
+    for task in named:
+        changed = {**raw[task], "currents": {"panel": 2.5, "battery": 3.25}}
+        filled = bench._filled(changed)
+        assert {w["amps"] for w in filled["power"]} == {2.5, 3.25}
+        assert re.findall(r"(\d+(?:\.\d+)?) A\b", filled["brief"]) == ["2.5", "3.25", "3.25", "2.5"]
+        # The figures of today are nowhere else, in the revision or the README either.
+        revision = bench._filled({**changed, **raw[f"{task}-revised"]})
+        assert re.findall(r"(\d+(?:\.\d+)?) A\b", revision["changes"]) == ["3.25"]
+        readme = (ROOT / "bench" / "README.md").read_text()
+        row = next(line for line in readme.splitlines() if line.startswith(f"| `{task}` |"))
+        assert not re.search(r"\d A\b|\d mm", row)
+
+
 def test_a_revision_is_held_to_its_new_inputs(layout):
     start = parse((layout / "before.kicad_pcb").read_text())
     assert bench.gates("usb-parallel", start, CLEAN, CLEAN) == []
