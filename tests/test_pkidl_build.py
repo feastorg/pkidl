@@ -25,6 +25,7 @@ from pkidl.kicad import KicadError
 from pkidl.project import NetClass
 from pkidl.routing import Job, Run
 from pkidl.sexpr import Node, dumps, find, find_all, parse
+from pkidl.stitch import Stitched
 from pkidl.units import Length
 
 HERE = "test_pkidl_build.py"
@@ -1462,8 +1463,9 @@ def test_the_corpus_build_says_each_pad_taken_off_its_pour(tmp_path, monkeypatch
     kept = "GND keeps its pour: 1 via joins what was cut off to the rest of GND"
     routed = Routed((), (), (("", Run((), (), 0)),), left=(left,), unjoined=(line,),
                     judge="model", kept_out=(in_it,), joined=(kept,))  # fmt: skip
+    sewn = Stitched("GND", ((1.0, 2.0),))
     made = SimpleNamespace(routed=routed, solution=SimpleNamespace(poses={}, chosen=()),
-                           unprinted=())  # fmt: skip
+                           stitched=(sewn,), unprinted=())  # fmt: skip
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "board.py").write_text(
         "from types import SimpleNamespace\n"
@@ -1477,7 +1479,8 @@ def test_the_corpus_build_says_each_pad_taken_off_its_pour(tmp_path, monkeypatch
     assert said["unjoined"] == [line] and said["left"] == [str(left)]
     assert said["kept_out"] == [in_it] and said["joined"] == [kept]
     printed = capsys.readouterr().out.splitlines()
-    assert f"    {kept}" in printed
+    assert f"    {kept}" in printed and f"    {sewn}" in printed
+    assert said["stitched"] == ["1 via stitches the pours of GND"]
     assert f"    {line}" in printed and f"    left on the board as built: {left}" in printed
     assert f"    {in_it}" in printed
 
@@ -1902,3 +1905,95 @@ def test_a_pin_labelled_two_ways_is_not_built(board, tmp_path):
     board.label(board["P1"], {1: "IN"})
     with pytest.raises(BuildError, match="P1: label of pin 1 is SIG"):
         board.build(tmp_path)
+
+
+def _vias(written: Path) -> list[tuple[float, float]]:
+    return [(float(at[1]), float(at[2])) for via in find_all(parse(written.read_text()), "via")
+            if (at := find(via, "at")) is not None]  # fmt: skip
+
+
+def test_a_net_poured_on_both_faces_is_stitched_round_what_was_routed(board, tmp_path):
+    from shapely.geometry import LineString
+    from shapely.geometry import Point as At
+
+    board.stitch("GND", every=4 * mm)  # before its pours are said
+    _poured(board).pour("GND", layer="F.Cu")
+    across = Wire("A", "B.Cu", 0.25, [(101.0, 70.0), (139.0, 70.0)])
+    built = board.build(tmp_path / "one", router=Scripted(Run((across,), (B_VIA,), 0)))
+    (stitched,) = built.stitched
+    assert built.routed is not None and built.routed.vias == (B_VIA,)
+    assert _vias(built.board) == [B_VIA.at, *stitched.vias]
+    assert len(stitched.vias) > 30 and stitched.net == "GND"
+    track = LineString(across.points).buffer(0.125)
+    for p in stitched.vias:
+        assert track.distance(At(p)) >= 0.4 + 0.2
+        assert At(136, 76).distance(At(p)) >= 0.4 + 1.6 + 0.25  # the mounting hole
+        assert At(B_VIA.at).distance(At(p)) >= 0.4 + 0.4 + 0.2
+        assert 100.9 <= p[0] <= 139.1 and 50.9 <= p[1] <= 79.1
+    # The class's via, on the net, and the same files built again.
+    via = find_all(parse(built.board.read_text()), "via")[-1]
+    assert [float(str(find(via, k)[1])) for k in ("size", "drill")] == [0.8, 0.4]  # type: ignore[index]
+    again = board.build(tmp_path / "two", router=Scripted(Run((across,), (B_VIA,), 0)))
+    assert again.board.read_bytes() == built.board.read_bytes()
+
+
+def test_what_kicad_is_shown_has_the_vias_of_the_board_that_is_written(board, tmp_path, kicad):
+    kicad({"unconnected_items": []})
+    board.stitch("GND")
+    _poured(board).pour("GND", layer="F.Cu")
+    built = board.build(tmp_path / "out", router=Scripted(Run((B_ROUTE,), (B_VIA,), 0)))
+    asked = tmp_path / "out" / "breakout-poured-check.kicad_pcb"
+    assert _unlettered(asked) == _unlettered(built.board)
+    assert len(_vias(asked)) > 10
+
+
+def test_a_piece_of_pour_a_via_joins_is_not_routed_again(tmp_path):
+    board, at = _isles(tmp_path)
+    board.pour("GND", layer="F.Cu")
+    # Fenced in on both faces, the two pads are apart from the rest on each. The fence on
+    # the front is further out, so the piece in it lies over the rest of the back.
+    (x0, y0), (x1, y1) = (at["I1"][0] - 4, at["I1"][1] - 4), (at["I2"][0] + 4, at["I2"][1] + 4)
+    out = Wire("A", "F.Cu", 0.25, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
+    fence = [*_fenced(at["I1"], at["I2"], open_left=False), out]
+    asked = InTurns(fence, [])
+    with pytest.raises(IndexError):  # it is asked to join them by a track
+        board.build(tmp_path / "apart", router=asked)
+    board.stitch("GND")
+    router = InTurns(fence, [])
+    built = board.build(tmp_path / "sewn", router=router)
+    assert [stage for stage, _ in router.asked] == ["poured"]
+    assert built.routed is not None and built.routed.cut == ()
+
+
+def test_a_board_that_is_not_routed_is_stitched_round_what_it_has(board, tmp_path):
+    board.rules(track=0.25 * mm, clearance=0.2 * mm)
+    board.pour("GND", layer="B.Cu")
+    board.pour("GND", layer="F.Cu")
+    board.stitch("GND")
+    board.track((120.0, 51.0), (120.0, 79.0), 5, "A", "B.Cu")
+    built = board.build(tmp_path / "out")
+    (stitched,) = built.stitched
+    assert built.routed is None and list(stitched.vias) == _vias(built.board)
+    assert stitched.vias and not [x for x, _ in stitched.vias if 117 < x < 123]
+
+
+def test_a_stitch_that_cannot_be_is_not_built_and_says_its_line(board, tmp_path):
+    board.stitch("GND", every=0.9 * mm)
+    line = _line_no() - 1
+    said = f"stitch(GND, every=0.9 mm) ({HERE}:{line})"
+    with pytest.raises(BuildError) as told:
+        board.build(tmp_path / "out")
+    assert told.value.problems == (
+        "stitch(GND, every=0.9 mm): GND has no pour on F.Cu or B.Cu to stitch: say "
+        f'board.pour("GND", layer="F.Cu") and board.pour("GND", layer="B.Cu") ({HERE}:{line})',
+        f"{said} needs the board's rules: say rules(track=, clearance=)",
+    )
+    board.pour("GND", layer="B.Cu")
+    board.pour("GND", layer="F.Cu")
+    board.rules(track=0.25 * mm, clearance=0.2 * mm)
+    with pytest.raises(BuildError) as told:
+        board.build(tmp_path / "out")
+    assert told.value.problems == (
+        f"{said}: vias 0.8 mm across, kept 0.2 mm from each other, are no nearer than 1 mm",
+    )
+    assert not (tmp_path / "out").exists()

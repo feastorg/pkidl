@@ -70,6 +70,7 @@ Under thirty lines, blank ones counted; no coordinates except the outline's (fro
 | `3 * mm`, `0.1 * inch` | lengths with their unit | yes (`pkidl.units`); the calls that draw copper directly still take millimetres as numbers |
 | `board.rules(...)` | design rules from intent | yes: a statement, said once; the build writes them into the project and routes to them. `assembly="hand"` keeps parts far enough apart to solder, which placement holds |
 | `board.pour("GND", layer=)` | whole-layer pour | yes: a statement, drawn when it is said; its net and layer are ones the board has |
+| `board.stitch("GND", every=5 * mm)` | vias that join a net's pours on the two faces | yes: a statement about a net poured on both faces; the vias go in once the board is routed (`pkidl.stitch`), and the build's result says how many |
 | `board.route()` | staged routing | yes: a statement; the build has a router (`pkidl.route.Freerouting` unless given another) route the board, with its pours known and checked (`pkidl.routing`) |
 | the build and the scorecard | KiCad files, refill, DRC, measures | yes: `board.build(dir)` writes the board and its project; `just corpus` builds each `board.py`, has KiCad refill and check it, and scores it under its reference |
 
@@ -1436,6 +1437,39 @@ references.
 
 Not done: a label under a part that stands over the board on a socket, where the space
 beside its pins is, is not offered, and is said to have no place.
+
+**As built, stitching** (`pkidl.stitch`): `board.stitch("GND", every=5 * mm)` joins a
+net's pours on the two faces with vias. A pour may be said after it, so what it needs is
+asked when the board is solved: a net with no pour on one of the faces is a problem with
+the line of the `stitch`. The vias are on a grid of that pitch, and where the grid is
+taken others go in beside it: no place with room for a via is further than 0.8 of
+`every` from one. A piece of pour that no pad is on, which the fill would drop, or whose
+pads are cut off from the rest, gets a via wherever one fits. They are not the router's.
+Each time a board is tried they are worked out from the copper it has and put in, before
+KiCad or the model is asked what the pours leave cut off, so the board that is checked
+has the vias of the one that is written, and pads that a via joins are not routed again.
+The size is the net's class's, and nothing in a board file says another. `REACH`, the
+0.8, is a choice: at 0.71, what a square grid itself leaves, a via moved a little off the
+grid had others put in beside it.
+
+SparkFun's soft power switch, and the fan controller with ground poured on the front as
+well, each on the same tracks with `board.stitch("GND")` and without (2026-12-22, KiCad
+10's fill and DRC). The fan controller's tracks are those of its own board file, routed
+with the one pour on the back. Its error is a starved relief of C7, whichever way:
+
+```
+                      vias   uncon   errors   split pours   pieces of ground apart
+soft power switch       11       0        0             1        3
+  stitched              32       0        0             0        1
+fan controller          41       0        1             1        2
+  stitched             119       0        1             0        1
+```
+
+On what the router first made of the fan controller with both pours known, before
+anything is joined by track, KiCad finds three unconnected without and one with.
+
+Working out where the vias go took 0.4 to 1.7 s on the first and 2.6 s on the second,
+once for each routing the build tries: five on the first.
 
 The T0 board file above is `corpus/t0/esp12-breakout_ESP12Breakout/board.py`, and a
 test holds the two to the same text. Built, refilled and checked by KiCad 10.0.6, then

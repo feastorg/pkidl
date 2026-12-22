@@ -37,6 +37,12 @@ paths laid first and alone, and the branches of their nets no wider than any oth
 path are in a group named for the width (``0.562 mm path``), and the rules file holds
 KiCad to the width of the group. A track drawn again by hand is in no group.
 
+The vias of a net said to be stitched (``stitch``) are worked out from the routed copper
+and put in each time a board is tried, before it is asked what its pours leave cut off:
+the board that is checked has the vias of the board that is written, and pads that a via
+joins are not routed again. ``Built.stitched`` says how many each net has. A board that
+is not routed is stitched round the copper it was given.
+
 Last, each ``label`` is printed by its pin or its part, and then each part's reference
 goes where it can be read: off pads, holes, other text, other parts and the board's edge
 (``pkidl.silk``). A label with no such place is not printed, a reference with none is on
@@ -61,7 +67,7 @@ from shapely.geometry import LinearRing, LineString, Point, Polygon
 from pkidl.dsn import Via, Wire
 from pkidl.fill import Cut, Plane, cut_off, prefill, spare, standing, starved, unjoin
 from pkidl.footprint import Placement, place
-from pkidl.intent import Fixed, Label, Route, Rules, canonical
+from pkidl.intent import Fixed, Label, Route, Rules, Stitch, canonical
 from pkidl.intent import Path as Said
 from pkidl.kicad import kicad_command, unconnected
 from pkidl.paths import carried, measured, widths
@@ -71,6 +77,7 @@ from pkidl.route import Freerouting
 from pkidl.routing import Job, Routed, Router, lay, path_first, poured, relieved
 from pkidl.sexpr import Node, Sym, find, num
 from pkidl.silk import STROKE, place_labels, place_references, reference
+from pkidl.stitch import Stitched, stitches
 from pkidl.units import Length
 
 if TYPE_CHECKING:
@@ -89,13 +96,15 @@ class BuildError(ValueError):
 class Built:
     """What ``build`` wrote and what it was built from: the board file, the project
     file (None for a board with no ``rules``), where each part was put, what the
-    router proposed (None for a board that did not say ``route()``), and each text that
-    has no clear place on the silkscreen, as a sentence."""
+    router proposed (None for a board that did not say ``route()``), the vias that stitch
+    each net said to be stitched, which are not among the router's, and each text that has
+    no clear place on the silkscreen, as a sentence."""
 
     board: Path
     project: Path | None
     solution: Solution
     routed: Routed | None
+    stitched: tuple[Stitched, ...] = ()
     unprinted: tuple[str, ...] = ()
 
 
@@ -260,6 +269,15 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
     if routes is not None and rules is None:
         at = f" ({routes.source})" if routes.source else ""
         problems.append(f"route(){at} needs the board's rules: say rules(track=, clearance=)")
+    sewn = {s.net.name: s for s in canonical(said) if isinstance(s, Stitch)}
+    for s in sewn.values():
+        at = f" ({s.source})" if s.source else ""
+        if rules is None:
+            problems.append(f"{s}{at} needs the board's rules: say rules(track=, clearance=)")
+        elif s.every.mm < NetClass.via_diameter + rules.clearance.mm:
+            problems.append(f"{s}{at}: vias {NetClass.via_diameter:g} mm across, kept "
+                            f"{rules.clearance} from each other, are no nearer than "
+                            f"{NetClass.via_diameter + rules.clearance.mm:g} mm")  # fmt: skip
     if problems:
         raise BuildError(name, problems)
 
@@ -298,6 +316,7 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
     outdir.mkdir(parents=True, exist_ok=True)
     project = routed = None
     grouped: set[str] = set()
+    stitched: tuple[Stitched, ...] = ()
     if rules is not None:
         classes = [NetClass("Default", rules.clearance.mm, rules.track.mm)]
         # A net a path makes wider is in a class of its width, named for the width.
@@ -336,22 +355,47 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 severities={},
             )  # fmt: skip
 
+        assert board.extent is not None  # a board with no outline has no solution
+        # A pour fills inside the outline as it is drawn, as far from its edge as the
+        # rules say and from an unplated hole as KiCad asks.
+        inside = board.edge() or Polygon.from_bounds(*board.extent)
+        # Said once, so the pour the router is told of, the one stitched and the one
+        # checked are one.
+        fill_as = (inside, rules.edge.mm, {"": Job.hole_clearance})
+        via = {net: c for c in classes for net in members.get(c.name, ())}
+
+        known: list[tuple[tuple, tuple[Stitched, ...]]] = []
+
+        def sew(onto: Board, *copper: tuple) -> tuple[Stitched, ...]:
+            """Stitch the pours of *onto*, a net after another, round what is on it.
+            *copper* is what was laid on it, by which a board tried before is known and
+            given the vias it had."""
+            had = next((vias for what, vias in known if what == copper), None)
+            done = []
+            for n, (net, s) in enumerate(sorted(sewn.items())):
+                of = via.get(net, classes[0])
+                at = had[n].vias if had is not None else tuple(
+                    stitches(onto.items, net, *fill_as, every=s.every.mm,
+                             diameter=of.via_diameter, clearance=rules.clearance.mm))  # fmt: skip
+                for p in at:
+                    onto.via(p, of.via_diameter, of.via_drill, net)
+                done.append(Stitched(net, at))
+            if had is None:
+                known.append((copper, tuple(done)))
+            return tuple(done)
+
         if routes is not None:
-            assert board.extent is not None  # a board with no outline has no solution
             unrouted = list(built.items)  # the board as it is before a track is laid
-            # A pour fills inside the outline as it is drawn, as far from its edge as the
-            # rules say and from an unplated hole as KiCad asks.
-            inside = board.edge() or Polygon.from_bounds(*board.extent)
-            # Said once, so the pour the router is told of and the one checked are one.
-            fill_as = (inside, rules.edge.mm, {"": Job.hole_clearance})
 
             judged: list[str] = []  # who was asked, each time
 
             def laid(wires: Sequence[Wire], vias: Sequence[Via],
                      off: Sequence[str] = ()) -> Board:  # fmt: skip
-                """The board with these laid, and the pads *off* taken off their pours."""
+                """The board with these laid, the pads *off* taken off their pours, and
+                its pours stitched."""
                 tried = replace(built, items=unjoin(unrouted, off), _uuids=set(built._uuids))
                 lay(tried, Routed(tuple(wires), tuple(vias), ()))
+                sew(tried, tuple(wires), tuple(vias), tuple(off))
                 return tried
 
             def cut(wires: Sequence[Wire], vias: Sequence[Via], off: Sequence[str] = (),
@@ -410,6 +454,7 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 ends.setdefault(stretch.net.name, set()).update(
                     str(pin) for end in stretch.ends for pin in end)  # fmt: skip
             routed = path_first(router, job, outdir, name, ends, cut, refill, routed)
+            off = list(routed.taken_off)  # the pads taken off their pours, as last asked
             if judged:
                 # The board to be written: as routed with its pours where that run
                 # stood, which the check passed, with any pad a join took off its pour
@@ -418,7 +463,6 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                 wires, vias, found = routed.wires, routed.vias, list(routed.left)
                 if judged[-1] == MODEL:
                     found += starved(laid(wires, vias, routed.taken_off).items, *fill_as)
-                off = list(routed.taken_off)  # the pads taken off their pours, as last asked
 
                 def again(pads: Sequence[str]) -> list[Cut]:
                     off[:] = pads
@@ -428,6 +472,7 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                                   lambda: spare(laid(wires, vias).items))  # fmt: skip
                 built.items = unjoin(built.items, off)
             lay(built, routed)
+            stitched = sew(built, routed.wires, routed.vias, tuple(off))
             if routed.first:
                 # The paths are wide and the rest of their nets is not: no class of a net
                 # says so. KiCad is held to the width of the tracks in a group.
@@ -441,6 +486,8 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
                                             rules.copper, rules.rise, fill_as,
                                             thickness=Length(round(board.thickness * 1_000_000)),
                                             plating=rules.plating))  # fmt: skip
+        else:
+            stitched = sew(built)
         project = projected(outdir / f"{name}.kicad_pro")
         if members:
             # A class's width is what KiCad draws a track at, and no minimum: this is.
@@ -453,4 +500,5 @@ def build(board: Board, outdir: Path, name: str, router: Router | None = None) -
         elif _ours(dru):
             dru.unlink()
     unprinted = _print(built, [s for s in canonical(said) if isinstance(s, Label)])
-    return Built(built.write(outdir / f"{name}.kicad_pcb"), project, solution, routed, unprinted)
+    return Built(built.write(outdir / f"{name}.kicad_pcb"), project, solution, routed, stitched,
+                 unprinted)  # fmt: skip

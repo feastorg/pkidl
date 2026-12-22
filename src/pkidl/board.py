@@ -38,6 +38,7 @@ from pkidl.intent import (
     Rules,
     Side,
     Statement,
+    Stitch,
 )
 from pkidl.placement import Problem, Solution, _listed, solve
 from pkidl.sexpr import Node, Sym, dumps, find, find_all, num, parse
@@ -323,8 +324,8 @@ class Board:
                                   f"has {there}")  # fmt: skip
             if isinstance(statement, Pour) and self.extent is None:
                 raise ValueError("pour over the whole board before its outline is drawn")
-        # A pour made for another board may have its net by the name it goes by here.
-        statements = tuple(replace(s, net=self._net(s.net)) if isinstance(s, Pour) else s
+        # One made for another board may have its net by the name it goes by here.
+        statements = tuple(replace(s, net=self._net(s.net)) if isinstance(s, Pour | Stitch) else s
                            for s in statements)  # fmt: skip
         for statement in statements:
             if isinstance(statement, Pour) and statement not in self._statements:
@@ -528,8 +529,25 @@ class Board:
             edge = self.edge()
         except ValueError as e:  # an outline that is not one board: nothing is placed on it
             return Solution({}, (), (Problem((), str(e)),), ())
-        return solve(self.circuit, self.library, self.extent, self._statements,
-                     edge=edge, fixed=self.fixed, held=self.held)  # fmt: skip
+        solution = solve(self.circuit, self.library, self.extent, self._statements,
+                         edge=edge, fixed=self.fixed, held=self.held)  # fmt: skip
+        return replace(solution, problems=(*solution.problems, *self._unpoured()))
+
+    def _unpoured(self) -> list[Problem]:
+        """Each net said to be stitched that has no pour on one of the faces, however its
+        pours were drawn. Asked once everything is said: a pour may be said after."""
+        poured = {(str(net[1]), str(layer[1])) for item in self.items
+                  if item[0] == "zone" and find(item, "keepout") is None
+                  and (net := find(item, "net")) and (layer := find(item, "layer"))}  # fmt: skip
+        found = []
+        for s in intent.canonical(self._statements):
+            if isinstance(s, Stitch) and (
+                bare := [f for f in intent.COPPER if (s.net.name, f) not in poured]
+            ):
+                say = " and ".join(f'board.pour("{s.net}", layer="{face}")' for face in bare)
+                found.append(Problem((), f"{s}: {s.net} has no pour on {' or '.join(bare)} to "
+                                     f"stitch: say {say}", (s,)))  # fmt: skip
+        return found
 
     def edge(self) -> Polygon | None:
         """The area inside the board's outline, in board millimetres, or None for a
@@ -729,6 +747,27 @@ class Board:
             return statement
         self._pour(net.name, layer, pad_hull(around, net.name, margin), zone)
         return None
+
+    def stitch(self, net: Net | str, *, every: Length | str = intent.EVERY) -> Stitch:
+        """Say that *net*'s pours on the two faces are joined by vias, and get the
+        statement back. The net has to be poured on both, before this is said or after:
+        a board where it is not has a problem, with this line.
+
+        *every* is how far apart the vias are at the most where there is room. They go
+        in on a grid of that pitch; where something is in the way of the grid, others go
+        in beside it, so that no place with room for a via is further than 0.8 of *every*
+        from one. A piece of pour that only a via joins to its net gets one,
+        however small, where one fits. Where nothing says, it is 5 mm: a twentieth of a
+        wavelength in FR-4 at 1.4 GHz, under which the two pours are one conductor to
+        the edges of ordinary logic.
+
+        The vias go in when the board is built, once it is routed: each with its copper
+        in both pours, clear of every pad, hole, area kept clear and other net's copper
+        by the board's ``rules``, which it needs. Their size is the net's class's.
+        ``Built.stitched`` says how many there are."""
+        statement = Stitch(self._net(net), length(every), source=intent._written_at())
+        self.add(statement)
+        return statement
 
     def _net(self, net: Net | str) -> Net:
         """The circuit's net of that name, or any net on a board with no circuit."""

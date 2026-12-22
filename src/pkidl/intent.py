@@ -36,6 +36,8 @@ a part: the widths its copper is held to, and that it is routed when it is built
 ``rules(rise=20 * degC)`` is how much a track may warm with the current it carries.
 ``pour("GND", layer="B.Cu")`` is about the board as well: a net's copper over all of a
 layer. It is said by a board, which knows its nets (``Board.pour``).
+``stitch("GND")`` is said by a board too (``Board.stitch``): vias that join a net's pours
+on the two faces.
 """
 
 from __future__ import annotations
@@ -913,6 +915,7 @@ ASSEMBLED = {"hand": (Length(1_270_000), Length(500_000)), "machine": (Length(0)
 OUNCE = Length(35_000)  # how thick the outer copper is where nothing says: 1 oz
 RISE = Rise(10_000)  # how much a track may warm with its current where nothing says
 PLATING = Length(20_000)  # how thick a via's plating is where nothing says
+EVERY = Length(5_000_000)  # how far apart stitching vias are where nothing says
 
 
 @dataclass(frozen=True)
@@ -1046,6 +1049,35 @@ class Pour(Statement):
 
     def check(self, circuit: Circuit) -> None:
         if circuit.nets():  # a board drawn with no circuit has no nets to know
+            circuit.net(self.net)
+
+
+@dataclass(frozen=True)
+class Stitch(Statement):
+    """A net's pours on the two faces joined by vias. Made with ``Board.stitch``."""
+
+    net: Net
+    every: Length = EVERY
+
+    def __post_init__(self) -> None:
+        if self.every <= Length(0):
+            raise ValueError(f"stitch(): every= {self.every} is not a distance between vias")
+
+    def __str__(self) -> str:
+        said = "" if self.every == EVERY else f", every={self.every}"
+        return f"stitch({self.net}{said})"
+
+    def mentions(self) -> tuple[Part, ...]:
+        return ()
+
+    def claims(self) -> dict[tuple[str, str], object]:
+        return {(BOARD, f"distance between the vias that stitch {self.net}"): self.every}
+
+    def data(self) -> dict[str, Any]:
+        return {"stitch": self.net.name, "every": self.every.nm}
+
+    def check(self, circuit: Circuit) -> None:
+        if circuit.nets():  # as for a pour
             circuit.net(self.net)
 
 

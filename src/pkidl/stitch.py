@@ -1,16 +1,21 @@
-"""Stitching vias: a grid of vias on one net, placed after routing where nothing else is.
+"""Stitching vias: vias on one net that join its pours on the two faces, placed after
+routing where nothing else is.
+
+``stitches`` is what a build puts in for ``Board.stitch``: from the pours of a routed
+board as they fill, on a grid and beside it where the grid is taken, with a via for each
+piece of pour that only a via would join. ``stitch_points`` is the grid alone, for a
+board whose pours are not drawn yet.
 
 A via is put only where, grown by the clearance, it touches no other copper: no pad of
 any net, as a via is not put in a pad, no hole, no track or via of another net, and no
-via of its own. Pads are as ``pkidl.fill`` has them, each where its copper is. It must
-lie inside *outline* by *edge*. Whether the pours then reach it is for the zone fill;
-check the filled board.
+via of its own. Pads are as ``pkidl.fill`` has them, each where its copper is.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 
 from shapely import prepare
 from shapely.geometry import Point as SPoint
@@ -19,11 +24,32 @@ from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 from pkidl.board import Point
-from pkidl.fill import _copper, _grow, _net, _xy
+from pkidl.fill import _copper, _grow, _joined, _net, _on, _outline, _parts, _pours, _xy, fills
 from pkidl.footprint import pad_at
 from pkidl.sexpr import Node, find, find_all
 
 FACES = ("F.Cu", "B.Cu")
+# How far from a via a place with room for one may be, as a share of how far apart they are.
+# The middle of a square of a grid is 0.71 of its pitch from the corners, and a place of the
+# grid that is taken is 1 from the next: between the two, so that one is made up for and a
+# via a little off the grid is not.
+REACH = 0.8
+_ROUND = 0.001  # mm: a via's place is written to this, so a room is drawn in by it
+_SPECK = 1e-6  # square millimetres: less room than this is none
+
+
+@dataclass(frozen=True)
+class Stitched:
+    """The vias that stitch *net*'s pours on the two faces, each by where it is."""
+
+    net: str
+    vias: tuple[Point, ...]
+
+    def __str__(self) -> str:
+        if not self.vias:
+            return f"no via stitches the pours of {self.net}: nowhere is there room for one"
+        n = len(self.vias)
+        return f"{n} {'via stitches' if n == 1 else 'vias stitch'} the pours of {self.net}"
 
 
 def _taken(
@@ -99,3 +125,71 @@ def stitch_points(
         pour = board.difference(unary_union(others))
         room = room.intersection(max(_polygons(pour), key=lambda p: p.area, default=Polygon()))
     return _grid(room, board.bounds, pitch)
+
+
+def stitches(
+    items: list[Node],
+    net: str,
+    outline: Polygon,
+    edge: float,
+    clearances: dict[str, float] | None = None,
+    *,
+    every: float,
+    diameter: float,
+    clearance: float,
+) -> list[Point]:
+    """Where vias *diameter* across join *net*'s pours on the two faces of a routed board,
+    *every* mm apart at the most where there is room. *items*, *outline*, *edge* and
+    *clearances* are as for ``pkidl.fill.fills``; *clearance* is the rules'.
+
+    A via has all its copper in a piece of pour on each face. Between each two pieces
+    that lie over each other the vias are on one grid, and then wherever a via fits
+    further than ``REACH`` of *every* from one. A piece no pad or via holds, which the
+    fill would drop, is kept by the via that joins it to one that is held; two such pieces are not
+    joined to each other alone."""
+    r = diameter / 2
+    nodes, of, vias = _on(items, net)
+    pieces = fills(items, outline, edge, clearances, islands=net)
+    parts, whole = _parts(_pours(items), pieces, net, nodes, of)
+    root, _, _ = _joined(nodes, of, parts, whole)
+    barred = [_grow(_outline(z), r) for z in items if str(z[0]) == "zone"
+              and (rules := find(z, "keepout")) is not None
+              and (said := find(rules, "vias")) is not None
+              and str(said[1]) == "not_allowed"]  # fmt: skip
+    keep = {n: max(clearance, c) for n, c in (clearances or {}).items()}
+    taken = unary_union([_taken(items, net, r, clearance, keep), *barred])
+    rooms: dict[tuple[int, int], BaseGeometry] = {}
+    inner = [(layer, part.buffer(-r - _ROUND)) for layer, part in parts]
+    for i, (_, front) in ((i, f) for i, f in enumerate(inner) if f[0] == FACES[0]):
+        front = front.difference(taken.buffer(_ROUND))
+        for j, (_, back) in ((j, b) for j, b in enumerate(inner) if b[0] == FACES[1]):
+            if front.intersects(back) and (room := front.intersection(back)).area > _SPECK:
+                rooms[i, j] = room
+
+    held = {root(i) for i in of}  # what a pad is joined to, and then what a via joins to it
+    used: list[tuple[int, int]] = []
+    while more := [
+        ij for ij in rooms
+        if ij not in used and any(root(len(nodes) + k) in held for k in ij)
+    ]:  # fmt: skip
+        used += more
+        held |= {root(len(nodes) + k) for ij in more for k in ij}
+
+    reach, apart = REACH * every, diameter + clearance
+    found: list[Point] = []
+    for i, j in sorted(used):
+        room = rooms[i, j]
+        at = _grid(room, outline.bounds, every)
+        there = [nodes[v][1][FACES[0]] for v in sorted(vias)]
+        rest = room.difference(unary_union(
+            [_grow(SPoint(p), max(reach, apart)) for p in at]
+            + [_grow(dot.centroid, reach) for dot in there
+               if dot.intersects(parts[i][1]) and dot.intersects(parts[j][1])]))  # fmt: skip
+        while bits := [p for p in _polygons(rest) if p.area > _SPECK]:
+            bit = min(bits, key=lambda p: (-round(p.area, 6), p.bounds))
+            mid = bit.centroid if bit.covers(bit.centroid) else bit.representative_point()
+            p = (round(mid.x, 3), round(mid.y, 3))
+            at.append(p)
+            rest = rest.difference(_grow(SPoint(p), max(reach, apart)))
+        found += at
+    return found

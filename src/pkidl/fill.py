@@ -234,6 +234,8 @@ def fills(
     outline: list[Point] | Polygon,
     edge: float,
     clearances: dict[str, float] | None = None,
+    *,
+    islands: str = "",
 ) -> list[tuple[str, str, Polygon]]:
     """Each pour's fill, as the pieces it is in: (net, layer, piece), holes and all.
 
@@ -244,7 +246,8 @@ def fills(
     mm) are the nets' class clearances: a pour keeps the larger of its own and the other
     net's, as KiCad does. The clearance given for ``""`` is kept from what is on no net,
     an unplated hole among it, of which KiCad asks its hole clearance. A piece that
-    touches no pad, track or via of its net is left out.
+    touches no pad, track or via of its net is left out, but for the pours of the net
+    *islands*: a via put in one would keep it.
     """
     cl = clearances or {}
     board = (outline if isinstance(outline, Polygon) else Polygon(outline)).buffer(-edge)
@@ -287,7 +290,7 @@ def fills(
                 for p in getattr(area, "geoms", [area])
                 if isinstance(p, Polygon) and not p.is_empty
             ]
-            kept = [p for p in pieces if p.intersects(own)]
+            kept = [p for p in pieces if net == islands or p.intersects(own)]
             filled[layer].extend((net, p) for p in kept)
             found.extend((net, layer, p) for p in kept)
     return found

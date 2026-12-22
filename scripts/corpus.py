@@ -214,6 +214,7 @@ def build(out: Path) -> int:
             "joined": list(built.routed.joined) if built.routed is not None else [],
             "left": [str(c) for c in built.routed.left] if built.routed is not None else [],
             "unjoined": list(built.routed.unjoined) if built.routed is not None else [],
+            "stitched": [str(s) for s in built.stitched],
             "again": built.routed.again if built.routed is not None else "",
             "kept_out": list(built.routed.kept_out) if built.routed is not None else [],
             "paths": [str(m) for m in built.routed.paths] if built.routed is not None else [],
@@ -233,6 +234,8 @@ def build(out: Path) -> int:
             print(f"    {line}")
         for c in built.routed.left if built.routed is not None else ():
             print(f"    left on the board as built: {c}")
+        for stitched in built.stitched:
+            print(f"    {stitched}")
         for line in built.routed.unjoined if built.routed is not None else ():
             print(f"    {line}")
         for line in built.routed.kept_out if built.routed is not None else ():

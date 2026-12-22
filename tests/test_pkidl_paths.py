@@ -1445,7 +1445,7 @@ def test_the_corpus_build_says_each_path_as_it_was_measured(board, tmp_path, mon
     spec.loader.exec_module(script)
     routed = Routed((), (), (("", Run((), (), 0)),), paths=found)
     made = SimpleNamespace(routed=routed, solution=SimpleNamespace(poses={}, chosen=()),
-                           unprinted=())  # fmt: skip
+                           stitched=(), unprinted=())  # fmt: skip
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "board.py").write_text(
         "from types import SimpleNamespace\n"

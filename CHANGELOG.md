@@ -26,6 +26,14 @@ Unreleased. History before this file was reconstructed from the git log.
   `Board.text` takes `justify=`. (#151)
 - `Built.unprinted`: each text a build found no clear place for on the silkscreen, as a
   sentence. `scripts/corpus.py build` prints them. (#26)
+- `board.stitch("GND", every=5 * mm)`: vias that join a net's pours on the two faces, a
+  statement. A net not poured on both is a problem of the solve with its line, wherever
+  the pours are said. The vias go in once the board is routed, on a grid and beside it
+  where it is taken, clear of all other copper, holes, areas kept clear and the edge by
+  the board's `rules`; a piece of pour that only a via would join gets one where one
+  fits. What the pours leave cut off is asked of the board with them in.
+  `Built.stitched` has them for each net and says how many. Said with no `every=` it is
+  5 mm. A board that does not say it is built as it was. (#150)
 - `Board.via(..., tented=)`: whether solder mask covers a via, on both faces (`True`),
   neither (`False`) or the one it names (`"front"`, `"back"`). A via that does not say is
   written as it was, and has the board's default, which KiCad takes to be covered.
