@@ -42,3 +42,79 @@ and a programmer at P1.
 Design for 1.5 A from the battery, 1.5 A in each motor phase, and the return to the
 battery by ground. U1 gets rid of its heat through the pad under it.
 """
+
+# A revision: a board that is finished, and what has to change on it. It has the rules, the
+# power and the brief of the board it `revises`, which bench/revisions/<name>/board.py lays
+# out. `parts` are the parts that change or are new, whole. `from` is the corpus board a
+# footprint is taken from, where the board itself has none of it: all are under the MIT
+# licence (corpus/manifest.json, and the LICENSE there). `moves` shifts each point of the
+# outline, and each hole, whose x is in the range. `power` is given again where a current
+# changes. `start` is how its board.py says the board, by bench/points.py: the test that
+# holds that file to the language says what to write here.
+
+[usb-parallel-revised]
+revises = "usb-parallel"
+moves = { x = [0, 152], by = 4 }
+power = [
+  { stops = ["P1", "FB1", "P2"], amps = 1.5 },
+  { stops = ["P2", "GND", "P1"], amps = 1.5 },
+]
+changes = """
+- P1 is a micro USB socket now, no longer a type A plug: the adapter is to be used with a
+  cable. Its opening faces out over the left edge.
+- U2 is new, a USBLC6-2SC6 that protects the USB port against static, with its own 100 nF
+  capacitor C6. USB_D+ and USB_D- each pass through two pins of it. It belongs close to
+  P1, between P1 and U1.
+- The header P2 is to hand on 1.5 A at 5 V, no longer 500 mA: the adapter will be used on
+  charging ports that give that much. Design for it from P1 through FB1 to P2, and back by
+  ground.
+- The board is 4 mm shorter: the left edge moves in, from x = 149 to x = 153. The rest of
+  the outline and both mounting holes stay.
+"""
+
+[usb-parallel-revised.parts.P1]
+value = "USB_MICRO_B"
+footprint = "Connect:USB_Micro-B"
+from = "t2/UProgrammer-Hardware_Programmer"
+pads = { 1 = "Net-(C2-Pad1)", 2 = "USB_D-", 3 = "USB_D+", 5 = "GND", 6 = "Net-(C1-Pad2)" }
+
+[usb-parallel-revised.parts.U2]
+value = "USBLC6-2SC6"
+footprint = "Housings_SOT-23_SOT-143_TSOT-6:SOT-23-6"
+from = "t4/a123-battery-integration_BCM"
+pads = { 1 = "USB_D-", 2 = "GND", 3 = "USB_D+", 4 = "USB_D+", 5 = "Net-(C2-Pad1)", 6 = "USB_D-" }
+
+[usb-parallel-revised.parts.C6]
+value = "100nF"
+footprint = "Capacitors_SMD:C_0805_HandSoldering"
+pads = { 1 = "Net-(C2-Pad1)", 2 = "GND" }
+
+[motor-driver-revised]
+revises = "motor-driver"
+moves = { x = [170, 180], by = -4 }
+changes = """
+- P2, where the battery comes in, is a screw terminal now, no longer a pin header. Its
+  wires have to reach it from outside the board.
+- C5 is a 100 uF, 25 V electrolytic now, much larger than the 10 uF tantalum it was, to
+  take what the motor gives back when it brakes. C12 is new, a 10 uF ceramic on the same
+  supply, and does what C5 did: it belongs at U1's supply pins.
+- The board is 4 mm shorter: the right edge moves in, from x = 175 to x = 171, and the two
+  mounting holes at that end, H2 and H4, move with it, from x = 171.6 to x = 167.6.
+"""
+
+[motor-driver-revised.parts.P2]
+value = "BATT"
+footprint = "Connectors_Terminal_Blocks:TerminalBlock_Pheonix_MPT-2.54mm_2pol"
+from = "t1/OpenMPPT_OpenMPPT"
+pads = { 1 = "+BATT", 2 = "GND" }
+
+[motor-driver-revised.parts.C5]
+value = "100uF"
+footprint = "Capacitors_SMD:CP_Elec_6.3x7.7"
+from = "t1/OpenMPPT_OpenMPPT"
+pads = { 1 = "+BATT", 2 = "GND" }
+
+[motor-driver-revised.parts.C12]
+value = "10uF"
+footprint = "Capacitors_SMD:C_0805_HandSoldering"
+pads = { 1 = "+BATT", 2 = "GND" }

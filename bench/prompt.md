@@ -22,14 +22,3 @@ Place and route the board in this directory, and leave the finished board at
 A board that fails any of these scores nothing. One that passes is compared with a layout
 an engineer made of the same circuit: where the parts are, how power and ground are
 carried, how signals run, and whether it can be assembled, read and used.
-
-## What you can use
-
-- `kicad-cli`, and KiCad's `pcbnew` module by `python3`.
-- `python`, which is Python 3.13 with numpy and shapely.
-- The autorouter Freerouting, which reads a Specctra DSN and writes a session:
-  `freerouting -de board.dsn -do board.ses`.
-
-There is no internet.
-
-Nobody will answer questions. Decide, and finish.
