@@ -65,8 +65,8 @@ In `usb-parallel-revised` a current goes up as well, from 500 mA to 1.5 A. The f
 less than the narrowest track the rules allow, 0.2 mm, and the second 0.31 mm.
 
 **What each arm starts from.** `revisions/<task>/board.py` lays out the board from its old
-inputs, KiCad fills its pours, and it has to pass the gates of the board it is of. It is
-built once for a batch. Every arm is given that board as `before.kicad_pcb`, and as
+inputs, KiCad fills its pours, and it has to pass the gates of the board it is of with nothing
+`thin`: a fault it had would be every arm's to mend. It is built once for a batch. Every arm is given that board as `before.kicad_pcb`, and as
 `start.kicad_pcb` the same board as KiCad's update from a changed circuit leaves it: what
 did not change in place, tracks too, a part that changed at the place of the old one, the new
 parts beside the board, and the new outline. That is what an engineer has in front of them,

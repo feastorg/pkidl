@@ -182,7 +182,9 @@ def build(task: str, out: Path) -> None:
     """Lay out the board a revision starts from into *out*, by its ``board.py``, the
     ``layout.json`` beside it where it has one, and the inputs from before the revision:
     ``before.*``. ``start.*`` is that board ``updated``. ``board.py`` is copied there last,
-    once the board passes every gate of the task it is a finished board of."""
+    once the board passes every gate of the task it is a finished board of, with copper
+    enough for each current: a fault it had would be every arm's to mend. The currents a
+    revision does not change are among those."""
     file, was = LAYOUTS / task / "board.py", TASKS[task]["revises"]
     _inputs(was, out / "inputs")
     for one in file.parent.iterdir():
@@ -192,6 +194,11 @@ def build(task: str, out: Path) -> None:
     found = check(was, out / "before.kicad_pcb", out / "check")
     if not found["passes"]:
         raise SystemExit("\n".join([f"{file} is not a finished {was}:", *found["fails"]]))
+    if found["thin"]:
+        rows = [r for r in found["power"] if r["stretch"] in found["thin"]]
+        thin = [f"{r['stretch']}: a neck of {r['neck_mm'] or 0:g} mm, where it needs "
+                f"{r['needs_mm']:g} mm" for r in rows]  # fmt: skip
+        raise SystemExit("\n".join([f"{file} has too little copper for its currents:", *thin]))
     (out / "start.kicad_pcb").write_text(
         dumps(updated(task, parse((out / "before.kicad_pcb").read_text()))) + "\n"
     )

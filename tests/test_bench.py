@@ -333,6 +333,7 @@ def layout(tmp_path_factory) -> Path:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(bench, "LAYOUTS", where)
         patch.setattr(bench, "drc", lambda *_, **__: CLEAN)
+        patch.setattr(bench, "power", lambda *_: [])  # it has no copper
         bench.build("usb-parallel-revised", out)
     # A build with a wide net writes the rules file, which this one has none of.
     for name in ("before", "start"):
@@ -381,6 +382,7 @@ def test_the_start_of_a_revision_is_the_board_before_it_updated(task):
 def test_the_rules_a_build_wrote_are_handed_over_without_its_name(tmp_path, monkeypatch):
     monkeypatch.setattr(bench, "LAYOUTS", tmp_path)
     monkeypatch.setattr(bench, "drc", lambda *_, **__: CLEAN)
+    monkeypatch.setattr(bench, "power", lambda *_: [])
     file = tmp_path / "usb-parallel-revised" / "board.py"
     file.parent.mkdir()
     file.write_text(STAND_IN)
@@ -451,6 +453,37 @@ def test_a_revision_does_not_start_from_a_board_that_is_not_finished(tmp_path, m
     assert not (tmp_path / "out" / "board.py").exists()
     with pytest.raises(ValueError, match="starts from a layout"):
         bench.prepare("usb-parallel-revised", "free", tmp_path / "work")
+
+
+def test_a_revision_does_not_start_from_a_board_that_is_thin(tmp_path, monkeypatch):
+    (tmp_path / "usb-parallel-revised").mkdir()
+    (tmp_path / "usb-parallel-revised" / "board.py").write_text(STAND_IN)
+    monkeypatch.setattr(bench, "LAYOUTS", tmp_path)
+    monkeypatch.setattr(bench, "drc", lambda *_, **__: CLEAN)
+    asked = []
+
+    def power(task, board) -> list[dict]:
+        asked.append(task)
+        return [{"stretch": "+5V, FB1 to P2", "neck_mm": 0.2, "needs_mm": 0.31},
+                {"stretch": "GND, P2 to P1", "neck_mm": None, "needs_mm": 0.31},
+                {"stretch": "wide", "neck_mm": 1.0, "needs_mm": 0.31}]  # fmt: skip
+
+    monkeypatch.setattr(bench, "power", power)
+    with pytest.raises(SystemExit) as refused:
+        bench.build("usb-parallel-revised", tmp_path / "out")
+    assert str(refused.value).splitlines()[1:] == [
+        "+5V, FB1 to P2: a neck of 0.2 mm, where it needs 0.31 mm",
+        "GND, P2 to P1: a neck of 0 mm, where it needs 0.31 mm"]  # fmt: skip
+    # Under the currents from before the revision: the one that goes up is to be too much.
+    assert asked == ["usb-parallel"] and not (tmp_path / "out" / "board.py").exists()
+
+
+@each_revision
+def test_a_revisions_currents_go_the_ways_they_went(task):
+    # So that every one it does not raise is asked of the board it starts from.
+    was, now = (bench.TASKS[t]["power"] for t in (bench.TASKS[task]["revises"], task))
+    assert [w["stops"] for w in was] == [w["stops"] for w in now]
+    assert all(a["amps"] <= b["amps"] for a, b in zip(was, now, strict=True))
 
 
 def test_what_a_revision_disturbed_is_measured(layout):
