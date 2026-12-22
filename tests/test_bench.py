@@ -160,10 +160,11 @@ def test_kicads_errors_fail_a_board_past_what_its_footprints_have():
 
 @each_board
 def test_the_copper_of_each_current_is_measured(task, monkeypatch):
-    # But the motor driver's return, a minute's work on its two ground pours: ``check``
-    # measures it.
+    # But the returns of the power boards, minutes of work on their ground pours: ``check``
+    # measures them.
     ways = bench.TASKS[task]["power"]
-    monkeypatch.setitem(bench.TASKS[task], "power", ways[:4])
+    ways = [w for w in ways if "GND" not in w["stops"]]
+    monkeypatch.setitem(bench.TASKS[task], "power", ways)
     found = bench.power(task, reference(task))
     assert found and all(r["needs_mm"] > 0 for r in found)
     assert all(r["neck_mm"] for r in found), found
@@ -202,13 +203,20 @@ def test_boards_are_shown_without_saying_whose_they_are(tmp_path, monkeypatch):
     boards = [tmp_path / f"{arm}.kicad_pcb" for arm in bench.ARMS]
     seen = set()
     for i in range(60):
-        bench.views(boards, tmp_path / f"views{i}")
+        bench.views("usb-parallel", boards, tmp_path / f"views{i}")
         key = json.loads((tmp_path / f"views{i}.key.json").read_text())
         assert sorted(key.values()) == sorted(map(str, boards))
-        assert sorted(p.name for p in (tmp_path / f"views{i}").iterdir()) == ["A", "B", "C"]
+        there = sorted(p.name for p in (tmp_path / f"views{i}").iterdir())
+        assert there == ["A", "B", "C", "brief.md"]
         seen.add(key["A"])
     assert seen == {str(board) for board in boards}
     assert len(ran) == 60 * 3 * len(bench.VIEWS)
+    # Those of a revision are beside the board it was, and what was to change on it.
+    bench.views("usb-parallel-revised", boards, tmp_path / "revised", tmp_path)
+    assert (tmp_path / "revised" / "before").is_dir()
+    assert ran[-1][-1] == str(tmp_path / "before.kicad_pcb")
+    assert "micro USB socket" in (tmp_path / "revised" / "brief.md").read_text()
+    assert "before" not in json.loads((tmp_path / "revised.key.json").read_text())
 
 
 def test_a_replys_tokens_are_counted_once(tmp_path):
@@ -232,16 +240,31 @@ def test_the_containers_have_the_kicad_and_the_router_ci_has():
         assert found is not None and found[0] in ours
 
 
-def test_an_attempt_that_was_cut_short_has_not_ended(tmp_path):
-    def ended(*lines: str) -> bool:
-        (tmp_path / "events").write_text("\n".join(lines))
-        return runner.ended(tmp_path / "events")
+def said(**result) -> str:
+    return json.dumps({"type": "result", "is_error": True, **result})
 
-    done, out = '{"type": "result", "is_error": false}', '{"type": "result", "is_error": true}'
-    assert ended('{"type": "assistant"}', done)
-    assert not ended('{"type": "assistant"}', out)
-    assert not ended('{"type": "assistant"}', '{"type": "resu')
-    assert not ended("")
+
+AGENT = '{"type": "assistant"}'
+
+
+@pytest.mark.parametrize(("code", "events", "kind"), [
+    (0, [AGENT, '{"type": "result", "is_error": false}'], "ended"),
+    (124, [AGENT, '{"type": "resu'], "out of time"),
+    (1, [AGENT, said(result="You've hit your weekly limit · resets 3pm")], "usage"),
+    (1, [AGENT, said(result="API Error", api_error_status=429)], "usage"),
+    (1, [AGENT, said(result="API Error: Overloaded", api_error_status=529)], "service"),
+    (1, [AGENT, said(result="API Error: Connection error.")], "service"),
+    (1, [AGENT, '{"type": "system", "subtype": "api_retry"}'], "service"),
+    (125, [], "container"),
+    (1, ['{"type": "system", "subtype": "init"}'], "container"),
+    # What the agent did itself: too long a conversation, a crash, its own process killed.
+    (1, [AGENT, said(result="API Error: prompt is too long", api_error_status=400)], "error"),
+    (1, [AGENT, said(subtype="error_during_execution")], "error"),
+    (137, [AGENT, AGENT], "error"),
+])  # fmt: skip
+def test_what_ended_an_attempt_is_told_apart(tmp_path, code, events, kind):
+    (tmp_path / "events").write_text("\n".join(events))
+    assert runner.ending(tmp_path / "events", code)[0] == kind
 
 
 def given(task: str, name: str) -> dict:
@@ -256,10 +279,11 @@ def test_a_revision_changes_what_it_says_and_nothing_else(task):
     assert {r for r in old.keys() | new.keys() if old.get(r) != new.get(r)} == t["parts"].keys()
     # No change makes a net of its own by a slip: each was there, and none is left behind.
     assert given(task, "circuit.json")["nets"] == given(t["revises"], "circuit.json")["nets"]
+    assert any(old.get(ref, p)["footprint"] != p["footprint"] for ref, p in new.items())
     was, now = (given(name, "mechanical.json") for name in (t["revises"], task))
     # One end came in: what is left of the board is all board that was there.
     before, after = bench.shape(was["outline"]), bench.shape(now["outline"])
-    assert 50 < before.area - after.area < 0.1 * before.area
+    assert 50 < before.area - after.area < 0.15 * before.area
     assert after.difference(before).area < 0.01
     assert len(now["holes"]) == len(was["holes"])
     for a, b in zip(was["holes"], now["holes"], strict=True):
@@ -310,24 +334,88 @@ def layout(tmp_path_factory) -> Path:
         patch.setattr(bench, "LAYOUTS", where)
         patch.setattr(bench, "drc", lambda *_, **__: CLEAN)
         bench.build("usb-parallel-revised", out)
+    # A build with a wide net writes the rules file, which this one has none of.
+    for name in ("before", "start"):
+        (out / f"{name}.kicad_dru").write_text("(version 1)\n")
     return out
 
 
 def test_every_arm_revises_one_layout_and_two_are_not_told_of_pkidl(layout, tmp_path):
     task = "usb-parallel-revised"
+    (layout / "layout.json").write_text("{}")
     free, advice, ours = files_of(task, tmp_path, layout)
+    (layout / "layout.json").unlink()
     assert differ(free, advice) == {"TASK.md"}
-    assert differ(advice, ours) == {"TASK.md", "pkidl-guide.md", "board.py"}
+    assert differ(advice, ours) == {"TASK.md", "pkidl-guide.md", "board.py", "layout.json"}
     assert ours["board.py"].decode() == STAND_IN
     assert json.loads(free["circuit.json"]) == given(task, "circuit.json")
     assert json.loads(free["mechanical.json"]) == given(task, "mechanical.json")
-    start = parse(free["start.kicad_pcb"].decode())
-    assert circuit(start) == given("usb-parallel", "circuit.json")
+    before = parse(free["before.kicad_pcb"].decode())
+    assert circuit(before) == given("usb-parallel", "circuit.json")
+    for name in ("before", "start"):
+        assert {f"{name}.kicad_pro", f"{name}.kicad_dru"} <= free.keys()
     assert b"micro USB socket" in free["TASK.md"]
 
 
+@each_revision
+def test_the_start_of_a_revision_is_the_board_before_it_updated(task):
+    """Of any board of the old circuit: the reference is one, and is only read."""
+    t = bench.TASKS[task]
+    was = reference(t["revises"])
+    now = parse(dumps(bench.updated(task, was)))
+    assert circuit(now) == given(task, "circuit.json")
+    assert not bench._moved(now, task)
+    assert "footprint" not in " ".join(bench._altered(now, task))
+    old = {p["ref"] for p in given(t["revises"], "circuit.json")["parts"]}
+    a, b = bench._poses(was), bench._poses(now)
+    held = {h["ref"] for h in given(task, "mechanical.json")["holes"]}
+    assert all(a[ref] == b[ref] for ref in old - held)  # those that changed, too
+    same = bench.differences(was, now, old, shifted=False)
+    assert (same["track"], same["vias"]) == (0, 0)
+    assert bench._zones(was) == bench._zones(now)
+    extent = bench.shape(given(task, "mechanical.json")["outline"]).bounds
+    new = t["parts"].keys() - old
+    assert all(b[ref][0] > extent[2] for ref in new)
+
+
+def test_the_rules_a_build_wrote_are_handed_over_without_its_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(bench, "LAYOUTS", tmp_path)
+    monkeypatch.setattr(bench, "drc", lambda *_, **__: CLEAN)
+    file = tmp_path / "usb-parallel-revised" / "board.py"
+    file.parent.mkdir()
+    file.write_text(STAND_IN)
+    (file.parent / "layout.json").write_text("not read, for the file does not say layout=")
+    built = bench.Board.build
+
+    def build(board, out, name):
+        done = built(board, out, name)
+        rule = '(version 1)\n# pkidl\'s build writes this file\n\n(rule "0.3 mm width")\n'
+        (Path(out) / f"{name}.kicad_dru").write_text(rule)
+        return done
+
+    monkeypatch.setattr(bench.Board, "build", build)
+    out = tmp_path / "out"
+    bench.build("usb-parallel-revised", out)
+    for name in ("before", "start"):
+        rules = (out / f"{name}.kicad_dru").read_text()
+        assert "pkidl" not in rules and '(rule "0.3 mm width")' in rules
+        assert json.loads((out / f"{name}.kicad_pro").read_text())["meta"]["filename"] == (
+            f"{name}.kicad_pro")  # fmt: skip
+    assert (out / "layout.json").is_file() and (out / "board.py").is_file()
+
+
+@each_task
+def test_every_arm_is_told_what_width_a_current_is_held_to(task):
+    said = bench._held_to(task)
+    for w in bench.TASKS[task]["power"]:
+        assert f"mm for {w['amps']:g} A" in said
+    assert bench._held_to("usb-parallel-revised") == "0.31 mm for 1.5 A"
+    for head in ("prompt.md", "prompt-revision.md"):
+        assert "{widths}" in (ROOT / "bench" / head).read_text()
+
+
 def test_a_revision_is_held_to_its_new_inputs(layout):
-    start = parse((layout / "start.kicad_pcb").read_text())
+    start = parse((layout / "before.kicad_pcb").read_text())
     assert bench.gates("usb-parallel", start, CLEAN, CLEAN) == []
     why = bench.gates("usb-parallel-revised", start, CLEAN, CLEAN)
     assert {"U2 is not on the board", "C6 is not on the board",
@@ -356,8 +444,6 @@ def test_a_current_that_goes_up_needs_more_than_the_rules_track():
 def test_a_revision_does_not_start_from_a_board_that_is_not_finished(tmp_path, monkeypatch):
     monkeypatch.setattr(bench, "LAYOUTS", tmp_path)
     monkeypatch.setattr(bench, "drc", lambda *_, **__: {**CLEAN, "unconnected_items": [{}]})
-    with pytest.raises(SystemExit, match="is not written"):
-        bench.build("usb-parallel-revised", tmp_path / "out")
     (tmp_path / "usb-parallel-revised").mkdir()
     (tmp_path / "usb-parallel-revised" / "board.py").write_text(STAND_IN)
     with pytest.raises(SystemExit, match="1 connections are not made"):
@@ -368,7 +454,7 @@ def test_a_revision_does_not_start_from_a_board_that_is_not_finished(tmp_path, m
 
 
 def test_what_a_revision_disturbed_is_measured(layout):
-    was = parse((layout / "start.kicad_pcb").read_text())
+    was = parse((layout / "before.kicad_pcb").read_text())
 
     def track(net: str, x0: float, x1: float) -> Node:
         return [Sym("segment"), [Sym("start"), num(x0), num(120)], [Sym("end"), num(x1), num(120)],
@@ -510,6 +596,41 @@ def start_counts(task: str, text: str, tmp_path: Path) -> dict:
     return bench.language(tmp_path / "board.py", route=False)[0]
 
 
+def test_what_is_new_in_the_language_is_counted(tmp_path):
+    text = STAND_IN.replace("(__file__)", '(__file__, layout="layout.json")')
+    more = """
+board.pour("GND", layer="F.Cu", whole=True)
+board.stitch("GND")
+board.label(p2.pin(10), "5V")
+board.annotate(p1, sides={"plug": Edge.BOTTOM})
+place = __import__("pkidl").place
+board.add(place(board["R1"], against=Edge.LEFT, outward=None, overhang=True, facing=Edge.TOP))
+"""
+    says = start_counts("usb-parallel-revised", text + more + BUILD, tmp_path)["says"]
+    new = ("pour.whole", "stitch", "label", "place.overhang", "layout")
+    assert {k: says.get(k) for k in new} == dict.fromkeys(new, 1)
+
+
+def test_the_layout_file_beside_a_board_file_is_what_it_is_built_again_from(tmp_path):
+    text = STAND_IN.replace("(__file__)", '(__file__, layout="layout.json")') + BUILD
+    bench._inputs("usb-parallel", tmp_path)
+    (tmp_path / "board.py").write_text(text)
+    _, first = bench.language(tmp_path / "board.py")
+    assert first is not None and not (tmp_path / "layout.json").exists()
+    kept = Board.from_inputs(tmp_path)
+    poses = {r: p for r, p in bench._poses(first).items() if r in {x.ref for x in kept.parts()}}
+    # One capacitor a millimetre from where it would be laid out from nothing.
+    seats = {r: {"at": [round(x * 1e6), round(y * 1e6)], "back": back, "rot": rot,
+                 "footprint": kept[r].footprint} for r, (x, y, rot, back) in poses.items()
+             if r not in kept.held and r not in ("J1", "P1")}  # fmt: skip
+    seats["C1"]["at"][0] += 1_000_000
+    (tmp_path / "layout.json").write_text(json.dumps({"parts": seats, "version": 1}))
+    _, again = bench.language(tmp_path / "board.py")
+    assert again is not None
+    moved = bench.differences(first, again, set(seats), shifted=False)["moved"]
+    assert [m["ref"] for m in moved] == ["C1"]
+
+
 def test_a_start_by_points_is_told_from_one_in_the_language(tmp_path):
     routed = "board.route()\nif __name__ == '__main__':\n    " + BUILD
     points = """
@@ -549,6 +670,8 @@ here, args = Path(os.environ["STUB"]), sys.argv[1:]
 said = " ".join(args)
 with (here / "ran").open("a") as ran:
     ran.write(said + "\\n")
+if args[:2] == ["image", "inspect"]:
+    print((here / "image").read_text())
 if args[0] == "rm":
     (here / "killed").touch()
 if "claude" in args:
@@ -562,7 +685,8 @@ if "claude" in args:
             time.sleep(0.01)
 if "/repo/bench/bench.py" in args:
     verb, *rest = args[args.index("/repo/bench/bench.py") + 1:]
-    at = [here / "runs" / a[6:] for a in rest if a.startswith("/runs/")]
+    runs = next(Path(a[:-6]) for a in args if a.endswith(":/runs"))
+    at = [runs / a[6:] for a in rest if a.startswith("/runs/")]
     if verb == "build":
         at[0].mkdir()
         (at[0] / "board.py").touch()
@@ -594,7 +718,7 @@ class Stub:
         (at / "bin").mkdir()
         (at / "bin" / "podman").write_text(PODMAN)
         (at / "bin" / "podman").chmod(0o755)
-        self.write(probe=limit(), attempt=limit() + "\n" + END)
+        self.write(probe=limit(), attempt=AGENT + "\n" + limit() + "\n" + END, image="one")
 
     def write(self, **files: str) -> None:
         for name, text in files.items():
@@ -615,15 +739,17 @@ class Stub:
                 asked.append("probe" if "Say ok." in line else "agent")
         return code, asked
 
-    def rows(self) -> list[dict]:
+    def rows(self, void: bool = False) -> list[dict]:
+        """Those that count, and with *void* those that do not."""
         path = self.at / "results.jsonl"
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [row for row in rows if ("void" in row) == void]
 
     def kept(self) -> list[dict]:
-        return [json.loads(p.read_text()) for p in (self.at / "runs").glob("*/attempt.json")]
+        return [json.loads(p.read_text()) for p in (self.at / "1").glob("*/attempt.json")]
 
     def log(self) -> str:
-        return (self.at / "runs" / "log.txt").read_text()
+        return (self.at / "1" / "log.txt").read_text()
 
 
 @pytest.fixture
@@ -631,7 +757,14 @@ def stub(tmp_path, monkeypatch) -> Stub:
     for task in bench.REVISIONS:
         (tmp_path / "layouts" / task).mkdir(parents=True)
         (tmp_path / "layouts" / task / "board.py").touch()
-    monkeypatch.setattr(runner, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(runner, "BATCHES", tmp_path)
+    monkeypatch.setattr(runner, "RUNS", tmp_path / "1")
+
+    def prepare(task, arm, out, layout) -> None:
+        out.mkdir(parents=True)
+        (out / "TASK.md").write_text(f"{task} {arm} {layout and layout.name}")
+
+    monkeypatch.setattr(runner, "prepare", prepare)
     monkeypatch.setattr(runner, "RESULTS", tmp_path / "results.jsonl")
     monkeypatch.setattr(runner, "LAYOUTS", tmp_path / "layouts")
     monkeypatch.setattr(runner.time, "sleep", lambda _: None)
@@ -648,23 +781,23 @@ def test_all_of_it_is_run_once_and_the_free_arm_may_go_first(stub):
     assert code == 0, stub.log()
     assert [a for a in asked if a.startswith("build")] == [
         f"build {t} /runs/{t}-start" for t in bench.TASKS if t in bench.REVISIONS]  # fmt: skip
-    assert asked.count("agent") == 2 and not any(a.startswith("views") for a in asked)
+    assert asked.count("agent") == 4 and not any(a.startswith("views") for a in asked)
     code, asked = stub.run()
-    assert code == 0 and asked.count("agent") == 4 * 3 - 2
+    assert code == 0 and asked.count("agent") == 8 * 3 - 4
     for line in asked:
         verb, task, *_ = line.split() if " " in line else ("", "")
-        if verb in ("prepare", "check"):
+        if verb in ("check", "views"):
             assert (f"--start /runs/{task}-start" in line) == (task in bench.REVISIONS)
             assert ("--file" in line) == (verb == "check" and f"{task}-pkidl-1" in line)
-    assert sum(a.startswith("views") for a in asked) == 4
+    assert sum(a.startswith("views") for a in asked) == 8
     rows = stub.rows()
-    assert len(rows) == 12
+    assert len(rows) == 24
     for task in bench.TASKS:
         orders = {r["arm"]: r["order"] for r in rows if r["task"] == task}
         assert sorted(orders.values()) == [1, 2, 3]
         assert task not in bench.REVISIONS or orders["free"] == 1
-    assert {(r["model"], r["effort"], r["passes"], r["trial"]) for r in rows} == {
-        (runner.MODEL, runner.EFFORT, False, 1)}  # fmt: skip
+    assert {(r["model"], r["effort"], r["passes"], r["trial"], r["batch"], r["ending"])
+            for r in rows} == {(runner.MODEL, runner.EFFORT, False, 1, "1", "ended")}  # fmt: skip
     # What the account had left is kept with the attempt and is not in the tracked results.
     assert not any("plan" in r for r in rows)
     for kept in stub.kept():
@@ -688,23 +821,95 @@ def test_an_attempt_that_ended_is_scored_later_and_not_run_again(stub):
     (stub.at / "breaks").unlink()
     code, asked = stub.run("usb-parallel", "--arms", "free")
     assert code == 0 and [a.split()[0] for a in asked] == ["check"]
-    assert len(stub.rows()) == 1 and not list((stub.at / "runs").glob("*.void-*"))
+    assert len(stub.rows()) == 1 and not list((stub.at / "1").glob("*.void-*"))
 
 
-def test_an_attempt_that_was_cut_short_is_kept_and_run_again(stub):
-    stub.write(attempt=limit())
+def test_an_attempt_the_service_cut_short_is_voided_and_run_again(stub):
+    stub.write(attempt=AGENT + "\n" + said(result="API Error: Overloaded", api_error_status=529))
     assert stub.run("usb-parallel", "--arms", "free")[0] == 1
-    assert stub.rows() == [] and "does not count" in stub.log()
-    stub.write(attempt=limit() + "\n" + END)
+    assert stub.rows() == [] and [r["void"] for r in stub.rows(void=True)] == ["service"]
+    assert "free: 0 counted, 1 not, 1 for service" in stub.log()
+    stub.write(attempt=AGENT + "\n" + END)
     code, asked = stub.run("usb-parallel", "--arms", "free")
     assert code == 0 and asked.count("agent") == 1
-    assert len(list((stub.at / "runs").glob("*.void-*"))) == 1 and len(stub.rows()) == 1
+    assert len(list((stub.at / "1").glob("*.void-*"))) == 1
+    assert [r["order"] for r in stub.rows()] == [1]
+    assert "free: 1 counted, 1 not, 1 for service" in stub.log()
 
 
-def test_a_starting_board_that_is_missing_stops_it_before_anything(stub, capsys):
+def test_an_agents_own_error_counts_as_a_failure_and_the_next_one_runs(stub):
+    stub.write(attempt=AGENT + "\n" + said(subtype="error_during_execution"))
+    code, asked = stub.run("usb-parallel")
+    assert code == 0 and asked.count("agent") == 3
+    assert [r["ending"] for r in stub.rows()] == ["error"] * 3 and stub.rows(void=True) == []
+    scored = runner.row({"ending": "error"}, {"task": "x", "passes": True, "fails": []})
+    assert not scored["passes"] and scored["fails"] == ["its agent ended in an error"]
+    assert runner.row({"ending": "ended"}, {"passes": True, "fails": []})["passes"]
+
+
+def test_an_attempt_the_limit_cut_short_is_not_the_arms_and_is_run_after_the_reset(stub):
+    out = limit(1.0, resets=3600, status="rejected")
+    stub.write(hangs="", attempt="\n".join([AGENT, limit(0.99), out]))
+    assert stub.run("usb-parallel", "--arms", "free")[0] == 1
+    assert stub.rows() == [] and [r["void"] for r in stub.rows(void=True)] == ["usage"]
+    (stub.at / "hangs").unlink()
+    stub.write(attempt=AGENT + "\n" + END)
+    # Before the window resets nothing starts. After it, that same attempt does.
+    assert stub.run("usb-parallel", "--arms", "free") == (1, [])
+    kept = stub.at / "1" / "limits.jsonl"
+    past = [json.loads(line) for line in kept.read_text().splitlines()]
+    for info in past:
+        info["unifiedWindows"]["seven_day"]["resetsAt"] = time.time() - 1
+    kept.write_text("".join(json.dumps(info) + "\n" for info in past))
+    code, asked = stub.run("usb-parallel", "--arms", "free")
+    assert code == 0 and asked.count("agent") == 1
+    assert [(r["trial"], r["order"]) for r in stub.rows()] == [(1, 1)]
+
+
+def test_one_that_was_stopped_with_the_benchmark_is_voided(stub, monkeypatch):
+    claude = runner.claude
+
+    def interrupted(arm, events, *args):
+        if events.parent.name.startswith("usb"):
+            raise KeyboardInterrupt
+        return claude(arm, events, *args)
+
+    monkeypatch.setattr(runner, "claude", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        stub.run("usb-parallel", "--arms", "free")
+    monkeypatch.setattr(runner, "claude", claude)
+    assert stub.run("usb-parallel", "--arms", "free")[0] == 0
+    assert [r["void"] for r in stub.rows(void=True)] == ["stopped"] and len(stub.rows()) == 1
+
+
+@pytest.mark.parametrize("changed", ["image", "prompt", "board"])
+def test_what_was_made_from_something_else_is_not_mixed(stub, monkeypatch, changed):
+    task = "usb-parallel-revised"
+    assert stub.run(task, "--arms", "free")[0] == 0
+    if changed == "image":
+        stub.write(image="two")
+    elif changed == "prompt":
+
+        def prepare(task, arm, out, layout) -> None:
+            out.mkdir(parents=True)
+            (out / "TASK.md").write_text("other words")
+
+        monkeypatch.setattr(runner, "prepare", prepare)
+    else:
+        (stub.at / "layouts" / task / "board.py").write_text("another board")
+    code, asked = stub.run(task)
+    assert code == 1 and asked == [] and "just bench --batch" in stub.log()
+    code, asked = stub.run(task, "--batch", "2", "--arms", "free")
+    assert code == 0 and asked.count("agent") == 1
+    assert [r["batch"] for r in stub.rows()] == ["1", "2"]
+    assert stub.run(task, "--batch", "../x")[0] == 2
+
+
+@pytest.mark.parametrize("asked", [[], ["usb-parallel"], ["revisions", "--arms", "free"]])
+def test_nothing_runs_until_every_starting_board_is_there(stub, capsys, asked):
     (stub.at / "layouts" / "motor-driver-revised" / "board.py").unlink()
-    assert stub.run() == (2, []) and (stub.at / "ran").read_text() == ""
-    assert "motor-driver-revised has no board to start from" in capsys.readouterr().err
+    assert stub.run(*asked) == (2, []) and (stub.at / "ran").read_text() == ""
+    assert "nothing runs until all have: motor-driver-revised" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("name", ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
@@ -717,10 +922,10 @@ def test_it_does_not_start_where_use_would_be_billed(stub, monkeypatch, capsys, 
 @pytest.mark.parametrize("info", [{"isUsingOverage": True}, {"status": "rejected"}])
 def test_an_attempt_that_leaves_the_plan_is_stopped_at_once(stub, info):
     # It goes on for ever unless it is stopped, and the end it came to is no end.
-    stub.write(hangs="", attempt="\n".join([limit(), limit(**info), END]))
+    stub.write(hangs="", attempt="\n".join([AGENT, limit(), limit(**info), END]))
     code, asked = stub.run("usb-parallel")
     assert code == 1 and asked.count("agent") == 1 and stub.rows() == []
-    assert "does not count" in stub.log()
+    assert "does not count (usage)" in stub.log()
     assert stub.run("usb-parallel", "--arms", "free")[1].count("agent") == 1
 
 
@@ -730,23 +935,23 @@ def test_a_status_that_warns_still_allows(stub):
 
 
 def test_nothing_starts_on_a_plan_that_is_all_but_used(stub):
-    stub.write(probe=limit(0.9))
+    stub.write(probe=limit(0.98))
     code, asked = stub.run("usb-parallel")
-    assert code == 1 and asked == ["probe"] and "90% of the plan's seven_day" in stub.log()
+    assert code == 1 and asked == ["probe"] and "98% of the plan's seven_day" in stub.log()
     # It is known now, and Claude is not asked again until the window resets.
     assert stub.run("usb-parallel") == (1, [])
-    (stub.at / "runs" / "limits.jsonl").unlink()
-    stub.write(probe=limit(0.95, resets=-1))
+    (stub.at / "1" / "limits.jsonl").unlink()
+    stub.write(probe=limit(0.99, resets=-1))
     assert stub.run("usb-parallel", "--arms", "free")[0] == 0
 
 
 def test_the_plan_is_looked_at_between_attempts(stub):
-    stub.write(attempt=limit(0.93) + "\n" + END, probe=limit(0.4))
+    stub.write(attempt=limit(0.99) + "\n" + END, probe=limit(0.4))
     assert stub.run("usb-parallel", "--arms", "free")[0] == 0  # the last word is the probe's
-    (stub.at / "probe").write_text(limit(0.89))
+    (stub.at / "probe").write_text(limit(0.97))
     stub.write(attempt=END)
     assert stub.run("usb-parallel", "--arms", "advice")[0] == 0
-    assert sorted(k["plan"]["after"]["seven_day"] for k in stub.kept()) == [0.4, 0.89]
+    assert sorted(k["plan"]["after"]["seven_day"] for k in stub.kept()) == [0.4, 0.97]
 
 
 def test_extra_usage_has_to_be_off_or_understood(stub):

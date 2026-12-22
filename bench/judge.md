@@ -6,9 +6,9 @@ a layout an engineer made. `brief.md` says what the board is for and the current
 carries. Every layout has every connection made and passes the design rules, so do not
 check for either.
 
-Where `brief.md` lists changes, the layouts are revisions, and `reference/` is the board
-before them. Then raise as well a change that was made badly, and whatever was moved or
-drawn again without need.
+Where `brief.md` lists changes, the layouts are revisions, and in place of `reference/` there
+is `before/`, the board before them. Then raise as well a change that was made badly, and
+whatever was moved or drawn again without need.
 
 For each layout, list what an experienced engineer would raise in review, against the
 brief and beside the reference. A layout that differs from the reference and is as good

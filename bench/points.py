@@ -59,6 +59,8 @@ def _count(board: Board) -> dict:
     has = Counter(str(n[0]) for n in board.items if n[0] != "zone" or find(n, "net"))
     has.subtract(board.__dict__.get("_by_library", {}))
     said_in_all = Counter(k for said in says.values() for k in said)
+    if board.layout is not None:  # it starts from the layout of its last build
+        said_in_all["layout"] = 1
     return {"parts": len(refs), "at_a_point": len(at & refs),
             **{f"{name}s": has[kind] for kind, name in DRAWN.items()},
             "says": dict(sorted(said_in_all.items()))}  # fmt: skip

@@ -17,8 +17,11 @@ right: leave it as it is, but where it has to make room.
 
 ## What is here
 
-- `start.kicad_pcb`, `start.kicad_pro`: the finished board as it was before the changes, in
+- `before.kicad_pcb`, with its project: the finished board as it was before the changes, in
   KiCad 10, placed and routed.
+- `start.kicad_pcb`, with its project: the same board updated to the new circuit, as KiCad
+  does it, with the new outline drawn. What did not change is where it was, tracks too. A
+  part that changed is at the place of the old one, and the new parts are beside the board.
 - `circuit.json`: the circuit after the changes: each part with its value, its footprint
   and the net each pad is on.
 - `mechanical.json`: the outline and the holes after the changes.
@@ -29,7 +32,11 @@ right: leave it as it is, but where it has to make room.
 - Two copper layers. The outline, the holes, the circuit and the footprints as given.
 - Every part on the board, on either side, and every connection made.
 - No design rule errors in KiCad: {rules}.
+- Copper for each current above, at its narrowest place: {widths}. That is what
+  warms by 20 °C over the board in 1 oz (0.035 mm) copper. All the copper between the two
+  ends is counted, on both layers: tracks, pours, and each via by the length round its hole.
 
-A board that fails any of these scores nothing. One that passes is reviewed as a new
-revision is: whether each change was made well, whether the board is as good as it was
-where it did not have to change, and how much was moved or drawn again without need.
+A board that fails any but the last scores nothing, and one with too little copper for a
+current comes after one with enough. Then it is reviewed as a new revision is: how much was
+moved or drawn again without need, whether each change was made well, and whether the board
+is as good as it was where it did not have to change.
