@@ -74,6 +74,14 @@ What each statement means here:
 - ``keepout`` of an area of a part: no other part's outline reaches into the area, on
   the part's face or on both. It goes where its part goes, and ``Solution.keepouts``
   says where that is, for the copper drawn afterwards.
+- ``label`` of a part or its pins: the part keeps room for what is printed, on its face,
+  a box beside the line of its pins as deep as the longest label. It is where a build
+  would print them with no parts there but those given their place, any placed before it
+  and what is fixed (``pkidl.silk``), so on the side away from the board's edge. A part
+  that looks for a place, or a row beside a part, looks outside that room first. Where
+  it has no place there, or another part then has none, it is placed as if there were no
+  label: the build says which it could not print. A part whose place is given does not
+  move for a label, and a part that has a label looks before those that have none.
 - ``keepout`` of something fixed on the board: the box around its outline, on its face
   or on both, is in ``Solution.keepouts`` for the copper drawn afterwards. It keeps no
   part out: a part is kept off a fixed thing with nothing said, but for one ``on=`` it.
@@ -138,7 +146,7 @@ were added in.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from itertools import combinations
@@ -156,6 +164,8 @@ from shapely.prepared import prep
 
 from pkidl.circuit import Area, Circuit, Pin, natural
 from pkidl.edge import arc_bounds
+from pkidl.footprint import Placement
+from pkidl.footprint import place as put
 from pkidl.intent import (
     Align,
     Apart,
@@ -164,6 +174,7 @@ from pkidl.intent import (
     Fixed,
     Inside,
     Keepout,
+    Label,
     Path,
     Place,
     Region,
@@ -175,6 +186,7 @@ from pkidl.intent import (
     conflicts,
 )
 from pkidl.sexpr import Node, find, find_all
+from pkidl.silk import Printed, place_labels, strips
 from pkidl.units import Length
 
 if TYPE_CHECKING:
@@ -502,6 +514,7 @@ _AT_A_TIME = 4096  # the offsets a place near something is looked for at, at onc
 _FURTHER = Length(30_000_000)  # as far as a place is looked for to say how far off it is
 _EDGE = "the board's edge"
 _AREA = "the edge of its area"
+_Strip = tuple[str, Box, bool]  # a part, the room for its labels on one side, and the face
 _Grid = tuple[list[tuple[int, int, int]], np.ndarray, np.ndarray]
 _Stood = Mapping[str, tuple[_Shape, int, int]]  # each part's shape, and where its origin is
 _SIFT = True  # whether those are sifted all at once first: off, each is tried in turn
@@ -627,11 +640,9 @@ def solve(
     if extent is None:
         raise ValueError("a board is placed on once its outline is drawn")
     given = (circuit, library, extent, statements, edge, tuple(fixed), held)
-    if layout is not None:
-        from pkidl.keep import keep  # it is made of the solver here
+    from pkidl.keep import afresh, keep  # they are made of the solver here
 
-        return keep(layout, *given)
-    return _Solver(*given).solution()
+    return afresh(*given) if layout is None else keep(layout, *given)
 
 
 def _swung(x: int, y: int, rot: float, back: bool) -> tuple[int, int]:
@@ -837,6 +848,18 @@ class _Solver:
         self.turns: dict[Row, int] = {}  # the way round each row's parts are, this pass
         # Where each row beside a part has its parts' origins, this pass, or None.
         self.banks: dict[Row, dict[str, tuple[int, int]] | None] = {}
+        # What is printed by each part that has a label, by pin number, and by ``""`` for
+        # the part itself.
+        self.printed = [s for s in statements if isinstance(s, Label)]
+        self.labels: dict[str, dict[str, str]] = {}
+        for s in self.printed:
+            self.labels.setdefault(s.part.ref, {}).update(s.texts())
+        self.outline = edge or extent  # as a build has it, in millimetres
+        self._labelled: dict[tuple[str, bool], tuple[object, list[Printed], list[Box]]] = {}
+        self._nodes: dict[tuple[str, str, Pose], Node] = {}
+        self.strips: list[_Strip] = []  # the room for labels a part being placed keeps out of
+        # Whose room for its labels each part keeps out of: of those before it here.
+        self.rank = {ref: i for i, ref in enumerate(self._order())} if self.labels else {}
 
     def _decouple(self, circuit: Circuit, statements: list[Decouple]) -> None:
         """Give each capacitor that decouples a part one of the part's pins to be near:
@@ -1003,9 +1026,7 @@ class _Solver:
         there = {*self.held, *self.stay}
         needs = {ref: {p.ref for s in asks for p in s.mentions()} - {ref} - there
                  for ref, asks in self.asks.items() if ref not in there}  # fmt: skip
-        looks = {ref: any(s.near is not None or s.after is not None or s.before is not None
-                          for s in asks)
-                 for ref, asks in self.asks.items() if ref not in there}  # fmt: skip
+        looks = {ref: self._looks(ref) for ref in needs}
         # A row beside a part looks for its place as one thing, after that part, where
         # the lowest of its references comes among the parts that look for a place: its
         # parts follow one another, and what is placed by one of them waits for all.
@@ -1017,7 +1038,6 @@ class _Solver:
             for ref in members & set(needs):
                 if by not in there:  # what is there is placed before anything
                     needs[ref].add(by)
-                looks[ref] = True
                 first.setdefault(ref, min(members, key=natural))
         # Once every row has said what it is beside, so that the order the rows were
         # said in does not matter: a row beside a part of another row waits for that row.
@@ -1025,9 +1045,13 @@ class _Solver:
             for ref, by in needs.items():
                 if ref not in members and by & members:
                     by |= members
+        # With labels on the board, a part that has one, or is in a row with one that has,
+        # looks before those that have none, which then keep out of the room for it.
+        late = {ref: bool(self.labels) and not self.labels.keys() & {ref, *self._mates(ref)}
+                for ref in needs}  # fmt: skip
         order: list[str] = []
         while ready := sorted((r for r in needs if r not in order and needs[r] <= set(order)),
-                              key=lambda r: (looks[r], self.yields.get(r, 0),
+                              key=lambda r: (looks[r], self.yields.get(r, 0), late[r],
                                              natural(first.get(r, r)), natural(r))):  # fmt: skip
             order.append(ready[0])
         stuck = sorted(set(needs) - set(order), key=natural)
@@ -1039,6 +1063,77 @@ class _Solver:
                 text = f"{ref} is placed by {', '.join(by)}, which is placed by it in turn"
             self.unordered.append(Problem((ref,), text, tuple(self.said[ref])))
         return order
+
+    def _looks(self, ref: str) -> bool:
+        """Whether *ref* looks for its place, and is not given one."""
+        return (any(s.near or s.after or s.before for s in self.asks.get(ref, ()))
+                or bool(self._mates(ref)))  # fmt: skip
+
+    def _mates(self, ref: str) -> set[str]:
+        """The parts of the rows beside a part that *ref* is in, itself among them."""
+        return {p.ref for row in self.rows.get(ref, ()) if row.beside for p in row.parts}
+
+    def _strips(self, ref: str, done: set[str]) -> list[_Strip]:
+        """The room for labels, of the parts *done*, that *ref* keeps out of: of those
+        placed before it when the board is laid out from nothing.
+
+        Where the labels of a part go is what a build would do with them (``place_labels``)
+        with no parts on the board but those given their place and those before it. The
+        rest keep out of that room, so a build that has them all does the same."""
+        if not self.labels or not (self._mates(ref) or any(s.near for s in self.asks[ref])):
+            return []
+        there = done & self.poses.keys()
+        given = {r for r in there if not self._looks(r)}
+        # Each part's pins, then each part itself, as a build goes through them.
+        turns = [(r, whole) for whole in (False, True) for r in sorted(given, key=natural)]
+        turns += [(r, whole) for r in sorted(there - given, key=lambda r: self.rank.get(r, -1))
+                  for whole in (False, True)]  # fmt: skip
+        found: list[_Strip] = []
+        printed: list[Printed] = []
+        for r, whole in turns:
+            texts = {n: t for n, t in self.labels.get(r, {}).items() if (not n) == whole}
+            if not texts or (r not in given and self.rank.get(r, -1) >= self.rank[ref]):
+                continue
+            by = given | {o for o in there if o in self._mates(r)
+                          or self.rank.get(o, -1) <= self.rank.get(r, -1)}  # fmt: skip
+            key = [(o, self.poses[o]) for o in sorted(by, key=natural)], tuple(printed)
+            kept = self._labelled.get((r, whole))
+            if kept is None or kept[0] != key:
+                fixed = [self._node(f.footprint, f.label, Pose(f.x, f.y, f.rot, f.back))
+                         for f in self.things if f not in self.held.values()]  # fmt: skip
+                nodes = {o: self._node(self.circuit.part(o).footprint, o, pose)
+                         for o, pose in key[0]}  # fmt: skip
+                at, _ = place_labels([*fixed, *nodes.values()], {r: texts}, self.outline,
+                                     there=printed)  # fmt: skip
+                kept = self._labelled[r, whole] = (key, at, [
+                    (math.floor(x0 * 1e6), math.floor(y0 * 1e6),
+                     math.ceil(x1 * 1e6), math.ceil(y1 * 1e6))
+                    for x0, y0, x1, y1 in strips(nodes[r], at)])  # fmt: skip
+            printed += kept[1]
+            found += [(r, box, self.poses[r].back) for box in kept[2]]
+        return found
+
+    def _node(self, footprint: str, ref: str, pose: Pose) -> Node:
+        """A footprint where it is on the board, as a build has it."""
+        key = footprint, ref, pose
+        if key not in self._nodes:
+            self._nodes[key] = put(self.library[footprint], Placement(
+                footprint, ref, "", pose.x.mm, pose.y.mm, pose.rot, pose.back))  # fmt: skip
+        return self._nodes[key]
+
+    def _off_labels[T](self, ref: str, done: set[str], look: Callable[[], T | None]) -> T | None:
+        """What *look* finds for *ref* outside the room for labels, or where that leaves
+        no place, what it finds with none kept: a label never costs a part its place."""
+        self.strips = self._strips(ref, done)
+        if self.strips:
+            told = self.problems, self.chosen, self.brief
+            self.problems, self.chosen, self.brief = dict(told[0]), dict(told[1]), True
+            found = look()
+            self.strips, self.brief = [], told[2]
+            if found is not None:
+                return found
+            self.problems, self.chosen, _ = told
+        return look()
 
     def _place(self, ref: str, done: set[str]) -> Pose | None:
         if ref in self.barred:
@@ -1057,7 +1152,7 @@ class _Solver:
         if nears:
             if not self._alone(ref):
                 return None
-            return self._near(ref, nears[0], rots, back, done)
+            return self._off_labels(ref, done, lambda: self._near(ref, nears[0], rots, back, done))
         if lost:
             return None
         if banks and len(rows) > 1:
@@ -1307,13 +1402,17 @@ class _Solver:
         return ((way, 0) if a == 1 else (0, way)), far
 
     def _bank(self, row: Row, done: set[str]) -> dict[str, tuple[int, int]] | None:
+        """What ``_banked`` finds for a row, looked for once, clear of labels if it can be."""
+        if row not in self.banks:
+            self.banks[row] = self._off_labels(row.parts[0].ref, done,
+                                               lambda: self._banked(row, done))  # fmt: skip
+        return self.banks[row]
+
+    def _banked(self, row: Row, done: set[str]) -> dict[str, tuple[int, int]] | None:
         """Where each part of a row beside a part has its origin, or None with the
-        reason reported, once for the row: the nearest place to the part, on the side
-        said, where every part of the row is clear."""
-        if row in self.banks:
-            return self.banks[row]
+        reason reported: the nearest place to the part, on the side said, where every
+        part of the row is clear."""
         assert row.beside is not None and row.toward is not None
-        self.banks[row] = None
         refs, by = tuple(p.ref for p in row.parts), row.beside.ref
         if by not in self.poses:
             self._problem(refs, f"{_listed(list(refs))} are placed by {by}, which is not "
@@ -1356,6 +1455,7 @@ class _Solver:
                                 or self.poses[other].back == back)]  # fmt: skip
             named[ref] += [(f"{_area_of(s).part.ref}'s {_area_of(s).name} area", kept, 0)
                            for s, kept, on in self._kept(done) if holed or back in on]  # fmt: skip
+            named[ref] += self._in_strips(holed, back)
         b0, b1, b2, b3 = self.board
         blocked: dict[str, int] = {}
 
@@ -1411,8 +1511,7 @@ class _Solver:
                     self._chose(f"{row}: " + (f"{Length(off)} from" if off else "touching")
                                 + f" {by}, " + (f"{Length(abs(along))} {way} " if along else "")
                                 + "level with it")  # fmt: skip
-                    self.banks[row] = {ref: (x + dx, y + dy) for ref, (_, x, y) in stood.items()}
-                    return self.banks[row]
+                    return {ref: (x + dx, y + dy) for ref, (_, x, y) in stood.items()}
         if self.brief:
             self._problem(refs, f"{row} has no place within {_FURTHER} of {by}", row)
             return None
@@ -2071,6 +2170,8 @@ class _Solver:
             return False
         if at is not None and self._shy(*at, ref) is not None:
             return False
+        if any(_overlap(box, kept) for _, kept, _ in self._in_strips(through, back)):
+            return False
         for _, kept, faces in self._kept(of if keeps else ()):
             if (through or back in faces) and _overlap(box, kept):
                 return False
@@ -2100,7 +2201,13 @@ class _Solver:
                   if other != ref and other in self.poses and other not in self.held
                   and (through or self.shapes[other].through
                        or self.poses[other].back == back)]  # fmt: skip
-        return named
+        return named + self._in_strips(through, back)
+
+    def _in_strips(self, through: bool, back: bool) -> list[tuple[str, Box, int]]:
+        """The room for labels a part on that face, or with holes, is kept out of now, as
+        ``_in_the_way`` has what it may not overlap."""
+        return [(f"{ref}'s labels", box, 0) for ref, box, on in self.strips
+                if through or on == back]  # fmt: skip
 
     def _targets(self, s: Place) -> list[tuple[int, int, Box]]:
         """Each pad a part is near by *s*, and what toward= puts it beyond there: the

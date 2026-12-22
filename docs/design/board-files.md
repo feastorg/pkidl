@@ -1477,6 +1477,19 @@ least PCBWay prints legibly (both from their capability pages, 2026-12-22). Ther
 option for it. Labels are placed after routing, off the holes of vias, and before the
 references.
 
+The placement keeps room for them: on the part's face, a box beside its line of pins as
+deep as the longest label, and one for a part's own label. Where that is comes from the
+function that prints them (`pkidl.silk.place_labels`), asked with only the parts there
+that are given their place or are placed before it, so on the side away from the board's
+edge. What is `near=` something, or in a row beside a part, looks for its place outside
+that room, and `within=` is measured as it was. Where it has none there, or another part
+is then left with none, it is placed as if there were no label, and the label it covers
+is in `Built.unprinted`: a label does not fail a board that builds without it. A part
+whose place is given does not move for a label. Tracks and vias may be in the room. On a
+board with a layout a new label moves what is in its room, where that has a place
+outside it that leaves what is placed by it holding, and `Solution.changes` names the
+label.
+
 Not done: a label under a part that stands over the board on a socket, where the space
 beside its pins is, is not offered, and is said to have no place.
 

@@ -8,6 +8,7 @@ import math
 import random
 import re
 import sys
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -19,10 +20,11 @@ from pkidl.circuit import Circuit
 from pkidl.fill import _pad_shape
 from pkidl.footprint import Placement, pad_xy, pads
 from pkidl.footprint import place as put
-from pkidl.intent import Apart, Keepout, canonical
+from pkidl.intent import Apart, Keepout, Label, canonical
 from pkidl.intent import apart as keep_apart
 from pkidl.placement import Pose, Problem, Solution, _shape, _Solver, _turned
 from pkidl.sexpr import Node, dumps, parse
+from pkidl.silk import Printed, place_labels
 from pkidl.units import Length
 
 HERE = "test_pkidl_placement.py"
@@ -5770,3 +5772,179 @@ def test_of_two_things_of_one_kind_it_is_the_one_named_that_copper_and_parts_are
     solution = board.solve()
     assert solution.ok, _told(solution)
     assert _span(board, solution, "T2", Edge.LEFT) == pytest.approx((12.25, 13.25))
+
+
+# As wide as a header in the middle of an edge, and no wider.
+OVER = ((9.5 * mm, 0 * mm), (20.5 * mm, 30 * mm))
+FOUR: dict[int | str, str] = {1: "+12V", 2: "GND", 3: "TACH", 4: "PWM"}
+
+
+def _printed(
+    board: Board, solution: Solution, *alone: str
+) -> tuple[list[Printed], list[tuple[str, str]]]:
+    """Each label where it is printed once the parts are placed, or only those named, and
+    the reference and pin of each with no place."""
+    fps = [put(board.library[board.circuit.part(ref).footprint],
+               Placement("", ref, "", pose.x.mm, pose.y.mm, pose.rot, pose.back))
+           for ref, pose in solution.poses.items() if not alone or ref in alone]  # fmt: skip
+    texts: dict[str, dict[str, str]] = {}
+    for s in board.statements():
+        if isinstance(s, Label):
+            texts.setdefault(s.part.ref, {}).update(s.texts())
+    assert board.extent is not None
+    return place_labels(fps, texts, board.edge() or board.extent)
+
+
+def _outline(board: Board, solution: Solution, ref: str) -> tuple[float, ...]:
+    pose = solution.poses[ref]
+    box = _turned(_shape(board.library[board.circuit.part(ref).footprint]), pose.rot, pose.back).box
+    x, y = pose.x.nm, pose.y.nm
+    return tuple(v / 1e6 for v in (box[0] + x, box[1] + y, box[2] + x, box[3] + y))
+
+
+def _headed(within: float, *labels: Any, **said: Any) -> Board:
+    """A header along the bottom edge, and a resistor near each of two pins, over it."""
+    board = _board(P1="A B C D", R1="B X", R2="C Y")
+    board.place(board["P1"], against=Edge.BOTTOM, facing=Edge.TOP)
+    said = {"toward": Edge.TOP, **said}
+    for ref, pin in (("R1", 2), ("R2", 3)):
+        board.place(board[ref], near=board["P1"].pin(pin), within=within * mm, **said)
+    board.inside(board.area(box=OVER), board.parts("R1", "R2"))
+    for what in labels:
+        board.label(board["P1"], what)
+    return board
+
+
+def test_what_is_near_a_labelled_part_goes_beyond_its_labels():
+    bare = _headed(12)
+    labelled = _headed(12, FOUR)
+    assert bare.solve().ok and labelled.solve().ok
+    assert _printed(labelled, bare.solve())[1]  # with no room kept, some are not printed
+    solution = labelled.solve()
+    top = _outline(labelled, solution, "P1")[1]
+    printed, missed = _printed(labelled, solution)
+    assert missed == [] and all(top - 4.65 <= p.box[1] < p.box[3] < top for p in printed)
+    # The longest is four letters of 1 mm and its line, with 0.25 mm on each side of it.
+    assert max(_outline(labelled, solution, r)[3] for r in ("R1", "R2")) <= top - 4.65
+    assert solution.poses["P1"] == bare.solve().poses["P1"]
+
+
+def test_the_room_is_as_deep_as_the_longest_label():
+    tops = {}
+    for text in ("GND", "ENABLE"):
+        board = _headed(15, {1: "A", 2: text, 3: "B", 4: "C"})
+        solution = board.solve()
+        assert _printed(board, solution)[1] == []
+        tops[text] = _outline(board, solution, "P1")[1] - _outline(board, solution, "R1")[3]
+    assert tops["ENABLE"] - tops["GND"] == pytest.approx(3, abs=0.11)  # a place is on a 0.1 grid
+
+
+def test_a_label_never_costs_a_part_its_place():
+    # Within 5 mm of its pin there is no place beyond the labels: they give way.
+    bare, labelled = _headed(5).solve(), _headed(5, FOUR).solve()
+    assert bare.ok and labelled.ok
+    assert labelled.poses == bare.poses
+    assert _printed(_headed(5, FOUR), labelled)[1]
+
+
+def test_a_part_that_cannot_go_beyond_the_labels_leaves_the_rest_their_room():
+    # R1 is over pin 2 whatever is said, and R2 goes beyond the others.
+    board = _headed(20, FOUR)
+    board._statements = {(replace(s, within=4 * mm) if str(s).startswith("place(R1") else s): None
+                         for s in board.statements()}  # fmt: skip
+    solution = board.solve()
+    top = _outline(board, solution, "P1")[1]
+    assert solution.ok and _outline(board, solution, "R1")[3] > top - 1
+    assert _outline(board, solution, "R2")[3] <= top - 4
+
+
+def test_a_label_never_costs_another_part_its_place():
+    # R1 has a place beyond the labels, but T1, which is by it and by nothing else, has
+    # none with it there: its area of the board ends short of that.
+    def said(*labels: dict[int | str, str]) -> Board:
+        board = _board(P1="A B C D", R1="B X", T1="X")
+        board.place(board["P1"], against=Edge.BOTTOM, facing=Edge.TOP)
+        board.place(board["R1"], near=board["P1"].pin(2), within=12 * mm, toward=Edge.TOP)
+        board.place(board["T1"], near=board["R1"], within=2.5 * mm)
+        board.inside(board.area(box=OVER), [board["R1"]])
+        board.inside(board.area(Edge.BOTTOM, share=0.2), [board["T1"]])
+        for what in labels:
+            board.label(board["P1"], what)
+        return board
+
+    assert said().solve().ok
+    assert _Solver(said().circuit, LIBRARY, (100, 50, 130, 80),
+                   canonical(said(FOUR).statements())).solution().problems  # fmt: skip
+    solution = said(FOUR).solve()
+    assert solution.ok and solution.poses == said().solve().poses
+
+
+def test_the_room_for_labels_is_on_the_parts_face_only():
+    def said(*labels: dict[int | str, str]) -> Board:
+        return _headed(12, *labels, side=Side.BACK)
+
+    assert said(FOUR).solve().poses == said().solve().poses
+
+
+def test_labels_away_from_an_edge_are_on_the_side_with_room():
+    # Off the edge, with a part that is given its place on the side toward the middle.
+    def said(wall: bool) -> Board:
+        board = _board(P1="A B C D", U1="W W W W W", R1="B X")
+        board.place(board["P1"], at=(10 * mm, 18 * mm), facing=Edge.TOP)
+        board.place(
+            board["U1"], at=(9 * mm, 12 * mm) if wall else (9 * mm, 26 * mm), facing=Edge.TOP
+        )
+        board.place(board["R1"], near=board["P1"].pin(2), within=15 * mm)
+        board.label(board["P1"], FOUR)
+        return board
+
+    for wall in (True, False):
+        solution = said(wall).solve()
+        printed, missed = _printed(said(wall), solution)
+        assert solution.ok and missed == []
+        assert {p.at[1] > solution.poses["P1"].y.mm for p in printed} == {wall}
+
+
+def test_a_row_beside_a_labelled_part_goes_beyond_its_labels():
+    board = _board(P1="A B C D", R1="B X", R2="C Y")
+    board.place(board["P1"], against=Edge.BOTTOM, facing=Edge.TOP)
+    board.row([board["R1"], board["R2"]], beside=board["P1"], toward=Edge.TOP)
+    board.label(board["P1"], FOUR)
+    solution = board.solve()
+    assert solution.ok and _printed(board, solution)[1] == []
+
+
+def test_a_part_labelled_whole_keeps_room_for_it():
+    def said(label: bool) -> Board:
+        board = _board(Q1="A B", **{f"R{n}": "A X" for n in range(1, 6)})
+        board.place(board["Q1"], centre=True, facing=Edge.TOP)
+        for n in range(1, 6):
+            board.place(board[f"R{n}"], near=board["Q1"], within=12 * mm)
+        if label:
+            board.label(board["Q1"], "POWER")
+        return board
+
+    # It is printed where it would be with nothing else there.
+    solution, bare = said(True).solve(), said(False).solve()
+    assert solution.ok and bare.ok
+    assert _printed(said(True), solution) == _printed(said(True), solution, "Q1")
+    assert _printed(said(True), bare) != _printed(said(True), bare, "Q1")
+
+
+def test_a_labelled_part_that_looks_for_its_place_looks_first():
+    # The resistors come before V1 by their names, and would be where its labels go.
+    resistors = [f"R{n}" for n in range(1, 9)]
+    board = _board(T1="A", V1="A F G H", **dict.fromkeys(resistors, "A X"))
+    board.place(board["T1"], at=(15 * mm, 15 * mm))
+    for ref in (*resistors, "V1"):
+        board.place(board[ref], near=board["T1"], within=14 * mm)
+    board.label(board["V1"], FOUR)
+    solution = board.solve()
+    assert solution.ok and _printed(board, solution)[1] == []
+    assert _printed(board, solution) == _printed(board, solution, "V1", "T1")
+
+
+def test_the_order_labels_are_said_in_does_not_matter_to_the_placement():
+    one = _headed(12, {1: "+12V", 3: "TACH"}, {2: "GND"}).solve()
+    two = _headed(12, {2: "GND"}, {3: "TACH", 1: "+12V"}).solve()
+    assert one.poses == two.poses

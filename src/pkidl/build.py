@@ -261,8 +261,7 @@ def _print(built: Board, labels: Sequence[Label]) -> tuple[str, ...]:
     texts: dict[str, dict[str, str]] = {}
     said: dict[tuple[str, str], Label] = {}
     for label in labels:
-        for number, text in ([("", label.text)] if label.text is not None else
-                             [(pin.number, text) for pin, text in label.pins]):  # fmt: skip
+        for number, text in label.texts().items():
             texts.setdefault(label.part.ref, {})[number] = text
             said.setdefault((label.part.ref, number), label)
     printed, missed = place_labels(built.items, texts, outline)

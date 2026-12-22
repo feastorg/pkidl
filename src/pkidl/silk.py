@@ -22,15 +22,18 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from itertools import pairwise
+from typing import TYPE_CHECKING
 
 from shapely import box as area
 from shapely.geometry import Polygon
 from shapely.prepared import prep
 
-from pkidl.board import Point
 from pkidl.circuit import natural
 from pkidl.footprint import board_xy, pad_at
 from pkidl.sexpr import Node, find, find_all, num
+
+if TYPE_CHECKING:
+    from pkidl.board import Point
 
 Box = tuple[float, float, float, float]  # x0, y0, x1, y1
 MIN_TEXT = 0.8  # mm: the smallest reference height tried, the Slice minimum
@@ -39,6 +42,7 @@ NEAR = 4.0  # mm beyond a part's courtyard that its reference may go
 # asks for 1.0 and 0.15 or more, and PCBWay for 0.8 and 0.15 (capability pages, 2026-12-22).
 SIZES = (1.0, 0.9, MIN_TEXT)
 STROKE = 0.15
+GAP = 0.25  # mm between a label and what it keeps off
 STEP = 0.25  # mm between the places tried for a label
 LEADING = 0.05  # mm between a part's labels, one above another
 WORD = 0.35  # of the height: the least between two labels in one line of text
@@ -653,8 +657,9 @@ def place_labels(
     labels: Mapping[str, Mapping[str, str]],
     outline: Box | Polygon,
     *,
-    gap: float = 0.25,
+    gap: float = GAP,
     edge: float = 0.5,
+    there: Iterable[Printed] = (),
 ) -> tuple[list[Printed], list[tuple[str, str]]]:
     """Where each of *labels* goes on the silkscreen: per reference, a text by pin number,
     or by ``""`` for the part itself. Gives them, and the reference and number of each
@@ -664,7 +669,10 @@ def place_labels(
     parts' bodies and the edge. References are not kept off: they are placed after. The
     labels of a line of pins are in a line, each by its pin. They are all of one size:
     of ``SIZES``, the one that fits the most, in the fewest lines, and of those the
-    largest.
+    largest. *there* is labels that have their places already, to keep off.
+
+    ``strips`` is the room they take: with every other part clear of it, they go to the
+    same places, however many parts there are.
     """
     footprints = {str(ref[2]): i for i in items if isinstance(i, list) and i
                   and i[0] == "footprint" and (ref := reference(i)) is not None}  # fmt: skip
@@ -675,7 +683,8 @@ def place_labels(
     inside = _inside(outline, edge)
     x0, y0, x1, y1 = outline.bounds if isinstance(outline, Polygon) else outline
     middle = ((x0 + x1) / 2, (y0 + y1) / 2)
-    printed: list[Printed] = []
+    before = [*there]
+    printed = [*before]
     missed = []
 
     def room(ref: str) -> _Room:
@@ -706,4 +715,22 @@ def place_labels(
                 printed.append(label)
             else:
                 missed.append((ref, ""))
-    return printed, missed
+    return printed[len(before) :], missed
+
+
+def strips(fp: Node, printed: Iterable[Printed], *, gap: float = GAP) -> list[Box]:
+    """The room *printed*, labels of the placed footprint *fp*, take beside it: a box on
+    each side of its body that has any, from the body to *gap* past the longest."""
+    body = _body(fp)
+    assert body is not None  # as in place_labels
+    sides: dict[int, list[Box]] = {}
+    for label in printed:
+        b = label.box
+        off = (body[0] - b[2], body[1] - b[3], b[0] - body[2], b[1] - body[3])
+        sides.setdefault(off.index(max(off)), []).append(_grow(b, gap))
+    found = []
+    for side, boxes in sorted(sides.items()):
+        box = list(_union(boxes))
+        box[(side + 2) % 4] = body[side]
+        found.append((box[0], box[1], box[2], box[3]))
+    return found

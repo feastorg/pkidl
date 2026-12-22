@@ -19,7 +19,7 @@ from test_pkidl_placement import _board, _pads
 
 from pkidl import Board, Edge, Side, mm
 from pkidl.build import BuildError
-from pkidl.intent import Place, Statement
+from pkidl.intent import Label, Place, Statement
 from pkidl.layout import Layout, Seat, read, settled, write
 from pkidl.placement import Pose, Solution
 from pkidl.units import Length
@@ -435,3 +435,78 @@ def test_a_corpus_board_stays_where_it_was_laid_out(name, tmp_path):
     was, now = _again(said(), said(), tmp_path)
     assert now.ok and now.poses == was.poses and now.changes == ()
     assert not any("go round" in chosen for chosen in now.chosen)
+
+
+def _labelled(within: float, *labels: dict[int | str, str]) -> Board:
+    """A header along the bottom edge with a resistor by each of two pins and a third by
+    the first, and two in the far corner; and a label for each of the header's pins."""
+    board = _board(P1="A B C D", R1="B X", R2="C Y", R3="X Z", R4="V W", R5="W T")
+    board.place(board["P1"], against=Edge.BOTTOM, facing=Edge.TOP)
+    board.place(board["R1"], near=board["P1"].pin(2), within=within * mm, toward=Edge.TOP)
+    board.place(board["R2"], near=board["P1"].pin(3), within=20 * mm, toward=Edge.TOP)
+    board.place(board["R3"], near=board["R1"], within=12 * mm)
+    board.place(board["R4"], at=_at(3, 3))
+    board.place(board["R5"], near=board["R4"], within=9 * mm)
+    for what in labels:
+        board.label(board["P1"], what)
+    return board
+
+
+FOUR: dict[int | str, str] = {1: "+12V", 2: "GND", 3: "TACH", 4: "PWM"}
+
+
+def test_a_label_moves_what_stands_where_it_goes_and_nothing_else(tmp_path):
+    after = _labelled(12, FOUR)
+    was, now = _again(_labelled(12), after, tmp_path)
+    # R1, R2 and the end of R3 are over the header's pins; R4 and R5 are in the corner.
+    assert now.ok and _moved(was, now) == ["R1", "R2", "R3"]
+    line = next(s.source for s in after.statements() if isinstance(s, Label))
+    assert (
+        _told(now)[0] == f"R1 moved 4.3 mm: where it was, it is in the way of P1's labels ({line})"
+    )
+    assert all("in the way of P1's labels" in t for t in _told(now))
+    # Built again it is the same.
+    write(tmp_path / "layout.json", settled(after.circuit, after.statements(), now))
+    then = after.solve()
+    assert then.poses == now.poses and then.changes == ()
+
+
+def test_a_label_where_nothing_stands_moves_nothing(tmp_path):
+    def said(*labels: str) -> Board:
+        board = _labelled(20)
+        board.place(board["R4"], facing=Edge.TOP)
+        for text in labels:
+            board.label(board["R4"], text)
+        return board
+
+    was, now = _again(said(), said("LOAD"), tmp_path)
+    assert now.poses == was.poses and now.changes == ()
+
+
+def test_a_label_does_not_move_a_part_that_has_nowhere_else(tmp_path):
+    # Within 4 mm of its pin R1 is over the header's pins or it is not there.
+    was, now = _again(_labelled(4), _labelled(4, FOUR), tmp_path)
+    assert now.ok and now.poses["R1"] == was.poses["R1"]
+    assert not any(t.startswith("R1") for t in _told(now))
+
+
+def test_a_label_moves_nothing_that_something_else_would_have_to_follow(tmp_path):
+    # R1 stands where the label goes, and T1 by it, just beyond.
+    def said(*labels: dict[int | str, str]) -> Board:
+        board = _board(P1="A B C D", R1="B X", T1="X")
+        board.place(board["P1"], against=Edge.BOTTOM, facing=Edge.TOP)
+        board.place(board["R1"], near=board["P1"].pin(1), within=15 * mm, toward=Edge.TOP)
+        board.place(board["T1"], near=board["R1"].pin(2), within=1.5 * mm)
+        board.inside(board.area(box=(_at(8, 0), _at(22, 30))), [board["R1"]])
+        for what in labels:
+            board.label(board["P1"], what)
+        return board
+
+    was, now = _again(said(), said({1: "GND"}), tmp_path)
+    assert now.ok and now.poses == was.poses and now.changes == ()
+
+
+@pytest.mark.parametrize("within", [3.5, 6, 9, 12])
+def test_a_board_laid_out_round_its_labels_stays(within, tmp_path):
+    was, now = _again(_labelled(within, FOUR), _labelled(within, FOUR), tmp_path)
+    assert now.poses == was.poses and now.changes == ()

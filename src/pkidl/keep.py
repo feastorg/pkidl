@@ -17,6 +17,9 @@
   place before a row, a row before what is held to an edge or a point, and the smaller of
   two alike. It goes to the nearest place to where it was that holds, and so does one
   with another footprint that holds where it was but for what is in its way.
+- A part that looks for its place and is where a label is to be printed goes to the
+  nearest place out of its way, if it has one with the others as they are, and stays
+  where it was if not, or if something else would have to move after it.
 - What is placed by a part that moved is asked again, with that part where it is now.
 - Where a part has no place so, the fewest of those near it make way, and
   of as few the ones that leave the fewest parts moved, and those the least: a small
@@ -38,8 +41,8 @@ from typing import Any
 import numpy as np
 
 from pkidl.circuit import natural
-from pkidl.intent import Edge, Place, Row, Statement
-from pkidl.layout import Layout
+from pkidl.intent import Edge, Label, Place, Row, Statement
+from pkidl.layout import Layout, settled
 from pkidl.placement import (
     _FURTHER,
     STEP,
@@ -54,6 +57,7 @@ from pkidl.placement import (
     _moved,
     _off,
     _offsets,
+    _overlap,
     _past,
     _Shape,
     _Solver,
@@ -64,23 +68,68 @@ from pkidl.units import Length
 
 _CLOSE = Length(10_000_000)  # where a part that makes way is looked for a place first
 _ALONE, _TOGETHER = 12, 5  # how many parts are tried making way one by one, and in twos
+_AGAIN = 4  # how often a part moves for a label, as those before it do
 
 _Why = tuple[str, tuple[Statement, ...]]
 
 
 def keep(layout: Layout, *given: Any) -> Solution:
     """The solution of what is *given* to the solver, starting from *layout*."""
-    keeper = _Keeper(layout, *given)
-    solution = keeper.kept()
+    keeper, solution = _kept(layout, *given)
     if keeper.lacking:
-        afresh = _Solver(*given).solution()
-        if len(afresh.problems) < len(solution.problems):
+        anew = afresh(*given)
+        if len(anew.problems) < len(solution.problems):
             first = next(p for p in solution.problems if p not in keeper.unordered)
             about = f"what is said of {_listed(list(first.parts))} does not hold"
             keeper.why = {}
-            return keeper.told(afresh, (f"{about} with the others where they were, and all is "
-                                        "laid out from nothing", first.statements))  # fmt: skip
+            return keeper.told(anew, (f"{about} with the others where they were, and all is "
+                                      "laid out from nothing", first.statements))  # fmt: skip
     return keeper.told(solution)
+
+
+def afresh(*given: Any) -> Solution:
+    """The solution of what is *given* to the solver, starting from nothing. Where the
+    room for labels leaves something not holding that would hold without it, the board is
+    laid out without, and then what is in the way of a label there moves where it can."""
+    solution = _Solver(*given).solution()
+    bare, labels = _bare(*given)
+    if solution.problems and labels:
+        without = _Solver(*bare).solution()
+        if len(without.problems) < len(solution.problems):
+            return _kept(settled(given[0], given[3], without), *given, follow=True)[1]
+    return solution
+
+
+def _bare(*given: Any) -> tuple[tuple[Any, ...], dict[str, list[Label]]]:
+    """What is *given* to the solver without its labels, and those, by part."""
+    labels: dict[str, list[Label]] = {}
+    for s in given[3]:
+        if isinstance(s, Label):
+            labels.setdefault(s.part.ref, []).append(s)
+    said = [s for s in given[3] if not isinstance(s, Label)]
+    return (*given[:3], said, *given[4:]), labels
+
+
+def _kept(layout: Layout, *given: Any, follow: bool = False) -> tuple[_Keeper, Solution]:
+    """What starts from *layout*. Where the room for labels leaves something not holding
+    that would hold without it, room is kept for the parts whose labels do not, taken in
+    turn. With *follow*, what is placed by a part that moves for a label moves after it."""
+    keeper = _Keeper(layout, *given, follow=follow)
+    solution = keeper.kept()
+    (*start, said, edge, fixed, held), labels = _bare(*given)
+    if not (keeper.lacking and labels):
+        return keeper, solution
+    without = _Keeper(layout, *start, said, edge, fixed, held, follow=follow)
+    bare = without.kept()
+    if len(bare.problems) >= len(solution.problems):
+        return keeper, solution
+    keeper, solution = without, bare
+    for ref in sorted(labels, key=natural):
+        more = _Keeper(layout, *start, [*said, *labels[ref]], edge, fixed, held, follow=follow)
+        found = more.kept()
+        if len(found.problems) <= len(bare.problems):
+            keeper, solution, said = more, found, [*said, *labels[ref]]
+    return keeper, solution
 
 
 @dataclass(frozen=True)
@@ -96,9 +145,9 @@ class _Tried:
 
 
 class _Keeper(_Solver):
-    def __init__(self, layout: Layout, *given: Any) -> None:
+    def __init__(self, layout: Layout, *given: Any, follow: bool) -> None:
         super().__init__(*given)
-        self.layout = layout
+        self.layout, self.follow = layout, follow
         self.why: dict[str, _Why] = {}  # why each part that does not stay does not
         placed = [ref for ref in self._order() if ref not in self.barred]
         # The parts that are kept or moved as one: those of a row, and of rows that share
@@ -187,6 +236,7 @@ class _Keeper(_Solver):
     def _try(self, yields: dict[str, _Why]) -> _Tried:
         """Everything placed with the parts in *yields*, each with why, making way, and
         every other where the layout has it that holds there."""
+        self.cleared: dict[str, int] = {}  # how often each part has moved for a label
         self.yields, self.why, self.was = dict.fromkeys(yields, 2), dict(yields), dict(self.same)
         self.stay = {ref: pose for ref, pose in self.same.items() if ref not in yields}
         for unit in dict.fromkeys(self.units.values()):
@@ -200,7 +250,7 @@ class _Keeper(_Solver):
         while True:
             self._from_there()
             self._settle(self._order())
-            if self._ask():
+            if self._ask() or self._make_room():
                 continue
             self._check()
             if not self._make_way():
@@ -241,13 +291,78 @@ class _Keeper(_Solver):
         not asked until that has."""
         out: dict[tuple[str, ...], tuple[str, Problem]] = {}
         for ref in sorted(self.stay, key=natural):
-            by = {p.ref for s in (*self.asks[ref], *self.rows.get(ref, ())) for p in s.mentions()}
-            if by <= self.poses.keys() and (why := self._breaks(ref)) is not None:
+            if self._by(ref) <= self.poses.keys() and (why := self._breaks(ref)) is not None:
                 out.setdefault(self.units[ref], (ref, why))
         for ref, why in out.values():
             said = tuple(dict.fromkeys(self.origin.get(id(s), s) for s in why.statements))
             self._leave(ref, (why.text, said))
         return bool(out)
+
+    def _by(self, ref: str) -> set[str]:
+        """The parts *ref* is placed by, and those of a row it is in."""
+        return {p.ref for s in (*self.asks[ref], *self.rows.get(ref, ())) for p in s.mentions()}
+
+    def _make_room(self) -> bool:
+        """Move each part that is where a label goes out of its way, one after another in
+        the order they are placed in, and say whether there was any."""
+        moved = False
+        for ref in sorted(self.stay, key=lambda r: self.rank[r]) if self.labels else ():
+            if self.cleared.get(ref, 0) < _AGAIN and (found := self._out_of_the_way(ref)):
+                where, why = found
+                self.stay.update(where)
+                self.poses.update(where)
+                self.cleared[ref] = self.cleared.get(ref, 0) + 1
+                for one in where:
+                    self.why.setdefault(one, why)
+                moved = True
+        return moved
+
+    def _out_of_the_way(self, ref: str) -> tuple[dict[str, Pose], _Why] | None:
+        """Where *ref*, and what is in a row with it, goes for a label it is in the way of,
+        and why, if it has a place with every other part where it is. What is placed by it
+        holds with it there too, or is itself in the way and has nothing placed by it: a
+        label moves what is in its way, and nothing after that."""
+        others = self.poses.keys() - set(self.units[ref])
+        strips = self._strips(ref, others)
+
+        def way(ref: str) -> list[str]:
+            box, back, through = self._box(ref), self.poses[ref].back, self.shapes[ref].through
+            return [r for r, kept, on in strips
+                    if (through or on == back) and _overlap(box, kept)]  # fmt: skip
+
+        if not (of := way(ref)):
+            return None
+        told = self.problems, self.chosen, self.turns, self.brief
+        self.problems, self.chosen, self.turns, self.brief = {}, {}, {}, True
+        self.strips, poses, back = strips, self.poses, self.poses[ref].back
+        near, rots = next((s for s in self.asks[ref] if s.near), None), self._rots(ref)
+        found: dict[str, Pose] = {}
+        if near is None:
+            row = next(r for r in self.rows[ref] if r.beside)
+            for one, (x, y) in (self._banked(row, others) or {}).items():
+                rot = (self._lie(one, _lies(row)) + self._turn_of(row)) % 360
+                turned = self._rots(one)[0] if any(s.facing for s in self.asks[one]) else rot
+                found[one] = Pose(Length(x), Length(y), turned, back)
+        # A place as the board would have it from nothing, so that one laid out so stays,
+        # and of those there are the nearest to where it is.
+        elif (pose := super()._near(ref, near, rots, back, others)) is not None:
+            self.yields = {**self.yields, ref: 1}
+            found[ref] = self._near(ref, near, rots, back, others) or pose
+            del self.yields[ref]
+        self.strips = []
+        if found and not self.follow:
+            after = {r: [f for f in self.stay if r in self._by(f) and f not in self.units[r]]
+                     for r in self.stay}  # fmt: skip
+            follow = [f for one in found for f in after[one]
+                      if self._by(f) <= poses.keys() and (after[f] or not way(f))]  # fmt: skip
+            self.poses = {**poses, **found}
+            if any(self._breaks(f) for f in follow):
+                found = {}
+            self.poses = poses
+        self.problems, self.chosen, self.turns, self.brief = told
+        said = tuple(s for s in self.printed if s.part.ref == of[0])
+        return (found, (f"where it was, it is in the way of {of[0]}'s labels", said)) if (
+            found) else None  # fmt: skip
 
     def _make_way(self) -> bool:
         """Of each problem there is with everything placed, take one part it is about

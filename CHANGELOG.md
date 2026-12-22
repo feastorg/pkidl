@@ -9,6 +9,12 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- Placement leaves room for labels. A part with labelled pins keeps a strip clear beside
+  them, as deep as the longest, and one with a label of its own keeps room for that. A part
+  `near=` something, or a row beside a part, goes outside that room where its `within=` lets
+  it, and where not it is placed as before and the label is in `Built.unprinted`. On a board
+  with a `layout=` a new label moves what is in its way, and `Solution.changes` says so. A
+  board with no labels is placed as it was. (#155)
 - `Board.from_inputs(__file__, layout="layout.json")`: a build that starts from the layout
   it gave last time. A build that succeeds writes the file beside the board file, and the
   next keeps each part where it was, turned as it was, where what is said of it still holds

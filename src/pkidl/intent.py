@@ -617,6 +617,11 @@ class Label(Statement):
         pins = ", ".join(f"{pin.number}: {_shown(text)}" for pin, text in self.pins)
         return f"label({self.part}, {{{pins}}})"
 
+    def texts(self) -> dict[str, str]:
+        """What it prints, by pin number, or by ``""`` for the part itself."""
+        return {pin.number: text for pin, text in self.pins} if self.text is None else {
+            "": self.text}  # fmt: skip
+
     def mentions(self) -> tuple[Part, ...]:
         return (self.part,)
 
