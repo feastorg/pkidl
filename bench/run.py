@@ -13,7 +13,8 @@ What is on disk says what is done. An attempt that came to an end has ``attempt.
 one that was scored ``check/score.json``: one that ended is never run again, whatever became
 of its scoring. Attempts are of one batch, a directory of ``build/bench/``, and all of a
 batch are made from the same things: where those have changed, it stops, and
-``just bench --batch <name>`` starts another.
+``just bench --batch <name>`` starts another. Where only what scores has changed, all that
+ended is scored again.
 """
 
 from __future__ import annotations
@@ -289,6 +290,14 @@ def laid_out(task: str) -> str:
     return _sha(*given, *_files(LAYOUTS / task), _image("board-bench-pkidl"))
 
 
+def scorer(task: str) -> str:
+    """The fingerprint of what scores *task*: the scripts, what is said of the task, and the
+    container they run in."""
+    scripts = [(name, (ROOT / "bench" / name).read_bytes()) for name in ("bench.py", "points.py")]
+    said = json.dumps(TASKS[task], sort_keys=True).encode()
+    return _sha(*scripts, ("task", said), _image("board-bench-pkidl"))
+
+
 def one_batch(tasks: list[str]) -> None:
     """Lay out what the revisions start from, once for a batch, and stop where what the
     batch has was made from anything else than what is here now."""
@@ -313,8 +322,6 @@ def one_batch(tasks: list[str]) -> None:
     for path in sorted(RUNS.glob("*/attempt.json")):
         ran = json.loads(path.read_text())
         key = ran["task"], ran["arm"]
-        if key[0] not in tasks:
-            continue
         if key not in now:
             with tempfile.TemporaryDirectory() as tmp:
                 now[key] = handed(*key, Path(tmp) / "work")
@@ -378,20 +385,21 @@ def attempt(task: str, arm: str, trial: int, order: int) -> None:
 
 
 def score(task: str, arm: str, trial: int) -> bool:
-    """Score an attempt that ended, and put its row in the results: whether it was scored,
-    which a board that fails its gates is."""
+    """Score an attempt that ended, where what would score it now has not, and put its row in
+    the results: whether it was scored, which a board that fails its gates is."""
     name = f"{task}-{arm}-{trial}"
-    at = RUNS / name
-    if not (at / "check" / "score.json").exists():
+    at, by = RUNS / name, scorer(task)
+    kept = at / "check" / "score.json"
+    if not kept.exists() or json.loads(kept.read_text()).get("scorer") != by:
         more = ["--start", f"/runs/{task}-start"] if task in REVISIONS else []
         if arm == "pkidl":  # /work is where it was written, and here it is the container's own
             more += ["--file", f"/runs/{name}/work/board.py", "--run", "/work"]
         if not checker("check", task, f"/runs/{name}/work/finished.kicad_pcb",
-                       f"/runs/{name}/check", *more, check=False):  # fmt: skip
+                       f"/runs/{name}/check", "--scorer", by, *more, check=False):  # fmt: skip
             say(f"{name} ended and could not be scored. It is kept: run this again to score it.")
             return False
     found = row(json.loads((at / "attempt.json").read_text()),
-                json.loads((at / "check" / "score.json").read_text()))  # fmt: skip
+                json.loads(kept.read_text()))  # fmt: skip
     if record(found):
         say(f"{name}: " + ("passes" if found["passes"] else "fails: " + "; ".join(found["fails"])))
     return True
@@ -417,23 +425,26 @@ def record(found: dict) -> bool:
     whether that changed them."""
     was = RESULTS.read_text().splitlines() if RESULTS.exists() else []
     key = ("date", "task", "arm", "trial")
-    rows = [line for line in was if [json.loads(line)[k] for k in key] != [found[k] for k in key]]
     line = json.dumps(found, ensure_ascii=False)
     if line in was:
         return False
-    RESULTS.write_text("\n".join([*rows, line]) + "\n")
+    same = [[json.loads(row)[k] for k in key] == [found[k] for k in key] for row in was]
+    rows = [line if s else row for s, row in zip(same, was, strict=True)]
+    RESULTS.write_text("\n".join(rows if any(same) else [*rows, line]) + "\n")
     return True
 
 
 def trials(tasks: list[str], arms: list[str], runs: int, understood: bool) -> bool:
     """Run and score what has not been: whether everything was scored. The arms of a trial
-    go in an order drawn at random, after any that ran before."""
+    go in an order drawn at random, after any that ran before. All of the batch that ended
+    is looked at first, so that one scorer scores it."""
     well, asked = True, False
+    for path in sorted(RUNS.glob("*/attempt.json")):
+        ended = json.loads(path.read_text())
+        well &= score(ended["task"], ended["arm"], ended["trial"])
     for trial in range(1, runs + 1):
         for task in tasks:
             ran = {a for a in ARMS if (RUNS / f"{task}-{a}-{trial}" / "attempt.json").exists()}
-            for arm in sorted(ran & set(arms)):  # scored now, where that failed before
-                well &= score(task, arm, trial)
             left = [arm for arm in arms if arm not in ran]
             for i, arm in enumerate(random.sample(left, len(left)), len(ran) + 1):
                 if not asked:

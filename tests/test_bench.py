@@ -726,10 +726,11 @@ if "/repo/bench/bench.py" in args:
     if verb == "check":
         if (here / "breaks").exists():
             sys.exit(1)
-        at[1].mkdir()
+        at[1].mkdir(exist_ok=True)
         (at[1] / "finished.kicad_pcb").touch()
-        (at[1] / "score.json").write_text(json.dumps({"task": rest[0], "passes": False,
-                                                      "fails": ["a reason"]}))
+        (at[1] / "score.json").write_text(json.dumps({
+            "task": rest[0], "passes": False, "fails": ["a reason"],
+            "scorer": rest[rest.index("--scorer") + 1]}))
     if verb == "views":
         Path(str(at[0]) + ".key.json").touch()
 """
@@ -855,6 +856,32 @@ def test_an_attempt_that_ended_is_scored_later_and_not_run_again(stub):
     code, asked = stub.run("usb-parallel", "--arms", "free")
     assert code == 0 and [a.split()[0] for a in asked] == ["check"]
     assert len(stub.rows()) == 1 and not list((stub.at / "1").glob("*.void-*"))
+
+
+def test_a_batch_is_scored_again_by_a_scorer_that_changed(stub, monkeypatch):
+    assert stub.run("usb-parallel", "motor-driver", "--arms", "free,advice")[0] == 0
+    was = stub.rows()
+    assert all(r["scorer"] == runner.scorer(r["task"]) for r in was)
+    # What is said of one task: its scores alone are made again, though another is asked for.
+    changed = {**bench.TASKS["motor-driver"], "power": []}
+    monkeypatch.setitem(runner.TASKS, "motor-driver", changed)
+    code, asked = stub.run("usb-parallel", "--arms", "free")
+    assert code == 0 and [a.split()[:2] for a in asked] == [["check", "motor-driver"]] * 2
+    now = stub.rows()
+    assert [(r["date"], r["arm"]) for r in now] == [(r["date"], r["arm"]) for r in was]
+    assert [a["scorer"] == b["scorer"] for a, b in zip(was, now, strict=True)] == [
+        r["task"] == "usb-parallel" for r in was]  # fmt: skip
+    # A script: all of them, with no agent. One that cannot be is not taken for scored.
+    (stub.at / "bench").mkdir()
+    for name in ("bench.py", "points.py"):
+        (stub.at / "bench" / name).write_text("another")
+    monkeypatch.setattr(runner, "ROOT", stub.at)
+    stub.write(breaks="")
+    assert stub.run("usb-parallel", "--arms", "free")[0] == 1
+    (stub.at / "breaks").unlink()
+    code, asked = stub.run("usb-parallel", "--arms", "free")
+    assert code == 0 and [a.split()[0] for a in asked] == ["check"] * 4
+    assert stub.run("usb-parallel", "--arms", "free") == (0, [])
 
 
 def test_an_attempt_the_service_cut_short_is_voided_and_run_again(stub):

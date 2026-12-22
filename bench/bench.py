@@ -541,11 +541,12 @@ def drc(board: Path, *, refill: bool = True) -> dict:
 
 def check(task: str, board: Path, out: Path, *, refill: bool = True,
           layout: Path | None = None, file: Path | None = None,
-          run: Path | None = None) -> dict:  # fmt: skip
+          run: Path | None = None, scorer: str = "") -> dict:  # fmt: skip
     """Score the finished *board* into *out*, as ``score.json``: a copy of it, under the
     task's rules and no others. A revision is compared with the *layout* it started from,
     and *file*, its board file, is run again, in *run*: how it says the board is counted,
-    and what it builds is compared with the board."""
+    and what it builds is compared with the board. *scorer* is kept with the score: the
+    fingerprint of what scored it."""
     out.mkdir(parents=True, exist_ok=True)
     start(task).write(out / "start.kicad_pcb")
     project(task, out / "start.kicad_pro")
@@ -573,6 +574,8 @@ def check(task: str, board: Path, out: Path, *, refill: bool = True,
             found["rebuilt"] = {"same": False, "why": "it built no board here"}
         elif "power" in found:  # a board was handed in that KiCad could read
             found["rebuilt"] = rebuilt(parse(board.read_text()), again)
+    if scorer:
+        found["scorer"] = scorer
     (out / "score.json").write_text(json.dumps(found, indent=2, ensure_ascii=False) + "\n")
     return found
 
@@ -619,6 +622,7 @@ def main(argv: list[str]) -> int:
             p.add_argument("board", type=Path)
             p.add_argument("--file", type=Path, help="the board file, to run again")
             p.add_argument("--run", type=Path, help="where to run it: a copy goes there")
+            p.add_argument("--scorer", default="", help="what scores, to keep with the score")
         p.add_argument("out", type=Path)
         if do == "views":
             p.add_argument("boards", type=Path, nargs="+")
@@ -630,7 +634,7 @@ def main(argv: list[str]) -> int:
     elif a.do == "views":
         views(a.task, a.boards, a.out, a.start)
     elif a.do == "check":
-        check(a.task, a.board, a.out, layout=a.start, file=a.file, run=a.run)
+        check(a.task, a.board, a.out, layout=a.start, file=a.file, run=a.run, scorer=a.scorer)
     else:
         # KiCad does not finish filling some references: they are read as saved.
         found = check(a.task, source(a.task) / "reference.kicad_pcb", a.out,

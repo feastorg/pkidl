@@ -240,6 +240,10 @@ of the model and its limits. Where what is there now would give another, it says
 stops. `just bench revisions --batch 2` starts another, and leaves the first as it is. The
 pkidl container has the library in it, so a change to pkidl is a new batch.
 
+What scores has a fingerprint of its own, of `bench.py`, `points.py`, what `tasks.toml` says
+of the task and the container. It is kept with each score, as `scorer` in its row. Where it
+has changed, everything in the batch that ended is scored again, which needs no agent.
+
 `results.jsonl` has a row for each attempt: when, the commit (with a `+` where the tree was
 not it), the batch, what ran, its place in the order, its time and tokens, and its score, or
 `void` and why. Everything else is in `build/bench/<batch>/`, which is not tracked: what each
