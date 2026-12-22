@@ -176,6 +176,14 @@ changes = """
   header P1 and P2 stay where they are.
 """
 
+[usb-serial-card-revised.start]
+parts = 26
+at_a_point = 0
+tracks = 0
+vias = 0
+zones = 0
+says = { decouple = 2, label = 11, "label.pins" = 6, "label.text" = 5, path = 2, place = 18, "place.against" = 8, "place.along" = 7, "place.at_least" = 1, "place.facing" = 9, "place.inset" = 4, "place.near" = 10, "place.overhang" = 1, "place.toward" = 8, "place.within" = 10, pour = 3, "pour.around" = 1, "pour.whole" = 1, route = 1, row = 2, "row.beside" = 2, "row.pitch" = 1, "row.toward" = 2, rules = 1, stitch = 1, "stitch.every" = 1 }
+
 [usb-serial-card-revised.parts.CON1]
 value = "USB_MICRO_B"
 footprint = "Connect:USB_Micro-B"
