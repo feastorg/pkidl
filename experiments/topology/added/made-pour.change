@@ -1,0 +1,7 @@
+# The 3.3 V as a pour with a capacitor on it, and wider lines.
+part C5, 10uF, Capacitors_SMD:C_0805_HandSoldering: 1 +3V3, 2 GND
+place C5: must below J1.5, right of J1, near J1.5 within 12 mm
+pour +3V3, front: J1.5 J2.5 C5.1
+B: all, 0.5 mm
+A: J1.2 to J2.2, 0.8 mm
+label C5: right of C5

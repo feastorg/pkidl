@@ -19,6 +19,7 @@ from pkidl.importer import _property
 from pkidl.sexpr import Node, find, find_all
 from pkidl.stitch import REACH, stitches
 
+ASKED = "asked "  # what the name of a pour that is new begins with: its number is after it
 PITCHES = 5, 6, 8, 10, 12, 15, 20, 25, 30  # millimetres: how far apart stitching may be
 SLIVER = 0.02  # millimetres: what is narrower is only how two outlines are rounded
 
@@ -35,32 +36,40 @@ def whole(area: BaseGeometry, net: str, layer: str, scene: Scene) -> bool:
     return scene.topology.rest.get(layer) == net and area.area >= scene.inside.area / 2
 
 
-def poured(old: Node, new: Node, scene: Scene, move: Move
+def poured(old: Node, new: Node, scene: Scene, move: Move, areas_: dict[str, list[str]]
            ) -> tuple[list[tuple[Node, BaseGeometry]], list[str]]:  # fmt: skip
     """Each pour of the *old* board with its outline on the *new* one, and which are not as they
     were. What has the rest of a layer goes with the board's edge. Round pads the rule draws the
     outlines for where the pads were, and for where they are: what the two differ by is what the
-    move changed, and all else of an outline stays, whoever drew it."""
+    move changed, and all else of an outline stays, whoever drew it. One that is new is drawn
+    round the pads that *areas_* has by its number."""
     zones = [z for z in find_all(old, "zone") if find(z, "keepout") is None]
     areas: dict[int, BaseGeometry] = {}
-    asked = []
+    asked, fresh = [], []
     for n, zone in enumerate(zones):
         area, net, layer = outline(zone), _net(zone), _layers(zone)[0]
         if whole(area, net, layer, scene):
             areas[n] = _gone(area, move)
             continue
         areas[n] = area
+        name = find(zone, "name")
+        if name is not None and str(name[1]).startswith(ASKED):
+            zone.remove(name)
+            fresh.append((n, _round(net, layer, areas_[str(name[1]).removeprefix(ASKED)])))
+            continue
         pads = sorted({f"{_property(fp, 'Reference')}.{pad[1]}" for fp in find_all(old, "footprint")
                        for pad in find_all(fp, "pad") if _net(pad) == net and layer in _layers(pad)
                        and area.buffer(SLIVER).covers(_pad_shape(fp, pad))})  # fmt: skip
         if pads:
-            asked.append((n, SimpleNamespace(net=SimpleNamespace(name=net), layer=layer, source="",
-                                             min_thickness=THIN, around=tuple(pads))))  # fmt: skip
-    gap = max([scene.clearance(p.net.name) for _, p in asked], default=0.2)
-    was, now = (outlines([p for _, p in asked], find_all(b, "footprint"), gap)[0]
-                for b in (old, new))  # fmt: skip
+            asked.append((n, _round(net, layer, pads)))
+    gap = max([scene.clearance(p.net.name) for _, p in asked + fresh], default=0.2)
+    was, now = (outlines([p for _, p in some], find_all(b, "footprint"), gap)[0]
+                for b, some in ((old, asked), (new, asked + fresh)))  # fmt: skip
     said = []
-    for (n, pour), a, b in zip(asked, was, now, strict=True):
+    for (n, pour), a in zip(fresh, now[len(asked) :], strict=True):
+        areas[n] = shapely.union_all([Polygon(p) for p in a.pieces])
+        said.append(f"{pour.net.name} on {pour.layer}")
+    for (n, pour), a, b in zip(asked, was, now, strict=False):
         before, after = (shapely.union_all([Polygon(p) for p in one.pieces]) for one in (a, b))
         less, more = (_thick(x.difference(y)) for x, y in ((before, after), (after, before)))
         if less.is_empty and more.is_empty:
@@ -79,6 +88,12 @@ def poured(old: Node, new: Node, scene: Scene, move: Move
             if apart and areas[n].dwithin(areas[m], gap / 2):
                 areas[n] = areas[n].difference(areas[m].buffer(gap))
     return [(zone, areas[n]) for n, zone in enumerate(zones)], said
+
+
+def _round(net: str, layer: str, pads: list[str]) -> SimpleNamespace:
+    """A pour as the rule that draws outlines has one."""
+    return SimpleNamespace(net=SimpleNamespace(name=net), layer=layer, source="",
+                           min_thickness=THIN, around=tuple(pads))  # fmt: skip
 
 
 def _thick(area: BaseGeometry) -> BaseGeometry:

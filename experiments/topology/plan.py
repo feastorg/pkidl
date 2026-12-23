@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import json
-from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
@@ -16,19 +15,16 @@ from lay import Laid
 from nets import nets
 from paper import OUT, Move, Paper, _inside
 from same import differences
-from shapely.geometry import Point, box
-from shapely.ops import unary_union
+from shapely.geometry import Point
 from sketch import Sheet
 from topology import _names, dump, show, topology
 
-from pkidl.fill import _layers, _net, _pad_shape
+from pkidl.fill import _layers, _net
 from pkidl.importer import _property
-from pkidl.keep import _Keeper
-from pkidl.placement import Pose, _moved, _turned
+from pkidl.placement import Pose
 from pkidl.sexpr import Node, Sym, dumps, find, find_all, num
 
 PULLS = 200  # how often a strand is pulled straighter, to see how short it can be
-TRACK_MORE = 0.04  # what the experiment's document allows over the share worked out below
 
 
 def as_copper(laid: Laid, poses: dict[str, Pose], move: Move) -> Copper:
@@ -68,8 +64,8 @@ def as_copper(laid: Laid, poses: dict[str, Pose], move: Move) -> Copper:
         if ref in poses:
             p = poses[ref]
             out.poses[ref] = (p.x.nm, p.y.nm, p.rot, face)
-        elif ref in move.about and move.moved((x, y)) != (x, y):
-            out.poses[ref] = (x + move.by[0], y + move.by[1], out.poses[ref][2], face)
+        else:
+            out.poses[ref] = (*move.to(ref, (x, y), hole=True), out.poses[ref][2], face)
     for net, pairs in was.joins.items():
         now: list[Pair] = []
         for a, b, layer in pairs:
@@ -154,32 +150,6 @@ def loose(laid: Laid) -> list[tuple[int, Via]]:
     return out
 
 
-def track_share(old: Node, k: _Keeper, moved: set[str]) -> tuple[float, float, float]:
-    """The share of the track that would differ if only the segments that end on a pad of a part
-    in *moved*, or lie under one of those parts where it now is, were drawn again at the same
-    length; and the millimetres of each kind."""
-    ends, under, total = 0.0, 0.0, 0.0
-    pads = [(_net(pad), _layers(pad), _pad_shape(fp, pad)) for fp in find_all(old, "footprint")
-            if _property(fp, "Reference") in moved for pad in find_all(fp, "pad")]  # fmt: skip
-    bodies = []
-    for ref in sorted(moved & k.poses.keys()):
-        p, shape = k.poses[ref], k.shapes[ref]
-        x0, y0, x1, y1 = _moved(_turned(shape, p.rot, p.back).box, p.x.nm, p.y.nm)
-        faces = ("F.Cu", "B.Cu") if shape.through else (("B.Cu",) if p.back else ("F.Cu",))
-        bodies.append((faces, box(x0 / NM, y0 / NM, x1 / NM, y1 / NM)))
-    for s in (*find_all(old, "segment"), *find_all(old, "arc")):
-        line, on = bench._line(s), _layers(s)[0]
-        total += line.length
-        tips = [Point(line.coords[0]), Point(line.coords[-1])]
-        if any(net == _net(s) and on in layers and any(shape.distance(t) < 1e-3 for t in tips)
-               for net, layers, shape in pads):  # fmt: skip
-            ends += line.length
-        elif any(on in faces and body.intersects(line) for faces, body in bodies):
-            under += line.length
-    # Drawn again at the same length: one board has the old, and the other the new.
-    return (ends + under) / (total or 1.0), ends, under
-
-
 def kept(old: Node, laid: Laid) -> list[Node]:
     """The tracks of the old board that are clear of everything where it now is, less each that
     then ends on nothing."""
@@ -233,36 +203,6 @@ def taut(sheet: Sheet, n: int) -> float:
     """How long that is."""
     way = pulled(sheet, n)
     return float(sum(np.hypot(*(b - a)) for a, b in zip(way, way[1:], strict=False)))
-
-
-def track_least(old: Node, laid: Laid) -> tuple[float, float]:
-    """The least share of the track that can differ, and about what to expect. For the first, a
-    strand is as short as it can be, and lies on the old track wherever a piece of that is clear.
-    For the second, only whole segments that still lead somewhere stay."""
-    was, clear, now = Counter(), Counter(), Counter()
-    paper = laid.paper
-    for t in (*find_all(old, "segment"), *find_all(old, "arc")):
-        key, line = (_net(t), _layers(t)[0]), nm(bench._line(t))
-        sheet, half = paper.sheets[key[1]], float((find(t, "width") or [0, 0])[1]) * NM / 2
-        was[key] += line.length
-        shut = [s.shape.buffer(s.clearance + half - 1000) for s in sheet.spots.values()
-                if s.shape is not None and s.kind != "edge" and s.net != key[0]
-                and s.shape.distance(line) < s.clearance + half - 1000]  # fmt: skip
-        clear[key] += line.intersection(sheet.inside).difference(unary_union(shut)).length
-    stay: Counter = Counter()
-    for t in kept(old, laid):
-        stay[_net(t), _layers(t)[0]] += nm(bench._line(t)).length
-    for layer, sheet in paper.sheets.items():
-        for n, x in enumerate(sheet.lines):
-            now[x.net, layer] += taut(sheet, n)
-    out = []
-    for held in (clear, stay):
-        new = {k: was[k] if was[k] - stay[k] < NM // 100 else max(now[k], held[k])
-               for k in was.keys() | now.keys()}  # fmt: skip
-        same = sum(min(was[k], held[k]) if new[k] != was[k] else was[k] for k in new)
-        total = was.total() + sum(new.values())
-        out.append((total - 2 * same) / (total or 1.0))
-    return out[0], out[1]
 
 
 def placed(old: Node, poses: dict[str, tuple[int, int, float]], move: Move) -> Node:
@@ -343,6 +283,9 @@ def write(name: str, said: dict, laid: Laid, poses: dict[str, Pose], move: Move)
     said["corners"] = {n: {"net": k.net, "at_nm": [*k.at], "layers": [*k.shapes], "size_nm": round(
         next(iter(k.shapes.values())).bounds[2] - next(iter(k.shapes.values())).bounds[0])}
         for n, k in pinned.corners.items() if n not in cu.corners}  # fmt: skip
+    for k, name in enumerate(laid.paper.vias):
+        if name in laid.within:
+            said["corners"][names[k]]["within"] = laid.within[name].wkt
     said["points"] = {name: [j[1], j[2]] for j, name in _names(pinned, nets(pinned)).items()
                       if j[0] == "point"}  # fmt: skip
     file = topology(pinned)

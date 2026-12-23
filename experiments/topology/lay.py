@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from dataclasses import dataclass, field, replace
 from itertools import islice
 
@@ -40,6 +40,8 @@ class Laid:
     hops: dict[str, str] = field(default_factory=dict)  # parts taken out and put back, and why
     sent: dict[tuple[str, str], str] = field(default_factory=dict)  # net, layer: why
     vias: list[str] = field(default_factory=list)
+    within: dict[str, BaseGeometry] = field(default_factory=dict)  # where a via has to stay
+    narrow: dict[int, float] = field(default_factory=dict)  # by row: what part of its width it got
     # What of a pour of the ground no longer joins the rest: its number, and why.
     parted: list[tuple[int, list[str], str]] = field(default_factory=list)
     first: Laid | None = None  # before any strand was sent another way for want of room
@@ -55,6 +57,8 @@ class Laid:
 class Layer:
     """The work on one placement."""
 
+    track = NM // 5  # how wide the rules have a track
+
     def __init__(self, was: Paper, move: Move, poses: dict[str, Pose],
                  put: dict[str, XY] | None = None) -> None:  # fmt: skip
         self.was, self.move, self.poses, self.copper = was, move, poses, was.copper
@@ -66,6 +70,7 @@ class Layer:
         self.points, self.weight = was.points, Counter()  # how often each net has given way
         self.changed: dict[str, set[str]] = defaultdict(set)  # nets whose strands are new
         self.banned: dict[tuple[str, str], set[frozenset]] = defaultdict(set)
+        self.widths: dict[str, int] = {}  # by pad: how wide a strand of it was, or is to be
         self.out = Laid(was)
 
     def run(self) -> Laid:
@@ -128,6 +133,7 @@ class Layer:
                     continue
                 pad, other = x.ends if ends[0] else x.ends[::-1]
                 self.changed[layer].add(x.net)
+                self.widths[pad] = max(self.widths.get(pad, 0), x.width)
                 if other.startswith("via") and self._alone(other, x):
                     self.own += [pad] if pad not in self.own else []
                     self.vias.pop(other)
@@ -289,11 +295,13 @@ class Layer:
                 some = ends[name]
                 if dead and len(some) < 2:
                     new = []
-                elif name not in self.vias and len(some) == 2 and some[0][1] is not some[1][1]:
+                elif name not in self.vias and len(some) == 2 and some[0][1] is not some[1][1] and (
+                    some[0][1].width == some[1][1].width):  # fmt: skip
                     (_, x), (_, y) = some
                     a, wa = (x.ends[0], x.way) if x.ends[1] == name else (x.ends[1], x.way[::-1])
                     b, wb = (y.ends[1], y.way) if y.ends[0] == name else (y.ends[0], y.way[::-1])
-                    new = [replace(x, ends=(a, b), way=(*wa, *wb[1:]))]
+                    new = [replace(x, ends=(a, b), way=(*wa, *wb[1:]), said=max(x.said, y.said),
+                                   fresh=x.fresh or y.fresh)]  # fmt: skip
                 else:
                     continue
                 self.vias.pop(name, None)
@@ -307,25 +315,34 @@ class Layer:
             else:
                 return
 
-    def _joined(self) -> None:
-        """Join each net again that is in more parts than it was, the shortest way first."""
+    def _wide(self, net: str, pads: Iterable[str] = ()) -> int:
+        """How wide a strand of *net* is that nothing is said of: as wide as one of *pads* had it
+        or needs it, or as the net's others mostly are, or else as the rules have it."""
+        if some := [self.widths[p] for p in pads if p in self.widths]:
+            return max(some)
+        some = [x.width for s in self.was.sheets.values() for x in s.lines if x.net == net]
+        return max(sorted({*some}), key=lambda w: (some.count(w), w)) if some else self.track
+
+    def _joined(self, only: Container[str] | None = None) -> None:
+        """Join each net again that is in more parts than it was, or *only* some, the shortest way
+        first."""
         for _ in range(TRIES):
             self._tidy(dead=False)
             todo = []
-            for net in sorted({n for some in self.changed.values() for n in some}, key=natural):
+            for net in sorted({n for some in self.changed.values() for n in some
+                               if only is None or n in only}, key=natural):  # fmt: skip
                 on, pads = self._parts(net)
                 pads = {p for p in pads if not p.startswith("via")}
                 if len(parts := on.split(pads)) > 1:
                     todo.append((net, on, parts))
             if not todo:
-                self._tidy(dead=True)
+                self._tidy(dead=only is None)
                 return
             best = None
             ends = Counter(e for s in self.sheets.values() for x in s.lines for e in x.ends)
             for net, on, parts in todo:
-                wide = max((x.width for s in self.was.sheets.values() for x in s.lines
-                            if x.net == net), default=NM // 5)  # fmt: skip
                 for part in sorted(parts, key=lambda p: (len(p), sorted(p)))[:-1]:
+                    wide = self._wide(net, part)
                     for layer, sheet in self.sheets.items():
                         mine = on.of(next(iter(part)))
                         start = {n for n, s in sheet.spots.items()
@@ -338,10 +355,15 @@ class Layer:
                         }
                         onto = {n for n, x in enumerate(sheet.lines)
                                 if x.net == net and on.of(x.ends[0]) != mine}  # fmt: skip
-                        new = Line(net, wide, ("", ""), ())
-                        found = sheet.way(new, start, goal, onto,
-                                          lambda n, s=sheet: self._price(s, n),
-                                          self._bans(sheet, net))  # fmt: skip
+                        # If it has no way as wide as that, a narrower one is told of.
+                        for width in dict.fromkeys((wide, max(wide // 2, self.track), self.track)):
+                            new = sheet.fitted(Line(net, width, ("", ""), (), fresh=True),
+                                               start | goal, min(self.track, wide))  # fmt: skip
+                            found = sheet.way(new, start, goal, onto,
+                                              lambda n, s=sheet: self._price(s, n),
+                                              self._bans(sheet, net))  # fmt: skip
+                            if found or width <= self.track:
+                                break
                         key = found and (found.far, net, layer)
                         if found and (best is None or key < best[0]):
                             best = key, layer, new, found
@@ -481,7 +503,8 @@ class Layer:
                 lines.append(replace(x, ends=ends, way=tuple(way)))
         return sheet.again(spots=spots, lines=lines)
 
-    def _laid(self, sheet: Sheet, new: Line, found: Found, why: str) -> None:
+    def _laid(self, sheet: Sheet, new: Line, found: Found, why: str) -> Sheet:
+        """Lay the *new* strand, and take out what of the others stands in its way."""
         for n in found.cuts:
             other = sheet.lines[n]
             self.weight[other.net] += 1
@@ -490,11 +513,13 @@ class Layer:
                 self.out.sent.setdefault((other.net, sheet.layer), why)
         self.changed[sheet.layer].add(new.net)
         out = sheet.with_(new, found, self._name())
-        over = LineString(out.lines[-1].way)
+        over = LineString([p for n in out.laid for p in out.lines[n].way])
         self.sheets[sheet.layer] = out
         for n in found.cuts:  # what is far from the new strand stays
+            laid = out.laid
             out = self._rip(out.again(lines=[*out.lines, sheet.lines[n]]), len(out.lines), over)
-            self.sheets[sheet.layer] = out
+            self.sheets[sheet.layer], out.laid = out, laid
+        return out
 
     def _full(self) -> list[Gap]:
         out = []

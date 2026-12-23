@@ -31,6 +31,7 @@ from pkidl.sexpr import Node, Sym, find_all, num
 
 THIN = 0.25  # millimetres: the least width of a pour
 OVER = 0.03  # millimetres: a passage is this much wider, since KiCad's rounding is not ours
+BESIDE = ", and joined by the other side"  # what makes it no fault that a pour is parted
 BAR = 0.1  # millimetres: how wide a bar is
 WIDEST = 6.0  # millimetres: a gap wider than this has room
 
@@ -54,11 +55,12 @@ class Bar:
 
 class Holder:
     """*areas* has the outlines of the pours that are not the rest of a layer, by net and layer,
-    and *hows* how each pad joins the pours of its net, by layer."""
+    and *hows* how each pad joins the pours of its net, by layer. Without *bars* two pieces that
+    are to be apart may come together, and what has a way to the other side may come apart."""
 
-    def __init__(self, scene: Scene, board: Node, areas: dict[tuple[str, str], BaseGeometry]
-                 ) -> None:  # fmt: skip
-        self.scene, self.areas = scene, areas
+    def __init__(self, scene: Scene, board: Node, areas: dict[tuple[str, str], BaseGeometry],
+                 bars: bool = True) -> None:  # fmt: skip
+        self.scene, self.areas, self.may_bar = scene, areas, bars
         t = scene.topology
         self.wanted: dict[tuple[str, str], list[frozenset[str]]] = defaultdict(list)
         self.hows: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
@@ -66,6 +68,13 @@ class Holder:
             some = {p: how for p, how in pads if p in scene.copper.corners}
             self.wanted[net, layer].append(frozenset(some))
             self.hows[net, layer] |= some
+        # Pads that were in no pour, and may come to be where strands go: by spokes, as others.
+        self.maybe: dict[tuple[str, str], dict[str, str]] = {}
+        for (net, layer), some in self.hows.items() if not bars else ():
+            how = Counter(h for h in some.values() if h != "solid").most_common(1)
+            pads = [n for n, c in scene.copper.corners.items()
+                    if c.part and c.net == net and layer in c.shapes and n not in some]  # fmt: skip
+            self.maybe[net, layer] = {n: how[0][0] for n in pads if how}
         self.bars: list[Bar] = []
         self.stubs: list[tuple[str, str, BaseGeometry]] = []  # by net and layer
         self.failed: Counter[tuple] = Counter()  # by pour and pads: ways that did not fit
@@ -140,7 +149,7 @@ class Holder:
                 if f.pads
             ]
             base = base.difference(shapely.union_all(some))
-        hows = self.hows[net, layer]
+        hows = self.maybe.get((net, layer), {}) | self.hows[net, layer]
         mine = {n: s for n, s in self.shapes[layer].items() if scene.copper.corners[n].net == net}
         apart = [grown(s, gap) for n, s in mine.items() if hows.get(n) != "solid"]
         area = base.difference(shapely.union_all(apart)).buffer(-THIN / 2).buffer(THIN / 2)
@@ -213,22 +222,31 @@ class Holder:
             for pads in wanted:
                 groups = Groups((a, b) for f in found for a, b in combinations(sorted(f.pads), 2))
                 parts = sorted(groups.split(pads), key=lambda g: (-len(g), sorted(g)))
-                for other in parts[1:]:
-                    said.append(
-                        f"{net} on {layer}: {_list(parts[0])} and {_list(other)} are parted"
-                    )
-                    added += self._passage(net, layer, parts[0], other)
+                for other in map(sorted, parts[1:]):
+                    what = f"{net} on {layer}: {_list(parts[0])} and {_list(other)} are parted"
+                    if not self.may_bar and self.failed[net, layer, *other] and self._led(other):
+                        said.append(f"{what}{BESIDE}")
+                        continue
+                    said.append(what)
+                    added += self._passage(net, layer, sorted(parts[0]), other)
             for f in found:
                 groups_ = {frozenset(p & f.pads) for p in wanted if p & f.pads}
                 joined = Groups((a, b) for g in groups_ for a, b in combinations(sorted(g), 2))
                 parts = sorted(joined.split(f.pads), key=lambda g: (-len(g), sorted(g)))
                 if len(parts) > 1:
                     said.append(f"{net} on {layer}: {' / '.join(map(_list, parts))} are joined")
-                    barred += self._bar(f, parts)
+                    barred += self.may_bar and self._bar(f, parts)
             for pad in sorted(self.hows[net, layer].keys() - {n for f in found for n in f.pads}):
                 said.append(f"{net} on {layer}: {pad} is not joined")
                 barred += self._stub(net, layer, pad)
         return said, added, barred
+
+    def _led(self, pads: Iterable[str]) -> bool:
+        """Whether one of *pads* is on every layer, or has a via."""
+        scene = self.scene
+        vias = {n for n, s in scene.spots.items() if s.kind == "via"}
+        return any(len(scene.copper.corners[n].shapes) > 1 for n in pads) or any(
+            {*r.ends} & {*pads} and {*r.ends} & vias for r in scene.runs)  # fmt: skip
 
     def _passage(self, net: str, layer: str, one: Iterable[str], two: Iterable[str]) -> bool:
         """A strand from a pad of *one* to a pad of *two*: of the ways between, one that the gaps
@@ -399,8 +417,8 @@ class Holder:
     def _bar(self, f: Fill, parts: Sequence[frozenset]) -> bool:
         """Bar *f* where it is narrowest between the pads of the first of *parts* and the rest."""
         shapes = self.shapes[f.layer]
-        one = shapely.union_all([shapes[str(n)] for n in parts[0]])
-        two = shapely.union_all([shapes[str(n)] for p in parts[1:] for n in p])
+        one = shapely.union_all([shapes[n] for n in sorted(map(str, parts[0]))])
+        two = shapely.union_all([shapes[n] for n in sorted(str(n) for p in parts[1:] for n in p)])
         gap = self.scene.clearance(f.net) + 0.05
 
         def split(by: float) -> tuple[BaseGeometry, BaseGeometry] | None:

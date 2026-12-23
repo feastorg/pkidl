@@ -18,13 +18,12 @@ from dataclasses import dataclass, replace
 from itertools import islice, permutations
 from multiprocessing import get_context
 
+import numpy as np
 from compact import FIXED, Demand, Loop, least
 from copper import NM, XY, load
-from fewest import FAR, ORDERS, clear, places, units
-from judge import read
 from lay import Laid, lay
 from paper import MOVES, Move, Paper, keeper
-from plan import TRACK_MORE, loose, track_least, track_share, write
+from plan import loose, write
 from sketch import Gap
 
 from pkidl.circuit import Pin, natural
@@ -39,12 +38,63 @@ AWAY = NM  # a place that failed is not tried again nearer than this
 MARGIN = 1.0  # millimetres that a capacitor's loop may grow by without its counting as harm
 PULSED = ("U", "IC", "Q", "Y", "L")  # parts that draw current in pulses, or keep it swinging
 AXES = 8  # how often the two axes are taken in turn
-FINE = NM // 20  # to which the furthest move is found
 SPREAD = 2.0  # millimetres: a placement so much further off may have the shorter track
 EASE = 30_000  # nanometres: a gap that is opened gets so much more, or no track at 45 degrees fits
 STILL = 10_000  # nanometres: a shift less than this is none
+GRID = 250_000  # nanometres: the grid a part looks for a place on
+FAR = 15_000_000  # nanometres: how far off a place that keeps what is said is looked for
+ORDERS = 24  # how many orders the parts are placed in
 
 Rank = tuple[int, int, int, float]
+
+
+def clear(k: _Keeper, ref: str, pose: Pose, of: set[str]) -> bool:
+    """Whether *ref* is clear of the parts *of*, the edge and the holes, there. What was no further
+    from another *beside* it on a finished board may be so again."""
+    some = getattr(k, "beside", {})
+    of = {o for o in of if (ref, o) not in some or o not in k.poses or some[ref, o] != (
+        pose.x.nm - k.poses[o].x.nm, pose.y.nm - k.poses[o].y.nm, pose.rot, k.poses[o].rot)
+        } if some else of  # fmt: skip
+    turned = _turned(k.shapes[ref], pose.rot, pose.back)
+    x, y = pose.x.nm, pose.y.nm
+    return k._clear(ref, _moved(turned.box, x, y), pose.back, turned.through, of, True,
+                    (turned, x, y))  # fmt: skip
+
+
+def units(k: _Keeper, refs: set[str]) -> list[tuple[str, ...]]:
+    """*refs*, those of one row together: they move as one."""
+    return sorted({tuple(r for r in k.units[ref] if r in refs) for ref in refs})
+
+
+def places(k: _Keeper, unit: tuple[str, ...], done: set[str]):
+    """Where *unit* is clear of the parts *done*, the nearest to where it was first."""
+    x0, y0, x1, y1 = k.board
+    n = max(x1 - x0, y1 - y0) // GRID
+    steps = np.arange(-n, n + 1) * GRID
+    dx, dy = (a.ravel() for a in np.meshgrid(steps, steps))
+    turns = (0, 90, 180, 270) if len(unit) == 1 else (0,)
+    found = []
+    for turn in turns:
+        ok = np.ones(dx.shape, dtype=bool)
+        for ref in unit:
+            was = k.poses[ref]
+            a = _moved(_turned(k.shapes[ref], (was.rot + turn) % 360, was.back).box, was.x.nm,
+                       was.y.nm)  # fmt: skip
+            ok &= (a[0] + dx >= x0) & (a[1] + dy >= y0) & (a[2] + dx <= x1) & (a[3] + dy <= y1)
+            for other in done:  # by the outlines alone, which is most of it
+                b = k._box(other) if other not in k.held else k._outer_box(other)
+                ok &= ((a[2] + dx <= b[0]) | (a[0] + dx >= b[2])
+                       | (a[3] + dy <= b[1]) | (a[1] + dy >= b[3]))  # fmt: skip
+        found += [(int(dx[i]) ** 2 + int(dy[i]) ** 2, turn, int(dx[i]), int(dy[i]))
+                  for i in np.flatnonzero(ok)]  # fmt: skip
+    for far, turn, x, y in sorted(found):
+        poses = {}
+        for ref in unit:
+            was = k.poses[ref]
+            poses[ref] = Pose(Length(was.x.nm + x), Length(was.y.nm + y), (was.rot + turn) % 360,
+                              was.back)  # fmt: skip
+        if all(clear(k, ref, pose, done) for ref, pose in poses.items()):
+            yield far, poses
 
 
 @dataclass(frozen=True)
@@ -59,13 +109,14 @@ class Try:
 
 
 class Solver:
+    reach = FAR
+
     def __init__(self, move: Move) -> None:
         self.move = move
         self.paper = self._paper()
         self.k = k = self._keeper()
         self.start = dict(k.poses)
-        self.was = {r: p for r, p in keeper(replace(move, by=(0, 0))).poses.items()} if (
-            any(move.by)) else dict(k.poses)  # fmt: skip
+        self.was = self._was()
         self.others = set(k.poses) - set(move.about)
         about = {r for r in move.about if r in k.poses}
         self.must = {r for r in self.others if not clear(k, r, k.poses[r], about)}
@@ -78,10 +129,16 @@ class Solver:
         self.pulsed = {r for r in k.poses if self._pulsed(r)}
         self.found: dict[tuple, tuple[list, Iterator]] = {}
         self.nowhere = ""  # what last had no place
+        self.odd: set[str] = set()  # what is not clear of all where it is, and may stay so
         self.fits: list[tuple[Try, Laid]] = []  # all placements that do, the best first
 
     def _keeper(self) -> _Keeper:
         return keeper(self.move)
+
+    def _was(self) -> dict[str, Pose]:
+        """Where every part was before the move."""
+        some = any(self.move.by)
+        return dict((keeper(replace(self.move, shifts=())) if some else self.k).poses)
 
     def _paper(self) -> Paper:
         return Paper.of(load(self.move.start / "before.kicad_pcb"))
@@ -216,7 +273,8 @@ class Solver:
         k = self.k
         was, k.poses = k.poses, poses
         try:
-            return all(clear(k, r, poses[r], set(poses)) for r in poses if r not in k.held)
+            return all(clear(k, r, poses[r], set(poses)) for r in poses if r not in k.held
+                       and not (r in self.odd and poses[r] == self.start[r]))  # fmt: skip
         finally:
             k.poses = was
 
@@ -250,7 +308,7 @@ class Solver:
         for unit in order:
             best = None
             for far, poses in self._places(unit, stay):
-                if far > FAR**2 and best is not None:
+                if far > self.reach**2 and best is not None:
                     break
                 if any(p.rot == q.rot and math.dist((p.x.nm, p.y.nm), (q.x.nm, q.y.nm)) < AWAY
                        for r, q in avoid if r in poses for p in [poses[r]]):  # fmt: skip
@@ -457,8 +515,9 @@ def _begun(order: tuple[tuple[str, ...], ...]) -> tuple[list[Try], str]:
     return _SOLVER.begun(order), _SOLVER.nowhere
 
 
-def _work(one: Try) -> tuple[Laid | None, list[str], list[Try]]:
-    """What came of *one*: its strands, or else what stood in the way and what to try next."""
+def _work(one: Try) -> tuple[Laid, list[str], list[Try]]:
+    """What came of *one*: its strands, what stood in the way if they do not fit, and what to try
+    next."""
     assert _SOLVER is not None
     laid = _SOLVER.lay({**_SOLVER.start, **dict(one.poses)}, dict(one.put))
     if laid.ok:
@@ -466,7 +525,10 @@ def _work(one: Try) -> tuple[Laid | None, list[str], list[Try]]:
         more = _SOLVER.shifted(one, laid.first) if laid.first and not one.put else []
         laid.first = None
         return laid, [], [*more, *_SOLVER.turned(one)]
-    return None, [*map(str, laid.gaps), *laid.unjoined.values()], _SOLVER.after(one, laid)
+    why = [*map(str, laid.gaps), *laid.unjoined.values()]
+    more = _SOLVER.after(one, laid)
+    laid.first = None
+    return laid, why, more
 
 
 @dataclass
@@ -475,10 +537,12 @@ class Answer:
     laid: Laid | None
     why: list[str]
     tried: int
+    failed: tuple[Try, Laid] | None = None  # the first of those that do not fit that lack least
 
 
-def solve(s: Solver, say: bool = False) -> Answer:
-    """The best placement whose strands all have room: the first in order of rank."""
+def solve(s: Solver, say: bool = False, most: int = MOST) -> Answer:
+    """The best placement whose strands all have room: the first in order of rank. *most* are
+    tried."""
     global _SOLVER
     if s.stuck or len(s.must) > s.limit:
         return Answer(None, None, [], 0)
@@ -487,19 +551,20 @@ def solve(s: Solver, say: bool = False) -> Answer:
     failed: Counter[str] = Counter()
     ranks: dict[Try, Rank] = {}
     tried, nearest = 0, 0.0
+    lacks: tuple[tuple, Try, Laid] | None = None
     with ProcessPoolExecutor(AT_ONCE, mp_context=get_context("fork")) as pool:
         begun = s.all_begun(pool)
         queue = {(t.poses, t.put): t for some, _ in begun for t in some}
         if not queue:
             return Answer(None, None, sorted({lost for _, lost in begun}), 0)
         seen = set(queue)
-        first = MOST  # how many had been tried at the first answer
-        while tried < min(MOST, first + MORE):
-            todo = sorted(queue.values(), key=lambda t: (
-                ranks.setdefault(t, s.rank(t)), str((t.poses, t.put))))  # fmt: skip
+        first = most  # how many had been tried at the first answer
+        while tried < min(most, first + MORE):
+            ranks |= {t: s.rank(t) for t in queue.values() if t not in ranks}
+            todo = sorted(queue.values(), key=lambda t: (ranks[t], str((t.poses, t.put))))
             now = [t for t in todo if not good or ranks[t][:3] < good[0][0][0]
                    or (ranks[t][:3] == good[0][0][0] and ranks[t][3] <= nearest + SPREAD)
-                   ][:AT_ONCE]  # fmt: skip
+                   ][:min(AT_ONCE, most - tried)]  # fmt: skip
             if not now:
                 break
             for t in now:
@@ -516,13 +581,16 @@ def solve(s: Solver, say: bool = False) -> Answer:
                             or [
                                 f"it fits, {len(laid.parted)} parted, {len(laid.sent)} sent, "
                                 f"{laid.track() / NM:.1f} mm"
-                                if laid
+                                if laid.ok
                                 else ""
                             ]
                         ),
                         flush=True,
                     )
-                if laid is not None:
+                if not laid.ok:
+                    key = len(laid.unjoined), len(laid.gaps), tried
+                    lacks = (key, t, laid) if lacks is None or key < lacks[0] else lacks
+                else:
                     # What is left is millimetres: how far the parts go, and the track there is.
                     far = round(ranks[t][3] + laid.track() / NM, 1)
                     worth = ranks[t][:3], len(laid.parted), len(laid.sent), far, sum(
@@ -540,7 +608,8 @@ def solve(s: Solver, say: bool = False) -> Answer:
     if good:
         _, _, one, laid = good[0]
         return Answer(one, laid, [], tried)
-    return Answer(None, None, [f"{w} ({n} of {tried})" for w, n in failed.most_common(3)], tried)
+    return Answer(None, None, [f"{w} ({n} of {tried})" for w, n in failed.most_common(3)], tried,
+                  lacks and lacks[1:])  # fmt: skip
 
 
 def told(s: Solver, a: Answer) -> dict:
@@ -562,11 +631,8 @@ def told(s: Solver, a: Answer) -> dict:
             if x.part in {*moved, *about}}  # fmt: skip
     gaps = [g for sheet in paper.sheets.values() for g in sheet.gaps(near=ends) if g.nets]
     tight = sorted(gaps, key=lambda g: (round((g.has - g.needs) / 1e4), str(g)))
-    old = read(s.move.start / "before.kicad_pcb")
-    share, least_track = track_share(old, k, {*moved, *about}), track_least(old, laid)
     out = {
-        "move": {"name": s.move.name, "by_mm": [v / NM for v in s.move.by],
-                 "about": [*s.move.about], "edge": [*s.move.box]},
+        "move": s.move.said(),
         "parts": {r: {"by_mm": [round((p.x.nm - q.x.nm) / NM, 3), round((p.y.nm - q.y.nm) / NM, 3)],
                       "turned": (p.rot - q.rot) % 360, "at_nm": [p.x.nm, p.y.nm], "rot": p.rot,
                       "why": why(r)}
@@ -589,11 +655,6 @@ def told(s: Solver, a: Answer) -> dict:
                        for r, was in s.before.items() if was and (now := s._loop(r, poses))
                        and abs(now[0] - was[0]) > 0.005},
         "tightest": [str(g) for g in tight[:5]],
-        "track": {"on_moved_pads_mm": round(share[1], 1),
-                  "under_moved_parts_mm": round(share[2], 1),
-                  "share": round(share[0], 3), "limit": round(share[0] + TRACK_MORE, 3),
-                  "least": round(least_track[0], 3),
-                  "expected": round(least_track[1], 3)},
     }  # fmt: skip
     return out
 
@@ -618,13 +679,6 @@ def words(said: dict) -> Iterator[str]:
         ("Tightest", said["tightest"])):  # fmt: skip
         yield f"{head}:" + ("" if some else " nothing")
         yield from (f"  {x}" for x in some)
-    t = said["track"]
-    yield (
-        f"Track: {t['on_moved_pads_mm']} mm end on moved pads and "
-        f"{t['under_moved_parts_mm']} lie under moved parts, a share of {t['share']}, and with "
-        f"{TRACK_MORE} more {t['limit']}. With this topology it cannot be under {t['least']}, "
-        f"and about {t['expected']} is likely"
-    )
 
 
 def refusal(s: Solver, a: Answer) -> list[str]:
@@ -647,43 +701,16 @@ def refusal(s: Solver, a: Answer) -> list[str]:
     ]
 
 
-def furthest(move: Move, say: bool) -> int:
-    """Halve the way between a move that has an answer and one that has none, down to ``FINE``. A
-    longer one than is found may still have an answer: that is not ruled out."""
-    whole = math.hypot(*move.by)
-    good, bad = 0, round(whole / FINE)
-    if solve(Solver(move), say).one:
-        good = bad
-    while bad - good > 1:
-        middle = (good + bad) // 2
-        by = (round(move.by[0] * middle * FINE / whole), round(move.by[1] * middle * FINE / whole))
-        s = Solver(replace(move, by=by))
-        answer = solve(s, say)
-        good, bad = (middle, bad) if answer.one else (good, middle)
-        said = "it fits" if answer.one else " ".join(refusal(s, answer))
-        print(f"{middle * FINE / NM:g} mm:", said,
-              flush=True)  # fmt: skip
-    print(f"The furthest found to have an answer is {good * FINE / NM:g} mm.")
-    return 0
-
-
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("name", help=f"one of {', '.join(MOVES)}")
     parser.add_argument("--by", type=float, help="millimetres, in place of the move's own")
     parser.add_argument("--parts", type=int, help="the most other parts, in place of the limit")
-    parser.add_argument(
-        "--most",
-        action="store_true",
-        help="only find the furthest that the move can go, up to its own",
-    )
     parser.add_argument("--say", action="store_true", help="tell of each placement tried")
     a = parser.parse_args(argv)
     move = Move.of(a.name, a.by)
     if a.parts is not None:
         move = replace(move, limit=a.parts)
-    if a.most:
-        return furthest(move, a.say)
     s = Solver(move)
     answer = solve(s, a.say)
     if answer.one is None or answer.laid is None:

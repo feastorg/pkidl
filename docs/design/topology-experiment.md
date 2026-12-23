@@ -24,7 +24,7 @@ The names are the benchmark's, for the finished boards it starts from.
 first figure for `solar-charger`, four parts at 2.5 mm, rested on parts laid over connectors whose
 footprints have no courtyard. With bodies kept apart five have to move at 1.4 mm and six from 1.5
 mm, where `D101` finds no place within 30 mm. `usb-parallel` needs four at 4 mm. Both are proven
-least (`fewest.py`), and the limit is one more.
+least (`fewest.py`, at `880aa5f`), and the limit is one more.
 
 **The limit on track for `solar-charger`** cannot be 0.22, which came from the other board. It is
 worked out from B's placement, before any copper is drawn: the share that differs if only the
@@ -161,9 +161,9 @@ What it has not:
   added to it.
 - Mixed widths in one net, parts on the back, more than two layers, or many changes one after
   another.
-- **That the copper is the same every time.** `make.py` once gave a slightly different
-  `usb-parallel`. Part D's repair also stops trying by the clock, so a slower machine could give
-  another board. Both go against the promise in `compiler.md`, and are to be mended first.
+- That the copper is the same every time. It was not, and that is mended (2026-12-23): `hold.py` joined shapes in the
+  order of a set, and the repair stopped by the clock. The three written changes now give the same bytes with other hash
+  seeds and under load. No second kind of processor has been tried.
 
 ## The conditions
 

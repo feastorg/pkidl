@@ -15,18 +15,19 @@ import math
 import sys
 import time
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from collections.abc import Container, Iterable
+from dataclasses import dataclass, field, replace
 from itertools import combinations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
 import shapely
-from copper import NM, XY, Copper, aside, frame, load, turned
+from copper import NM, XY, Copper, Groups, aside, frame, load, turned
 from eighths import NONE, Old, at_eighths, drawn
 from given import HELD, Run, Scene, Spot, grown, strip
 from grow import Growth
-from hold import Holder
+from hold import BESIDE, Holder
 from judge import bench, read
 from make import goals, trimmed, via_of
 from paper import Move
@@ -40,6 +41,7 @@ from topology import Topology, parse
 from ways import Ways
 
 from pkidl import Board
+from pkidl.circuit import natural
 from pkidl.fill import _layers, _net, _num, _slit
 from pkidl.sexpr import Node, Sym, dumps, find, find_all, num
 
@@ -71,16 +73,21 @@ class Report:
     pours: list[str] = field(default_factory=list)
     changed: list[str] = field(default_factory=list)  # pours that are now in one piece
     wrong: list[str] = field(default_factory=list)
+    # Of what is wrong, each strand that is too near something, what that is, and by how much.
+    short: list[tuple[Run, str, float]] = field(default_factory=list)
 
     def words(self) -> list[str]:
         out = [f"{self.kept:.1f} mm of track kept, {self.dropped:.1f} taken out and "
                f"{self.new:.1f} drawn new", "vias: " + ", ".join(
                    f"{n} {what}" for what, n in self.vias.items())]  # fmt: skip
-        for head, some in (("Drawn again", self.free), ("Let go", self.let_go)):
+        for head, some in (
+            ("Drawn again", self.free),
+            ("Drawn again to make room, and not lost", self.let_go),
+        ):
             out += [f"{head}:" + ("" if some else " nothing"),
                     *(f"  {k}: {v}" for k, v in some.items())]  # fmt: skip
         out += ["Pours drawn again: " + (", ".join(self.pours) or "none")]
-        out += [f"now in one piece: {w}" for w in self.changed]
+        out += [f"the pour of {w}" for w in self.changed]
         return out + [f"WRONG: {w}" for w in self.wrong]
 
 
@@ -93,9 +100,7 @@ class Plan:
     @classmethod
     def of(cls, folder: Path) -> Plan:
         said = json.loads((folder / "plan.json").read_text())
-        m = said["move"]
-        x, y = (round(v * NM) for v in m["by_mm"])
-        move = Move(m["name"], folder, (x, y), tuple(m["about"]), tuple(m["edge"]), None)
+        move = Move.read(said["move"], folder)
         return cls(said, parse((folder / "plan.topology").read_text()), move)
 
     def poses(self, old: Copper) -> dict[str, tuple[int, int, float]]:
@@ -104,12 +109,9 @@ class Plan:
             if ref in self.said["parts"]:
                 p = self.said["parts"][ref]
                 out[ref] = (*p["at_nm"], p["rot"])
-            elif ref in self.move.about:
-                part = not ref.startswith(("MH", "H")) or self.move.moved((x, y)) != (x, y)
-                dx, dy = self.move.by if part else (0, 0)
-                out[ref] = (x + dx, y + dy, turn)
             else:
-                out[ref] = (x, y, turn)
+                hole = ref.startswith(("MH", "H"))
+                out[ref] = (*self.move.to(ref, (x, y), hole), turn)
         return out
 
 
@@ -118,7 +120,11 @@ def label(r: Run) -> str:
 
 
 class Repair:
-    def __init__(self, path: Path, plan: Plan) -> None:
+    """The old board of *path*, with the copper of the *plan*. Pieces of a pour that were apart
+    are kept so by *bars*, if there are to be any."""
+
+    def __init__(self, path: Path, plan: Plan, bars: bool = True) -> None:
+        self.keeps_apart = bars
         self.old, self.plan, t = load(path), plan, plan.topology
         self.nodes = read(path)
         self.board = placed(self.nodes, plan.poses(self.old), plan.move)
@@ -169,6 +175,8 @@ class Repair:
                 kind = "via" if via else "branch" if name in branches else "end"
                 spot = scene.spots.setdefault(name, Spot(name, net, kind, still=True))
                 spot.at[layer.name] = p
+                if area := said["corners"].get(name, {}).get("within"):
+                    spot.within = _mm(shapely.from_wkt(area))
 
     def _carry(self) -> None:
         """Every strand of the plan: as the old board has it, if that has it, or free."""
@@ -240,7 +248,7 @@ class Repair:
         gone = [e for e in ends if e in self.moved]
         if gone:
             return None, f"{' and '.join(gone)} moved"
-        ways, why = self.words[run.layer], "its ends are new"
+        ways, why = self.words[run.layer], "the old board has none like it"
         near: dict[tuple, list[tuple[tuple, np.ndarray]]] = defaultdict(list)
         at: dict[tuple, np.ndarray] = {}
         for old in self.old.strands:
@@ -415,6 +423,7 @@ class Repair:
              ) -> tuple[np.ndarray | None, float]:  # fmt: skip
         """The shortest way past what is *there* with the most room of *hows* that has one."""
         for how in hows:
+            self.scene.spent += 1
             way = self.words[run.layer].find(self._room(run, there, how), *ends, run.ends, word)
             if way is not None:
                 return way if len(way) > 1 else np.vstack([way, way]), how[0]
@@ -451,20 +460,20 @@ class Repair:
 
     def run(self, limit: float = math.inf) -> Report:
         """Draw all that is free, and let go what stands in its way, until all of it has room. No
-        try is begun after *limit* seconds."""
-        until = time.monotonic() + limit
+        try is begun after *limit* steps of work: they are counted, and not timed, or another
+        machine would make another board."""
         scene, reach, passages, grown = self.scene, REACH, 0, False
         self.holder = self._holder()
         ends = goals(self.board, scene)
         best: tuple[int, tuple] | None = None  # how many were at another angle, and the rest
         for n in range(TRIES):
-            if n and time.monotonic() > until:
-                self.report.wrong = self.report.wrong or ["the time was up before all was in order"]
+            if n and scene.spent > limit:
+                self.report.wrong = self.report.wrong or ["it was given up before all was in order"]
                 if best is not None and not passages:
                     self._state(best[1])
-                    self.report.wrong = []
+                    self.report.wrong, self.report.short = [], []
                 break
-            self.report.wrong = []
+            self.report.wrong, self.report.short = [], []
             free = [r for r in scene.runs if not r.still]
             if not free:
                 break
@@ -491,6 +500,7 @@ class Repair:
             short = [
                 (r, what, by) for r, what, by in puller.short() if not r.still or self._loose(what)
             ]
+            self.report.short = short
             self.report.wrong = [
                 f"{label(r)} is {by:.3f} mm too near {what}" for r, what, by in short
             ]
@@ -503,11 +513,11 @@ class Repair:
                     continue
             elif best is not None and not passages and (short or angled):
                 self._state(best[1])  # it was better before, and there is no more to be tried
-                self.report.wrong, short = [], []
+                self.report.wrong, self.report.short, short = [], [], []
             if not short:
                 said, passages = self.holder.amend()
                 # What the move has let come together is no fault, and is told.
-                self.report.changed = [w for w in said if w.endswith("are joined")]
+                self.report.changed = [w for w in said if w.endswith(("are joined", BESIDE))]
                 self.report.wrong = [w for w in said if w not in self.report.changed]
                 if not passages:
                     break
@@ -593,17 +603,74 @@ class Repair:
     # The board
 
     def _holder(self) -> Holder:
-        self.zones, self.report.pours = poured(self.nodes, self.board, self.scene, self.plan.move)
+        self.zones, self.report.pours = poured(
+            self.nodes, self.board, self.scene, self.plan.move, self.plan.said.get("areas", {})
+        )
         areas: dict[tuple[str, str], BaseGeometry] = {}
         for zone, area in self.zones:
             key = _net(zone), _layers(zone)[0]
             if self.scene.topology.rest.get(key[1]) != key[0]:
                 areas[key] = areas.get(key, Point()).union(area)
-        return Holder(self.scene, self.board, areas)
+        return Holder(self.scene, self.board, areas, self.keeps_apart)
+
+    def agreed(self, solid: Container[str]) -> Topology:
+        """The topology of the plan, with its pours in the pieces that they have come to, and the
+        pads in *solid* joined so."""
+        t, pours, name = self.scene.topology, [], {}
+        for net, layer in dict.fromkeys((p[1], p[2]) for p in t.pours):
+            mine = [p for p in t.pours if (p[1], p[2]) == (net, layer)]
+            had = {n: how for p in mine for n, how in p[3]}
+            # And what may have come to be in it: other pads of the net, and its vias.
+            more = self.holder.maybe.get((net, layer), {}) | {
+                n: "solid" for n, x in self.scene.spots.items() if x.kind == "via" and x.net == net
+            }
+            points = {n for p in mine for n in p[4]}
+            on = self.within(net, layer, {*had, *more, *points})
+            hows = {n: "solid" if n.partition("~")[0] in solid else how
+                    for n, how in (more | had).items() if n in on or n in had}  # fmt: skip
+            # What is in no piece stays with what it was with.
+            joined = Groups((n, k) for n, k in on.items())
+            for p in mine:
+                some = [n for n in (*(n for n, _ in p[3]), *p[4])]
+                near = [n for n in some if n in on]
+                for n in (n for n in some if n not in on):
+                    joined.join(n, near[0] if near else some[0])
+            left = {p[0]: {n for n, _ in p[3]} | {*p[4]} for p in mine}
+            for k, group in enumerate(sorted(joined.split({*hows, *points}), key=lambda g: min(
+                    natural(str(n)) for n in g))):  # fmt: skip
+                old = max(sorted(left), key=lambda n: len(left[n] & group), default="")
+                called = old if left.pop(old, None) else f"{net}:pour:{k}:{layer}"
+                name |= {(p[0], n): called for p in mine for n in group}
+                pours.append((called, net, layer, sorted(
+                    ((n, hows[n]) for n in group if n in hows), key=lambda x: natural(x[0])),
+                    sorted(group & points, key=natural)))  # fmt: skip
+        vias = [(v, net, carries, sorted({name.get((x, v), x) for x in to}, key=natural))
+                for v, net, carries, to in t.vias]  # fmt: skip
+        return replace(t, pours=pours, vias=vias)
+
+    def within(self, net: str, layer: str, names: Iterable[str]) -> dict[str, int]:
+        """Which piece of the pour of *net* each of *names* is in, by its number, as it will
+        fill: pads that it joins, and vias and ends of strands that are on it. Pieces that a pad
+        joins are one."""
+        on: dict[str, list[int]] = defaultdict(list)
+        for k, f in enumerate(self.holder.fill(net, layer)):
+            for n in names:
+                spot = self.scene.spots.get(n)
+                if n in f.pads or (
+                    spot is not None
+                    and layer in spot.at
+                    and f.shape.dwithin(Point(spot.at[layer]), self.scene.via[0] / 2)
+                ):
+                    on[n].append(k)
+        one = Groups((some[0], k) for some in on.values() for k in some)
+        first: dict[object, int] = {}
+        for k in sorted({k for some in on.values() for k in some}):
+            first.setdefault(one.of(k), k)
+        return {n: first[one.of(some[0])] for n, some in on.items()}
 
     def written(self) -> Node:
         """The old board, with what was moved and what was drawn again."""
-        if not self.moved and not self.first:
+        if not self.moved and not self.first and self.keeps_apart:
             self.report.kept = sum(line.length for some in self.tracks.values() for _, line in some)
             self.report.vias["kept"] = len(self.old.vias)
             return self.nodes
@@ -657,29 +724,29 @@ class Repair:
         pads += [_dot(s).buffer(self.scene.via[0] / 2) for s in self.scene.spots.values()
                  if s.kind == "via" and s.net == key[0]]  # fmt: skip
         own = shapely.union_all(pads)
-        lines = shapely.union_all([r.line for r in runs])
-        cover = lines.buffer(SAME * 2)
-        stay, kept = set(), []
+        # An old segment stays only where a strand is now that is as wide.
+        cover = {w: shapely.union_all([r.line for r in runs if round(r.width, 6) == w]).buffer(
+            SAME * 2) for w in {round(r.width, 6) for r in runs}}  # fmt: skip
+        whole = shapely.union_all([own, *(r.line.buffer(r.width / 2) for r in runs)])
+        stay, done = set(), []
         for node, line in self.tracks[key]:
-            left, width = line.difference(own).difference(cover), _num(node, "width")
+            width = _num(node, "width")
+            left = line.difference(own).difference(cover.get(round(width, 6), Point()))
             # What is left of it may be in the copper of the rest, beside another's end.
-            if left.is_empty or (
-                left.length < width and lines.buffer(width / 2).union(own).covers(left)
-            ):
+            if left.is_empty or (left.length < width and whole.covers(left)):
                 stay.add(id(node))
-                kept.append(line)
+                done.append((line, width))
                 self.report.kept += line.length
             else:
                 self.report.dropped += line.length
-        done: list[LineString] = [*kept]
         for r in (r for r in runs if not r.still):
             points = np.round(r.way, 6)
             for a, b in zip(points, points[1:], strict=False):
-                for p, q in _less(a, b, done):
+                for p, q in _less(a, b, [line for line, w in done if w > r.width - 1e-6]):
                     (x0, y0), (x1, y1) = p.tolist(), q.tolist()
                     new.track((x0, y0), (x1, y1), r.width, r.net, r.layer)
                     self.report.new += math.dist(p, q)
-                    done.append(LineString([p, q]))
+                    done.append((LineString([p, q]), r.width))
         return stay
 
     def _stitches(self, node: Node, at: np.ndarray, runs: list[Run]) -> bool:

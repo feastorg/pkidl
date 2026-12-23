@@ -1,16 +1,21 @@
 """Part E of the topology experiment, the tool: small boards written here, and no KiCad."""
 
 import importlib
+import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from shapely.geometry import LineString
+
+from pkidl import sexpr
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "experiments" / "topology"))
 sys.path.insert(0, str(Path(__file__).parent))
-change, copper, given, readable, topology, write = (
+change, copper, given, judge, letters, readable, topology, write = (
     importlib.import_module(n)
-    for n in ("change", "copper", "given", "readable", "topology", "write")
+    for n in ("change", "copper", "given", "judge", "letters", "readable", "topology", "write")
 )
 small = importlib.import_module("test_topology_read")
 maker = importlib.import_module("test_topology_make")
@@ -22,8 +27,8 @@ CHIP = """(footprint "TWO" (layer "F.Cu")
   (pad "2" smd rect (at 1 0) (size 0.8 1) (layers "F.Cu")))"""
 
 
-def there(tmp_path: Path, things: dict[str, str]) -> Path:
-    (tmp_path / "TWO.kicad_mod").write_text(CHIP)
+def there(tmp_path: Path, things: dict[str, str], chip: str = CHIP) -> Path:
+    (tmp_path / "TWO.kicad_mod").write_text(chip)
     return maker.drawn(tmp_path, "old", things)
 
 
@@ -39,13 +44,15 @@ def put(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(write, "OUT", tmp_path)
     monkeypatch.setattr(importlib.import_module("plan"), "OUT", tmp_path)
 
-    def run(things: dict[str, str], text: str) -> tuple:
-        board = there(tmp_path, things)
+    def run(things: dict[str, str], text: str, chip: str = CHIP, poured: bool = False) -> tuple:
+        board = there(tmp_path, things, chip)
         (tmp_path / "a.change").write_text(text)
         new = tmp_path / "new" / "new.kicad_pcb"
         code = write.main(["put", str(board), str(tmp_path / "a.change"), "-o", str(new),
                            "--footprints", str(tmp_path)])  # fmt: skip
-        return code, capsys.readouterr().out, copper.load(new) if new.is_file() else None
+        out = capsys.readouterr().out
+        # A board with a pour is not to be read until KiCad has filled it.
+        return code, out, copper.load(new) if new.is_file() and not poured else None
 
     return run
 
@@ -247,3 +254,191 @@ def test_the_gaps_about_a_part_are_told(tmp_path):
     assert "X1.1 to X2.1: 4.00 mm, up; through it, from X1.1: B (B1.1 to B2.1); room for" in said
     with pytest.raises(ValueError, match="nothing called X7"):
         write.around(board, "X7", 6.0)
+
+
+# What a real revision needs
+
+
+def widths(new, net: str) -> dict[float, float]:
+    """How many millimetres of the tracks of *net* are how wide."""
+    out: dict[float, float] = {}
+    for s in new.strands:
+        if s.net == net:
+            wide = s.width / copper.NM
+            out[wide] = out.get(wide, 0) + LineString(s.way).length / copper.NM
+    return out
+
+
+LINE = {"a": small.track("A", (5, 10), (17, 10), (18, 13), (30, 13), (35, 10))}
+
+
+def test_a_track_that_is_there_is_made_wider_where_it_is(put):
+    code, out, new = put(OPEN | LINE, "A: K1.1 to K2.1, 0.8 mm")
+    assert code == 0 and new is not None, out
+    assert [*widths(new, "A")] == [0.8]
+    assert "said: A: K1.1 to K2.1, front, 0.8 mm, past X1.1 on its left" in out
+
+
+def test_a_wide_track_is_narrower_at_a_fine_pin_and_that_is_told(put):
+    pin = small.part("K2", 34, 8.9, ("1", 0, "A")).replace("(size 1 1)", "(size 2 0.4)")
+    fine = OPEN | {"F1": small.part("F1", 34, 10.2, ("8", 0, "X")),
+                   "F2": small.part("F2", 34, 7.6, ("9", 0, "B")), "K2": pin}  # fmt: skip
+    code, out, new = put(fine, "A: K1.1 to K2.1, front, 1.2 mm")
+    assert code == 0 and new is not None, out
+    wide = widths(new, "A")
+    assert max(wide) == 1.2 and min(wide) < 1.2
+    assert wide[1.2] > 5 * sum(far for w, far in wide.items() if w < 1.2)
+    assert "GIVEN UP: line 1: A: K1.1 to K2.1, front, 1.2 mm: it is only" in out
+    code, out, new = put(fine, "A: K1.1 to K2.1, front, must 1.2 mm")
+    assert code == 1 and new is None, out
+
+
+def test_a_current_has_the_width_that_it_needs_and_what_was_made_is_measured(put):
+    code, out, new = put(OPEN | LINE, "flow K1, K2: 2 A")
+    assert code == 0 and new is not None, out
+    (wide,) = widths(new, "A")
+    assert wide == 0.51  # pkidl's own rule: 2 A, 20 degrees, 35 micrometres
+    assert "so: flow K1, K2: 2 A: from K1.1 to K2.1 0.51 mm at the narrowest" in out
+
+
+def test_a_part_goes_and_what_it_joined_is_joined_without_it(put):
+    code, out, new = put(OPEN | {
+        "M1": small.part("M1", 20, 14, ("1", 0, "A")),
+        "a": small.track("A", (5, 10), (20, 14)), "b": small.track("A", (20, 14), (35, 10)),
+    }, "remove M1")  # fmt: skip
+    assert code == 0 and new is not None, out
+    assert "M1" not in new.poses
+    (s,) = (s for s in new.strands if s.net == "A")
+    assert {j[1] for j in s.ends} == {"K1.1", "K2.1"}
+
+
+def test_a_part_is_exchanged_for_one_with_other_pads_where_it_was(put):
+    code, out, new = put(OPEN | {
+        "M1": small.part("M1", 20, 14, ("7", 0, "A")), "a": small.track("A", (5, 10), (20, 14)),
+        "b": small.track("A", (20, 14), (35, 10)),
+    }, "exchange M1, 1k, x:TWO: 1 A, 2 B")  # fmt: skip
+    assert code == 0 and new is not None, out
+    at = [new.corners[f"M1.{n}"].at for n in "12"]
+    assert abs((at[0][0] + at[1][0]) / 2 - 20e6) < 1.5e6
+    assert abs((at[0][1] + at[1][1]) / 2 - 14e6) < 1.5e6
+    ends = {j[1] for s in new.strands if s.net == "A" for j in s.ends if j[0] == "pad"}
+    assert ends == {"K1.1", "K2.1", "M1.1"}
+
+
+def test_a_part_that_is_there_moves_as_it_is_said(put):
+    code, out, new = put(OPEN | LINE, "place X1: must moved 2 mm left 1.5 mm down")
+    assert code == 0 and new is not None, out
+    assert new.poses["X1"][:2] == (18_000_000, 11_500_000)
+    assert "chosen" not in out.split("Strands:")[0]
+
+
+def test_an_edge_moves_with_what_is_fixed_to_it(put):
+    code, out, new = put(OPEN | LINE, "edge right: moved 3 mm left, with K2")
+    assert code == 0 and new is not None, out
+    assert new.edges.bounds[2] == 37e6 and new.poses["K2"][0] == 32e6
+    assert new.poses["K1"][0] == 5e6
+
+
+def test_the_tracks_of_a_net_are_laid_anew(put):
+    round_ = {"a": small.track("A", (5, 10), (5, 18), (35, 18), (35, 10))}
+    code, out, new = put(OPEN | round_, "take out A")
+    assert code == 0 and new is not None, out
+    assert sum(widths(new, "A").values()) < 32
+
+
+def test_a_pour_is_asked_for_and_told_of(put):
+    code, out, new = put(OPEN | {"M1": small.part("M1", 20, 17, ("1", 0, "A"))},
+                         "pour A, front: K1.1 M1.1 K2.1", poured=True)  # fmt: skip
+    assert code == 0, out
+    assert "so: the pour of A on the front joins K1.1 M1.1 K2.1" in out
+    assert "is in parts" not in out
+
+
+def test_a_pad_is_on_no_side_of_a_part_that_stands_the_other_way(put):
+    """Both pads are as far to the right where the part is upright."""
+    code, out, new = put(OPEN | LINE, """
+part R9, 1k, x:TWO: 1 A, 2 X
+place R9: must near X1.1 within 6 mm, must turned 90, R9.1 facing right, R9.1 facing down
+""")  # fmt: skip
+    assert code == 0 and new is not None, out
+    assert "GIVEN UP: R9.1 facing right" in out
+    assert "GIVEN UP: R9.1 facing down" in out or "said, and so: R9.1 facing down" in out
+
+
+def test_a_long_way_is_told_of_with_what_stands_in_the_way(put):
+    wall = OPEN | {
+        "B1": small.part("B1", 28, 1.3, ("1", 0, "B")),
+        "B2": small.part("B2", 28, 16, ("1", 0, "B")),
+        "b": small.track("B", (28, 1.3), (28, 16)),
+        "K1": small.part("K1", 24, 3, ("1", 0, "A")),
+        "K2": small.part("K2", 32, 3, ("1", 0, "A")),
+    }
+    code, out, _ = put(wall, "A: K1.1 to K2.1, front")
+    assert code == 0, out
+    assert "LONG, said: A: K1.1 to K2.1 is " in out and "if B on the front left it a way" in out
+
+
+def test_a_text_that_is_set_by_its_end_takes_its_room_to_one_side():
+    text = sexpr.parse('(gr_text "TX" (at 10 10 90) (layer "F.SilkS") '
+                       "(effects (font (size 1 1)) (justify right)))")  # fmt: skip
+    side, (x0, y0, x1, y1) = letters._box(text)
+    assert side == "F" and x0 < 10 < x1
+    assert abs(y0 - 10) < 0.2 and y1 > 11.9
+
+
+def test_which_must_it_is_that_leaves_no_place_is_named(put):
+    code, out, _ = put(OPEN, """
+part R9, 1k, x:TWO: 1 A, 2 X
+place R9: must left of K1, must near K2.1 within 2 mm, must below X2
+""")  # fmt: skip
+    assert code == 1
+    assert "Without 'must left of K1' there is one" in out
+    assert "Without 'must below X2'" not in out
+
+
+def test_the_same_change_gives_the_same_board_in_any_process(tmp_path):
+    """Sets are in another order in each, and which worker has what is chance."""
+    board = there(tmp_path, OPEN | LINE)
+    (tmp_path / "a.change").write_text("""
+part R9, 1k, x:TWO: 1 A, 2 A2
+pad K2.1: A2
+place R9: near K2.1 within 6 mm
+A: K1.1 to R9.1, 0.5 mm
+""")
+    made = []
+    for seed in "123":
+        new = tmp_path / seed / "new.kicad_pcb"
+        subprocess.run([sys.executable, str(write.__file__), "put", board, tmp_path / "a.change",
+                        "--footprints", tmp_path, "-o", new], check=True, capture_output=True,
+                       env={**os.environ, "PYTHONHASHSEED": seed})  # fmt: skip
+        made.append(new.read_bytes())
+    assert made[0] == made[1] == made[2]
+
+
+# Lettering
+
+
+def test_lettering_is_on_nothing_that_is_new_and_goes_where_it_is_said(put, tmp_path):
+    named = CHIP.replace(
+        '(at 0 0) (layer "F.SilkS")',
+        '(at 0 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15)))',
+    )
+    text = (
+        '(gr_text "HOT" (at 28 10) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))'
+    )
+    code, out, _ = put(OPEN | {"t": text}, """
+part R9, 1k, x:TWO: 1 A, 2 Y
+part R8, 1k, x:TWO: 1 Y, 2 B
+place R9: must near K2.1 within 9 mm, must left of K2, must between X1 and K2
+label R9: below R9
+""", chip=named)  # fmt: skip
+    assert code == 0, out
+    nodes = judge.read(tmp_path / "new" / "new.kicad_pcb")
+    parts = {
+        str(letters._property(fp, "Reference")): fp for fp in judge.find_all(nodes, "footprint")
+    }
+    _, name = letters._box(parts["R9"])
+    assert name[1] > letters.silk._body(parts["R9"])[3]
+    pads = [b for fp in parts.values() for _, b in letters.silk._pad_boxes(fp)]
+    for thing in (parts["R9"], parts["R8"], *judge.find_all(nodes, "gr_text")):
+        assert not any(letters.silk._overlap(letters._box(thing)[1], b) for b in pads)

@@ -6,27 +6,17 @@ under `build/topology/`, which git ignores.
 
 - `judge.py` compares an old and a new board and says pass or fail.
 - `limits.toml` holds the limits. Those on parts and pours are from the rules below.
-- `controls.py` writes the boards that are judged here.
-- `fewest.py` finds the fewest other parts that have to move.
-- `record.py` draws hand-made pours again from a record of what they join.
 - `tests/test_topology_judge.py` tries the judge on a small board, with no KiCad.
+
+The controls themselves, the count of parts that have to move and the record of hand-made pours were
+made by `controls.py`, `fewest.py` and `record.py`, and the way back in part D by `back.py`. They have done
+their work, and are in the history at `7566074`. So is what of part B worked out the share of the track.
 
 ## Commands
 
 The start boards are `build/start/<name>-revised/before.kicad_pcb`, from `bench.py build`, with
-their inputs and KiCad's report on the bare footprints, `own-drc.json`, beside them.
-
-```sh
-uv run python experiments/topology/controls.py slide    # slid-1.4mm, -2.5mm, -4mm, refilled
-uv run python experiments/topology/controls.py pours    # poured, poured-moved, bare, bare-moved
-uv run python experiments/topology/controls.py broken   # broken-track, -pour, -slit, -part, -ground
-uv run python experiments/topology/controls.py check    # what of the source the moved parts break
-uv run python experiments/topology/fewest.py solar-charger 1.4
-uv run python experiments/topology/record.py            # record/<name>-none, -pads, -solid, -spokes, -novias
-```
-
-Then, for each board `B` written (`solar-charger/slid-1.4mm`, say), KiCad fills, saves and checks it, and
-the judge is run:
+their inputs and KiCad's report on the bare footprints, `own-drc.json`, beside them. For a board `B`,
+KiCad fills, saves and checks it, and the judge is run:
 
 ```sh
 kicad-cli pcb drc --refill-zones --save-board --severity-all --format json \
@@ -251,7 +241,7 @@ uv run python experiments/topology/check.py build/topology/plans/solar-charger
 ```
 
 `moves.toml` has the moves. `--by MM` tries another distance, `--parts N` another limit, `--say` tells of each
-placement tried, and `--most` finds how far a move can go. `move.py` exits with 0 for an answer, and with 1 for none,
+placement tried. `move.py` exits with 0 for an answer, and with 1 for none,
 and then says what stands in the way. For an answer it writes, under `build/topology/plans/`:
 
 - `plan.json`: where each part goes and why it has to, what is given up, what is sent another way and for which gap;
@@ -440,8 +430,6 @@ failed condition 3 on both, for the pieces of ground, and 5 on `solar-charger`, 
 ```sh
 uv run python experiments/topology/repair.py OLD.kicad_pcb build/topology/plans/NAME -o NEW.kicad_pcb
 uv run python experiments/topology/against.py build/topology/plans/NAME NEW.kicad_pcb   # the plan's topology?
-uv run python experiments/topology/controls.py planned                                 # control 2 on part B's places
-uv run python experiments/topology/back.py NAME NEW.kicad_pcb INPUTS                   # a plan for the way back
 ```
 
 `repair.py` takes the old board, filled, with its rules beside it, and the folder that `move.py` wrote. KiCad then fills
@@ -622,61 +610,94 @@ noticed.
 | `readable.py` | The lines, both ways. In which order two strands go over a side follows from where they part |
 | `change.py` | Reads a change, and holds every name to the board. It goes on after what is wrong |
 | `lead.py` | The shortest way that passes what is said, in order; and what stands in the way if there is none |
-| `putin.py` | The old board with the new parts beside it, the places, and the strands of one placement |
+| `putin.py` | The old board with what is new beside it, the places, and the strands of one placement |
 | `write.py`, `picture.py` | The commands, and a drawing with the names on it |
+| `tell.py` | What is told, measured on the board that was made |
+| `letters.py` | Names and texts, by the rule of `src/pkidl/silk.py` |
 
-- **A new part is one that part B has to move**, from beside the board. So its places, the shifting of parts and vias, and the
-  test for room are part B's, and the copper is part D's.
-- **To pass a thing is to go over a line from it to another that it sees.** A thing said to be on one hand is never passed on the other. What
-  is written is laid first, goes over nothing and is never sent another way. The rest is part B's to choose.
-- **Places are tried by** relations given up, parts that have to make way (at most five), and track.
-- **What makes way** is only what is small and is not held to an edge.
+- **A new part is one that part B has to move**, from beside the board, and one that is there is moved from where it is. An
+  edge that moves is a move of part B, with others for what is in its way. So places, the shifting of parts and vias, and
+  the test for room are part B's, and the copper is part D's.
+- **To pass a thing is to go over a line from it to another that it sees.** A thing said to be on one hand is never passed on the other.
+  What is written is laid first, goes over nothing and is never sent another way.
+- **Then all that is chosen is laid, and what has a long way is laid again before the rest**, if all of it is the better for
+  that. Long is more than half as much again as it would be without the others, and 3 mm. A via counts as 3 mm. What is
+  still long is told, with what stands in its way.
+- **A strand has one width, and a track may be of several.** Where its width changes there is a point, a *neck*, as there is
+  where tracks branch. A wide strand is narrower at a pin whose neighbours leave it no room, and pulling makes that
+  piece short. If it fits nowhere the pads get a pour, and else it is as wide as goes.
+- **Places are tried by** relations given up, parts that have to make way (at most five, none with pins through the board), and track.
+- **Work is counted and not timed**: ways looked for, and points moved. At the same count every machine stops.
+- **What was made is what is told.** Widths are read from the segments, currents by `neck.py`, places from the parts, and
+  what the pours join from `pkidl.fill`. A wish that is not so is `GIVEN UP`. If a `must` is not, or something is wrong,
+  there is no board, but only `NEW-wrong.kicad_pcb` to look at.
+
+## The faults that writing showed, and what became of them, 2026-12-23
+
+**The differing board.** `make.py` gave two boards for `usb-parallel`, by Python's hash seed: 2 of 8 seeds gave the other.
+`hold.py` joined the shapes of a pour's pads in the order of a set of names, and shapely's union begins its
+corners elsewhere for another order. It goes by name now.
+
+Parts C and D and ten changes were then made many times over, in processes with other hash seeds, beside a full
+machine, and with the matrix library told that it was another processor. Every file came out the same, byte for byte:
+
+| | Times each |
+|---|---|
+| Part C, both boards, at 45 degrees and any angle | 4 |
+| Part B's plans, both boards | 2 |
+| Part D, both boards | 4 |
+| The changes below, and the three of `written/` | 2 |
+
+**Parts A to D again.** `cases.py` is right on both sets. C passes on both boards both ways, and D on both, with the figures
+that they had, 0.174 and 0.164 of the track.
+
+**The three changes of `written/`** give boards that pass, 0.100, 0.118 and 0.123 of the track, and each has the
+topology of its plan, B's too. `C6.1 facing right` is told as `GIVEN UP` where the part stands upright. `check` refuses
+what `put` took minutes to: C's second, fourth, fifth and sixth in 1 to 27 s, with how near a via could be, and A's sixth
+in 10 s, with the two of its `must` that leave no place. A `put` takes from half a minute to two, on a machine with nothing else to do.
 
 ## What it did
 
 KiCad 10.0.8. The changes are in `added/`. I wrote them, and I knew the program, so they say nothing of how hard it is.
+Condition 6 has no limits for them, but for the parts that move.
 
-| | `solar-charger` | `motor-driver` | `made.py` |
-|---|---|---|---|
-| Put in | A capacitor, and a test pad whose track passes between a connector's pin and the edge | A resistor into a line, by way of the back | A chip of six pins into two lines, and its capacitor |
-| 1. Errors beyond the footprints', unconnected | 0, 0 | 0, 0 | 0, 0 |
-| 2. Necks | 8 of 8 | 5 of 5 | none stated |
-| 3. The topology of the plan | yes | yes | yes |
-| 5. Most bare track added, mm | 0.00 | **1.32**, 1.16 | not judged |
-| 6. Other parts moved | 0 | 0 | 0 |
-| Track that differs | 0.025 | 0.034 | not judged |
-| Time in all | 42 s | 82 s | 6 s |
+| `added/` | What it asks | Time | 1, 2, 5 | Track |
+|---|---|---|---|---|
+| `motor-driver-wide` | 3 A from the coil by the jumper to the header: 1.03 mm, where there was 0.2 | 41 s | pass | 0.039 |
+| `motor-driver-tidy` | A light and its resistor go, a button moves 2 mm, a light turns round, `/SDA` is laid anew | 51 s | pass | 0.082 |
+| `solar-charger-exchange` | A light with its pads numbered the other way, and a flat capacitor in the input's pour in place of a tall one | 54 s | pass | 0.027 |
+| `solar-charger-edge` | The right edge in by 3 mm, with the connector on it | 32 s | pass | 0.011 |
+| `made-pour` | A pour for the 3.3 V with a new capacitor on it, and lines of 0.5 and 0.8 mm | 2 s | 1 passes; the rest not judged | |
+| `solar-charger` | A capacitor and a test pad | 42 s | pass | 0.025 |
+| `motor-driver` | A resistor into a line, by way of the back | 47 s | **5 fails**, `+3V3` by 1.44 mm | 0.017 |
 
-- **`motor-driver` fails condition 5** by the limit of the others, 1 mm: the new line on the back and `/USART_RX` cross more tracks than
-  before. 1.16 is of `/TX_OUT`, a net that the old board did not have, and the judge compares nets by name.
-- **A fourth, crowded, came to nothing**: a second capacitor at `IC1` of `motor-driver`, for which `C1` has to make way. Places
-  were found, and the copper jammed. It is told as wrong, after some minutes. Parts that make way are shown to work on a small board of the tests only.
+No part had to make way in any, and KiCad finds nothing in the lettering that the old board had not.
+
+**`usb-serial-card`, which is crowded and has no source beside it.** A capacitor put in by `U1` takes about a minute, and the top edge moved by 0.9 mm with
+its three lights nine to ten minutes, most of it copper. KiCad finds no error in either. Part D failed the second before. `R5` goes 14 mm in it,
+and four tracks are told as `LONG`. **Part C still fails there:** 20 places are too near in what growing makes, by 0.3 mm at the worst.
+Growing three times slower gave 34.
 
 ## The judge on a board with new parts
 
 It can judge one as it is: a new part is told and not counted, and new track counts as track that differs. `--own` takes KiCad's
-report on the bare footprints with those of the new parts among them. Two things I would change, and have not:
-
-- a net that is new, or was parted by a new part, should have the bare track of the net that it came from to compare with;
-- it does not ask whether the new parts and pads are on the board as the circuit has them. `NEW-circuit.json` could be held to that.
+report on the bare footprints with those of the new parts among them. A part that is taken out on purpose fails condition 6. A
+net that is new, or was parted by a new part, should have the bare track of the net that it came from to compare with.
 
 ## What the form cannot say
 
 - Which side of another track a track keeps to. Nothing may cross, so the pads settle that, but not for a track that ends on another.
-- A name for a new via, and so nothing can be said to pass one.
-- That a part that is there goes elsewhere, or a part is taken out; a part on the back; a pour, a width that changes along the way,
-  a pair, or how much current a new track carries.
-- The place of the lettering. A new part's name may lie over other lettering, and does in all three.
+- A name for a new via, and so nothing can be said to pass one. A connection of which nothing is said gets two vias at the most.
+- A part on the back, a pair, a way that returns beside a signal, or a zone with nothing in it.
+- An outline of another shape: an edge moves as a whole, with half of the board's outline.
+- How a pour's outline runs, or how it joins its pads.
 
 ## What is weak
 
 - **A passed thing has to be next to the track.** If another is between, the line is refused, and the writer has to find out which.
-- **A new pad on a net with a pour of its own**, as the supply of `solar-charger`, is joined by a track and not by the pour.
-- **A line that lays an old track anew keeps none of its old sides.** What matters of them has to be said again.
-- **Only the first way that is in the way is named**, and where there are several placements, that of the best one.
-- **Time.** Ways by vias are looked for by trying places. In a crowded spot the copper takes minutes, past the one minute of condition 4.
-- **`make.py` is not always the same to the last digit**: `usb-parallel`, made twice with one program, had 18 of 251 pieces of copper in other
-  places, the first by 0.0001 mm. The version before this part does it too.
-
-Parts C and D were run again on both boards after the changes to their files. All of `cases.py` is right on both sets. The copper of
-part D is the same, piece for piece.
+- **A line that lays an old track anew keeps none of its old sides**, unless it has only a width.
+- **If the change takes away what the board's own source speaks of, none of that source is held to.** It is told.
+- **What makes way goes to the first place that does**, which may be far.
+- **The widest that fits is looked for in four steps** and not found exactly.
+- **Two parts moved by one change** are tried in a few places each, and not together as well as they could be.
+- **Whether copper fits is known only once it is made.** `check` has the paper alone.

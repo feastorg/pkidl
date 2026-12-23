@@ -31,15 +31,27 @@ MOVES: dict[str, dict] = tomllib.loads((HERE / "moves.toml").read_text())
 
 
 @dataclass(frozen=True)
+class Shift:
+    """Which parts and holes go how far, in nanometres, and which corners of the outline go with
+    them: those in *box*, in millimetres."""
+
+    by: XY
+    about: tuple[str, ...] = ()
+    box: tuple[float, float, float, float] = (-1, -1, -1, -1)
+
+    def has(self, at: XY) -> bool:
+        x0, y0, x1, y1 = self.box
+        return x0 * NM <= at[0] <= x1 * NM and y0 * NM <= at[1] <= y1 * NM
+
+
+@dataclass(frozen=True)
 class Move:
-    """Which parts go how far, and which corners of the outline go with them: those in *box*."""
+    """What is asked of an old board: the *shifts* of what is fixed on it."""
 
     name: str
     start: Path
-    by: XY  # nanometres
-    about: tuple[str, ...]  # the parts and holes that the move is about
-    box: tuple[float, float, float, float]
-    limit: int | None  # the most other parts that may move; None for the least and one
+    shifts: tuple[Shift, ...] = ()
+    limit: int | None = None  # the most other parts that may move; None for the least and one
     ground: str = "GND"
 
     @classmethod
@@ -48,21 +60,47 @@ class Move:
         far = said["by"] if far is None else far
         limits = LIMITS.get(said.get("limits", ""), {})
         x, y = said["toward"]
-        return cls(name, ROOT / said["start"], (round(far * x * NM), round(far * y * NM)),
-                   tuple(said.get("about") or limits["about"]), tuple(said["edge"]),
-                   limits.get("parts"), limits.get("ground", "GND"))  # fmt: skip
+        one = Shift((round(far * x * NM), round(far * y * NM)),
+                    tuple(said.get("about") or limits["about"]), tuple(said["edge"]))  # fmt: skip
+        return cls(name, ROOT / said["start"], (one,), limits.get("parts"),
+                   limits.get("ground", "GND"))  # fmt: skip
+
+    @property
+    def about(self) -> frozenset[str]:
+        return frozenset(r for s in self.shifts for r in s.about)
+
+    @property
+    def by(self) -> XY:
+        """How far all of it goes together: that of the move, where there is one shift."""
+        return sum(s.by[0] for s in self.shifts), sum(s.by[1] for s in self.shifts)
 
     def moved(self, at: XY) -> XY:
-        x0, y0, x1, y1 = self.box
-        inside = x0 * NM <= at[0] <= x1 * NM and y0 * NM <= at[1] <= y1 * NM
-        return (at[0] + self.by[0], at[1] + self.by[1]) if inside else at
+        """Where what is fixed to the outline at the place *at* is then."""
+        some = [s.by for s in self.shifts if s.has(at)]
+        return at[0] + sum(x for x, _ in some), at[1] + sum(y for _, y in some)
+
+    def to(self, ref: str, at: XY, hole: bool = False) -> XY:
+        """Where *ref*, which was *at* a place, is then: a hole goes only with the outline."""
+        some = [s.by for s in self.shifts if ref in s.about and (not hole or s.has(at))]
+        return at[0] + sum(x for x, _ in some), at[1] + sum(y for _, y in some)
+
+    def said(self) -> dict:
+        return {"name": self.name, "shifts": [
+            {"by_nm": [*s.by], "about": [*s.about], "edge": [*s.box]} for s in self.shifts]
+            }  # fmt: skip
+
+    @classmethod
+    def read(cls, said: dict, start: Path) -> Move:
+        return cls(said["name"], start, tuple(
+            Shift(tuple(s["by_nm"]), tuple(s["about"]), tuple(s["edge"]))
+            for s in said["shifts"]))  # fmt: skip
 
 
 def keeper(move: Move) -> _Keeper:
     """pkidl's own checks of a placement, with the outline, the holes and the parts of the
     *move* gone, and every other part where it was."""
     with TemporaryDirectory() as tmp:
-        board = _source(move, Path(tmp) / "inputs")
+        board = source(move, Path(tmp) / "inputs")
         assert board.layout is not None
         was = layout.read(board.layout)
     k = _Keeper(was, board.circuit, board.library, board.extent, canonical(board.statements()),
@@ -71,30 +109,35 @@ def keeper(move: Move) -> _Keeper:
     for ref in move.about:
         if ref in k.poses and ref not in k.held:
             p = k.poses[ref]
-            k.poses[ref] = replace(p, x=Length(p.x.nm + move.by[0]), y=Length(p.y.nm + move.by[1]))
+            x, y = move.to(ref, (p.x.nm, p.y.nm))
+            k.poses[ref] = replace(p, x=Length(x), y=Length(y))
     return k
 
 
-def _source(move: Move, there: Path) -> Board:
+def source(move: Move, there: Path) -> Board:
     """The board of the source, with the outline and the holes of the *move* gone."""
     shutil.copytree(move.start / "inputs", there)
-    dx, dy = (v / NM for v in move.by)
 
     def at(p: list[float]) -> XY:
         return round(p[0] * NM), round(p[1] * NM)
 
-    def gone(p: list[float]) -> list[float]:
-        return [round(p[0] + dx, 6), round(p[1] + dy, 6), *p[2:]]
+    def gone(p: list[float], to: XY) -> list[float]:
+        return [round(to[0] / NM, 6), round(to[1] / NM, 6), *p[2:]]
 
     mech = json.loads((there / "mechanical.json").read_text())
     for item in mech["outline"]:
         for end in item.keys() - {"type"}:
             if move.moved(at(item[end])) != at(item[end]):
-                item[end] = gone(item[end])
+                item[end] = gone(item[end], move.moved(at(item[end])))
     for hole in mech["holes"]:
-        if hole["ref"] in move.about and move.moved(at(hole["at"])) != at(hole["at"]):
-            hole["at"], hole["drills"] = gone(hole["at"]), [gone(d) for d in hole["drills"]]
+        was = at(hole["at"])
+        if (to := move.to(hole["ref"], was, hole=True)) != was:
+            hole["drills"] = [gone(d, (x + to[0] - was[0], y + to[1] - was[1]))
+                              for d in hole["drills"] for x, y in [at(d)]]  # fmt: skip
+            hole["at"] = gone(hole["at"], to)
     (there / "mechanical.json").write_text(json.dumps(mech))
+    if not (there / "board.py").is_file():
+        return Board.from_inputs(there)
     return runpy.run_path(str(there / "board.py"))["board"]
 
 
@@ -177,9 +220,8 @@ class Paper:
                 elif s.kind == "pad" and s.shape is not None:
                     x, y, angle, _ = self.copper.poses[s.part]
                     if s.part not in poses:  # a hole of the board's own
-                        gone = s.part in move.about and move.moved((x, y)) != (x, y)
-                        dx, dy = move.by if gone else (0, 0)
-                        p = Pose(Length(x + dx), Length(y + dy), int(angle), False)
+                        to = move.to(s.part, (x, y), hole=True)
+                        p = Pose(Length(to[0]), Length(to[1]), int(angle), False)
                     else:
                         p = poses[s.part]
                     by = (p.rot - angle) % 360

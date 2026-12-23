@@ -9,7 +9,7 @@ never passed on the other.
 from __future__ import annotations
 
 import math
-from collections.abc import Container, Iterable
+from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Any
@@ -135,7 +135,7 @@ class Goal:
 
 
 def lead(sheet: Sheet, new: Line, start: set[str], goal: Goal, by: list[Pass], sure: bool = True,
-         price: float = math.inf) -> Found | None:  # fmt: skip
+         price: Callable[[int], float] = lambda n: math.inf) -> Found | None:  # fmt: skip
     """The shortest way with room that goes over nothing and passes what is said. If not *sure*
     only the sides that it goes over are asked for room, which is much faster. At a *price* it may
     go over others."""
@@ -143,25 +143,24 @@ def lead(sheet: Sheet, new: Line, start: set[str], goal: Goal, by: list[Pass], s
         follow = Passing(sheet, by, far) if by else None
         banned: set[frozenset] = set()
         for _ in range(TRIES):
-            found = sheet.way(new, start, goal.corners, goal.strands, lambda n: price, banned,
+            found = sheet.way(new, start, goal.corners, goal.strands, price, banned,
                               follow=follow)  # fmt: skip
             if found is None:
                 break
             if not sure and not far:
                 return found
             laid = sheet.with_(new, found, "an end")
-            last = len(laid.lines) - 1
             if follow and far:
-                way = [(round(x), round(y)) for x, y in pulled(laid, last)]
+                way = [(round(x), round(y)) for n in laid.laid for x, y in pulled(laid, n)]
                 if not follow.holds(way):
                     break
             if not sure:
                 return found
             # Its sides have room, and a gap that is none of them may still have too little.
-            full = [LineString(g.ends) for g in laid.gaps(near=(), of={last}) if g.full]
+            full = [LineString(g.ends) for g in laid.gaps(near=(), of=laid.laid) if g.full]
             if not full:
                 return found
-            more = _over(laid, last, full) - banned
+            more = {c for n in laid.laid for c in _over(laid, n, full)} - banned
             if not more:
                 break
             banned |= more
@@ -207,7 +206,7 @@ def why_not(sheet: Sheet, new: Line, start: set[str], goal: Goal, by: list[Pass]
                 for a, b, has, needs, what in full]  # fmt: skip
         said = "; ".join(dict.fromkeys(some))
         out = "there is too little room on its way" + (f": {said}" if said else "")
-        other = lead(sheet, new, start, goal, by, price=CROSS)
+        other = lead(sheet, new, start, goal, by, price=lambda n: CROSS)
         if other and other.cuts:
             out += f". Any way with more room has to cross {crossed(other)}"
         return out
@@ -246,16 +245,16 @@ def _full(sheet: Sheet, new: Line, found: Found) -> list[tuple[str, str, float, 
     """Each side that the way *found* goes over that has too little room, and for what."""
     out = []
     for c, g in found.nodes:
-        row = sheet._row((c, g))
-        if sheet._over(*c, row, new):
-            some = [new if n is None else sheet.lines[n] for n in row]
+        row, here = sheet._row((c, g)), new.at(sheet.point(c, sheet._middle(c, g)))
+        if sheet._over(*c, row, here):
+            some = [here if n is None else sheet.lines[n] for n in row]
             a, b = (sheet.spots[sheet.names[i]] for i in c)
             needs = needed(sheet.copper, a.thing(), b.thing(), some)
             out.append((a.name, b.name, sheet._room(*c), needs, ", ".join(x.net for x in some)))
     if not out:  # it is the gap that such a way comes to later
         laid = sheet.with_(new, replace(found, cuts=frozenset()), "an end")
         out = [(g.a.name, g.b.name, g.has, g.needs, ", ".join(g.nets))
-               for g in laid.gaps(near=(), of={len(laid.lines) - 1}) if g.full]  # fmt: skip
+               for g in laid.gaps(near=(), of=laid.laid) if g.full]  # fmt: skip
     return out
 
 

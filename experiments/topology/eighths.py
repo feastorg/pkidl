@@ -131,6 +131,7 @@ def _draw(puller: Puller, run: Run, anyhow: bool = True,
     for room in (lambda: part, lambda: _sleeve(cut, taut, 1), lambda: _sleeve(cut, taut, 0)):
         area = room()
         for near, most in NEAR:
+            puller.scene.spent += 1
             way = _path(taut, area, taken, near, most, under, halo, olds)
             if way is not None and _alike(cut, way, taut):
                 if _cost(way, halo, olds) < was - 1e-3:

@@ -1,7 +1,8 @@
 """What is on a finished board: its corners, vias, pours and strands, in whole nanometres.
 
 A *corner* is a pad, or the pads of one number that touch, or a hole, or a corner of the
-outline. A *strand* is a track from one of its net's pads, vias or branch points to the next.
+outline. A *strand* is a track from one of its net's pads, vias or branch points to the next, or
+to where it gets wider or narrower: so each has one width, and a track may be of several.
 """
 
 from __future__ import annotations
@@ -353,7 +354,7 @@ def _within(shape: BaseGeometry, a: XY, b: XY) -> list[XY]:
 def _strands(net: str, layer: str, tracks: list[tuple[LineString, int]], corners: list[Corner],
              vias: list[tuple[int, Via]]) -> list[Strand]:  # fmt: skip
     """The tracks of *net* on *layer* as strands, cut at each pad and via of the net they
-    touch and at each point where they branch."""
+    touch, at each point where they branch and at each where their width changes."""
     owned: list[tuple[Joint, BaseGeometry, XY]] = [
         (("pad", c.name), c.shapes[layer], c.at) for c in corners]  # fmt: skip
     pads = unary_union([s for _, s, _ in owned])
@@ -361,7 +362,6 @@ def _strands(net: str, layer: str, tracks: list[tuple[LineString, int]], corners
     owned += [(("via", n), v.shape, v.at) for n, v in vias if not pads.intersects(Point(v.at))]
     lines = unary_union([line for line, _ in tracks])
     ends = {(round(x), round(y)) for t, _ in tracks for x, y in (t.coords[0], t.coords[-1])}
-    widths = sorted(tracks, key=lambda t: -t[1])
     # An end that only its own round cap joins to a pad, a via or a track is led there.
     leads: list[LineString] = []
     copper = unary_union([s for _, s, _ in owned])
@@ -392,19 +392,23 @@ def _strands(net: str, layer: str, tracks: list[tuple[LineString, int]], corners
         joints.append((joint(bit.coords[0]), joint(bit.coords[-1])))
         for end in (0, 1):
             arms[joints[n][end]].append((n, end))
-    through = {j for j, a in arms.items() if j[0] == "point" and len(a) == 2}
+    wide = []
+    for bit in bits:
+        middle = bit.interpolate(0.5, normalized=True)
+        wide.append(max((w for line, w in tracks if line.distance(middle) < 5), default=0))
+    through = {j for j, a in arms.items() if j[0] == "point" and len(a) == 2
+               and len({wide[n] for n, _ in a} - {0}) < 2}  # fmt: skip
     at = {j: (p, shape) for j, shape, p in owned}
     out, used = [], set()
 
     def follow(n: int, end: int) -> Strand:
         """The strand that leaves by the bit *n*, from its end *end*."""
-        first, way, wide = joints[n][end], [], 0
+        first, way, most = joints[n][end], [], 0
         while True:
             used.add(n)
             pts = [(round(x), round(y)) for x, y in bits[n].coords]
             way += pts if end == 0 else pts[::-1]
-            middle = bits[n].interpolate(0.5, normalized=True)
-            wide = max(wide, *(w for line, w in widths if line.distance(middle) < 5), 0)
+            most = max(most, wide[n])
             last = joints[n][1 - end]
             if last not in through:
                 break
@@ -416,7 +420,7 @@ def _strands(net: str, layer: str, tracks: list[tuple[LineString, int]], corners
         if last in at:
             way += _within(at[last][1], at[last][0], way[-1])[::-1]
         way = [p for i, p in enumerate(way) if i == 0 or p != way[i - 1]]
-        return Strand(net, layer, (first, last), tuple(way), wide)
+        return Strand(net, layer, (first, last), tuple(way), most)
 
     for j in sorted(arms, key=str):
         if j not in through:

@@ -28,6 +28,7 @@ SEEN = 0.3  # millimetres: what is nearer than its room and this is watched
 SPARE = 0.014  # millimetres: more room than is asked for, for what the last step leaves
 GROW, FADE, SETTLE = 160, 280, 1000  # steps: growing, the pull dying away, and at the most
 PATIENCE = 80  # steps: how long octagons are tried for, before circles have to do
+POINTS = 5000  # moved once: as much work as one step of any other kind
 TIGHT = 0.5  # millimetres: how far about a place without room for octagons there are circles
 
 
@@ -61,8 +62,7 @@ class Growth:
         self.off = {layer: APART * n for n, layer in enumerate(scene.copper.layers)}
         rings = [shapely.get_coordinates(p) for p in shapely.get_parts(scene.inside.boundary)]
         self.walls = np.concatenate([np.stack([c[:-1], c[1:]], 1) for c in rings])
-        self.rooms = {s.name: scene.room_for_via(s.net) for s in scene.spots.values()
-                      if s.kind == "via"}  # fmt: skip
+        self.rooms = {s.name: scene.room_of(s) for s in scene.spots.values() if s.kind == "via"}
         self.tied = np.zeros((len(scene.runs) + 1, len(self.names)), bool)
         for n, some in enumerate(scene.tied().values()):
             self.tied[n, [self.names[p] for p in some if p in self.names]] = True
@@ -186,7 +186,7 @@ class Growth:
                 self.round.append(self.x[self.lacking])
                 self._look_again()
             short = self._step(size, pull)
-            self.steps = n
+            self.scene.spent += len(self.x) / POINTS
             if n > GROW + FADE and short < SPARE * (
                 1 / 3 if n < GROW + FADE + 2 * PATIENCE else 0.8
             ):

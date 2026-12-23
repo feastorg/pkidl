@@ -67,9 +67,10 @@ class Spot:
 
     name: str
     net: str
-    kind: str  # via, branch or end, or fixed: it is in its place
+    kind: str  # via, branch (a neck is one), or end, or fixed: it is in its place
     at: dict[str, np.ndarray] = field(default_factory=dict)
     still: bool = False  # it is kept where it is
+    within: BaseGeometry | None = None  # where it has to stay, in millimetres
 
 
 @dataclass
@@ -100,7 +101,8 @@ class Scene:
     runs: list[Run]
     via: tuple[float, float]  # how wide a via is, and its drill
     inside: BaseGeometry  # the board, in millimetres
-    _rooms: dict[str, BaseGeometry] = field(default_factory=dict)
+    spent: float = 0.0  # work done on it, in steps that take about as long on one machine
+    _rooms: dict[tuple[str, bool], BaseGeometry] = field(default_factory=dict)
 
     @classmethod
     def of(cls, copper: Copper, topology: Topology, via: tuple[float, float]) -> Scene:
@@ -129,10 +131,12 @@ class Scene:
         assert self.copper.rules is not None
         return self.copper.rules.clearance(net) / NM
 
-    def room_for_via(self, net: str) -> BaseGeometry:
+    def room_for_via(self, net: str, close: bool = False) -> BaseGeometry:
         """Where the middle of a via of *net* may be for the pads and the edge, on every layer. It
-        is not put in a pad of its own net either."""
-        if net not in self._rooms:
+        is not put in a pad of its own net either, and if not *close* it is as far from that as
+        from others."""
+        key = net, close
+        if key not in self._rooms:
             rules = self.copper.rules
             assert rules is not None
             r = self.via[0] / 2 + ROOM
@@ -140,6 +144,8 @@ class Scene:
                 grown(
                     shapely.transform(s, lambda c: c / NM),
                     r
+                    if close and c.net == net
+                    else r
                     + max(
                         self.clearance(net),
                         (rules.hole if c.hole else c.clearance) / NM,
@@ -152,8 +158,14 @@ class Scene:
             ]
             room = self.inside.buffer(-r - rules.edge / NM).difference(shapely.union_all(taken))
             shapely.prepare(room)
-            self._rooms[net] = room
-        return self._rooms[net]
+            self._rooms[key] = room
+        return self._rooms[key]
+
+    def room_of(self, spot: Spot) -> BaseGeometry:
+        """Where the middle of the via *spot* may be: there, and where it is said to stay."""
+        room = self.room_for_via(spot.net, close=spot.within is not None)
+        both = room.intersection(spot.within) if spot.within is not None else room
+        return room if both.is_empty else both
 
 
 def grown(shape: BaseGeometry, by: float, sides: int = 8) -> BaseGeometry:

@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import cmp_to_key
+from itertools import pairwise
 
 import numpy as np
 import shapely
@@ -52,6 +53,25 @@ def crossings(way: np.ndarray, p: np.ndarray, q: np.ndarray) -> list[tuple[int, 
     over = ((from_a > 0) != (from_b > 0)) & ((turns(a, b, p) > 0) != (turns(a, b, q) > 0))
     found = [(int(i), Fraction(int(from_a[i, n]), int(from_a[i, n]) - int(from_b[i, n])), int(n))
              for i, n in np.argwhere(over)]  # fmt: skip
+    return sorted(found)
+
+
+def crossed(way: list[XY], line: list[XY]) -> list[tuple[int, Fraction, int]]:
+    """As ``crossings``, of a *way* with each piece of a short *line*: faster for a few points."""
+    found = []
+    for n, ((px, py), (qx, qy)) in enumerate(pairwise(line)):
+        x0, x1 = (px, qx) if px < qx else (qx, px)
+        y0, y1 = (py, qy) if py < qy else (qy, py)
+        for i, ((ax, ay), (bx, by)) in enumerate(pairwise(way)):
+            if (ax < x0 and bx < x0) or (ax > x1 and bx > x1) or (ay < y0 and by < y0) or (
+                ay > y1 and by > y1):  # fmt: skip
+                continue
+            from_a = (qx - px) * (ay - py) - (qy - py) * (ax - px)
+            from_b = (qx - px) * (by - py) - (qy - py) * (bx - px)
+            if (from_a > 0) != (from_b > 0) and (
+                ((bx - ax) * (py - ay) - (by - ay) * (px - ax) > 0)
+                != ((bx - ax) * (qy - ay) - (by - ay) * (qx - ax) > 0)):  # fmt: skip
+                found.append((i, Fraction(from_a, from_a - from_b), n))
     return sorted(found)
 
 

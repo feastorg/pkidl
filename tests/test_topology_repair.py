@@ -48,12 +48,12 @@ def repaired(tmp_path, monkeypatch):
             ) -> tuple[int, Path, Path]:  # fmt: skip
         old = maker.drawn(tmp_path, "before", things)
         dx, dy = (round(v * copper.NM) for v in by)
-        move = paper.Move("small", tmp_path, (dx, dy), (ref,), (-1, -1, -1, -1), None)
+        move = paper.Move("small", tmp_path, (paper.Shift((dx, dy), (ref,)),))
         was = copper.load(old)
         poses = {r: Pose(Length(x + dx * (r == ref)), Length(y + dy * (r == ref)), int(turn), False)
                  for r, (x, y, turn, _) in was.poses.items()}  # fmt: skip
         laid = lay.lay(paper.Paper.of(was), move, poses)
-        said = {"move": {"name": "small", "by_mm": [*by], "about": [ref], "edge": [-1, -1, -1, -1]},
+        said = {"move": move.said(),
                 "parts": {ref: {"at_nm": [poses[ref].x.nm, poses[ref].y.nm], "rot": poses[ref].rot}}
                 }  # fmt: skip
         folder = plan.write("small", said, laid, poses, move)
@@ -106,7 +106,7 @@ def test_what_stands_in_the_way_is_let_go_and_nothing_else(repaired, capsys):
     code, old, new = repaired(THINGS, "X1", (0, 1.9))
     said = capsys.readouterr().out
     assert code == 0, said
-    assert "Let go:\n  B, L1.1 to L2.1 on F.Cu: A, K1.1 to K2.1 on F.Cu needs 0.40 mm" in said
+    assert "to make room, and not lost:\n  B, L1.1 to L2.1 on F.Cu: A, K1.1 to K2.1 on" in said
     was, now = tracks(old), tracks(new)
     assert now["C"] == was["C"]
     assert topology.differences(copper.load(old), copper.load(new))[0] == []
@@ -182,8 +182,8 @@ def test_a_pour_is_drawn_again_only_if_a_pad_of_it_moved(tmp_path):
         "V2": small.part("V2", 32, 8, ("1", 0, "VIN"))}))  # fmt: skip
     scene = SimpleNamespace(topology=SimpleNamespace(rest={}), inside=box(0, 0, 40, 20),
                             clearance=lambda _: 0.2)  # fmt: skip
-    move = paper.Move("small", tmp_path, (0, 0), (), (-1, -1, -1, -1), None)
-    zones, said = redraw.poured(old, new, scene, move)
+    move = paper.Move("small", tmp_path)
+    zones, said = redraw.poured(old, new, scene, move, {})
     assert said == ["VIN on F.Cu"]
     (_, ground), (_, supply) = zones
     assert ground.equals(Polygon(mine))  # whoever drew it

@@ -21,6 +21,7 @@ from taut import Free
 
 ROUNDS = 12
 AROUND = 2.0  # millimetres about a strand that is looked at
+NARROW = 4.0  # what a millimetre of a track costs where it is narrower than the rest of it
 UNDER = 1.5  # what a millimetre on another layer than the fullest costs: it cuts the ground there
 # How far a thing is kept from: a little more than is asked for, SPARE at the most, in steps of STEP
 # down to nothing. That is by the measure for tracks at multiples of 45 degrees, with octagons, if
@@ -204,7 +205,7 @@ class Puller:
         taken = []
         for layer in self.scene.copper.layers:
             taken += self.taken(layer, spot.net, self.scene.via[0] / 2, now, near, None, spot.name)
-        return self.scene.room_for_via(spot.net).intersection(near).difference(
+        return self.scene.room_of(spot).intersection(near).difference(
             shapely.union_all(taken))  # fmt: skip
 
     def settle(self, spot: Spot) -> float:
@@ -217,6 +218,9 @@ class Puller:
         old = next(iter(spot.at.values()))
         to = np.array([r.way[1] if first else r.way[-2] for r, first in arms])
         cost = np.array([1.0 if r.layer == self.main else UNDER for r, _ in arms])
+        wide = [r.width for r, _ in arms]
+        if len(arms) == 2 and wide[0] != wide[1]:  # a neck, which is for a fine pin
+            cost[np.argmin(wide)] *= NARROW
 
         def far(p: np.ndarray) -> float:
             return float((cost * np.hypot(*(to - p).T)).sum())

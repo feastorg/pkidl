@@ -366,15 +366,14 @@ def planned(where: Path) -> tuple[dict, Copper]:
 
 def places(said: dict, old: Copper, new: Copper) -> list[str]:
     """What is not where the plan says, or moved and is not in the plan."""
-    move, out = said["move"], []
-    by = [round(v * NM) for v in move["by_mm"]]
+    move, out = Move.read(said["move"], Path()), []
     for ref, (x, y, turned, face) in old.poses.items():
         px, py, now, on = new.poses[ref]
         want = said["parts"].get(ref)
         if want:
             x, y, turned = *want["at_nm"], want["rot"]
-        elif ref in move["about"] and (px, py) != (x, y):
-            x, y = x + by[0], y + by[1]
+        elif (px, py) != (x, y):
+            x, y = move.to(ref, (x, y))
         if math.dist((x, y), (px, py)) > 1 or (now - turned) % 360 or on != face:
             out.append(f"{ref} is not where the plan has it")
     if len(said["parts"]) > said["limit"]:
@@ -385,7 +384,7 @@ def places(said: dict, old: Copper, new: Copper) -> list[str]:
 def apart(said: dict, start: Path, old: Copper, new: Copper) -> list[str]:
     """Bodies, pads, the edge and holes that are nearer than the source's rules let them be, but
     for two that neither moved nor were further apart before."""
-    k = keeper(Move(said["move"]["name"], start, (0, 0), (), (0, 0, 0, 0), None))
+    k = keeper(Move(said["move"]["name"], start))
     (rule,) = k.rules
     bodies, pads, clear = (v.nm if v is not None else 0 for v in (
         rule.bodies_apart, rule.pads_apart, rule.clearance))  # fmt: skip
@@ -428,7 +427,7 @@ def apart(said: dict, start: Path, old: Copper, new: Copper) -> list[str]:
                                                f"and need {need / NM:g}")  # fmt: skip
         return out
 
-    moved = {*said["parts"], *said["move"]["about"]}
+    moved = {*said["parts"], *Move.read(said["move"], start).about}
     was = near(old)
     return [
         text

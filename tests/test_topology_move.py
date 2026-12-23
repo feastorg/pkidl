@@ -161,7 +161,7 @@ def moved(at: Path, by: tuple[float, float], ref: str = "R1", things: dict | Non
     p = poses[ref]
     poses[ref] = replace(p, x=paper.Length(p.x.nm + round(by[0] * 1e6)),
                          y=paper.Length(p.y.nm + round(by[1] * 1e6)))  # fmt: skip
-    still = paper.Move("none", at, (0, 0), (), (0, 0, 0, 0), None)
+    still = paper.Move("none", at)
     return lay.lay(was, still, poses)
 
 

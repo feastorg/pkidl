@@ -1,9 +1,9 @@
-"""New parts and connections, put into a finished board: where they go, and how all then runs.
+"""A change, put into a finished board: where the parts go, and how all then runs.
 
 ``begin`` writes the old board with the new parts beside it, the pads that change on their new
-nets, and what is taken out gone. ``Adder`` is part B's solver on that: a new part has to move
-from beside the board to where the writer wants it. ``Added`` lays the strands of one placement,
-the written ones first.
+nets, the pours that are asked for, and what is taken out gone. ``Adder`` is part B's solver on
+that: a new part has to move from beside the board to where the writer wants it, as one that is
+there from where it was. ``Added`` lays the strands of one placement, the written ones first.
 """
 
 from __future__ import annotations
@@ -11,43 +11,45 @@ from __future__ import annotations
 import copy
 import json
 import math
-import runpy
 import shutil
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Container, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field, replace
 from itertools import islice, permutations
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import shapely
-from change import ANY, NOTHING, TRACK, Change, Leg, Relation, Way
+from change import ANY, NOTHING, TRACK, Change, Edge, Leg, Pass, Relation, Way
 from copper import NM, XY, Copper, load
-from fewest import clear
 from given import pinned
 from judge import read
 from lay import Laid, Layer
 from lead import Goal, lead, why_not
 from make import via_of
-from move import MOST, Rank, Solver, Try
+from move import MOST, Rank, Solver, Try, clear
 from nets import nets
-from paper import Move, Paper
+from paper import Move, Paper, Shift, source
+from plan import taut
+from redraw import ASKED, outline
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.base import BaseGeometry
-from sketch import Line, Sheet, Spot, spot_of
+from sketch import Line, Sheet, Spot, _necked, spot_of
 from topology import _names
 
 from pkidl import Board, importer
 from pkidl.circuit import natural
-from pkidl.fill import _net
+from pkidl.fill import _layers, _net, _pad_shape, _slit
 from pkidl.footprint import Placement, footprint_path, place
 from pkidl.importer import _property
-from pkidl.intent import canonical
+from pkidl.intent import Rules, canonical
 from pkidl.keep import _Keeper
 from pkidl.layout import Layout, Seat
+from pkidl.measure import filled
 from pkidl.placement import Pose, _moved, _turned
-from pkidl.sexpr import Node, dumps, find, find_all, parse
+from pkidl.sexpr import Node, Sym, dumps, find, find_all, num, parse
 from pkidl.units import Length
 
 OTHERS = 5  # how many parts that are there may move
@@ -55,15 +57,24 @@ GRID = NM // 4  # where a new part is looked a place for
 REACH = 25 * NM  # how far from what it is placed by, or joined to
 PLACES = 6  # how many places of each new part are gone on with
 APART = 0.75 * NM  # which are so far from each other
+HOME = 5.0  # a millimetre off the place that a part is to keep, as so much track
 MAKES_WAY = 4.0  # millimetres: what it costs a place that a part there has to move
 SPARE = 1.5  # millimetres that are left about a new part, if it costs no more track than that
 BROKEN = 10.0  # and that something preferred is given up
 BESIDE = 1 * NM  # a pad so near to a piece of pour will be in it
 VIA_COSTS = 3 * NM  # a via that is chosen is worth so much track
+MOST_VIAS = 60  # and how many altogether for one strand
+WHYS = 4  # how often it is looked for what is in the way of one strand: that takes longest
 VIAS, ENOUGH = 40, 4  # how many places of a via are tried, and how many that do are compared
 VIA_REACH = 3 * NM  # how far from what a via is by it may be
 
+SCALES = 1.0, 0.75, 0.5, 0.35  # how much of the width that is asked for a strand may do with
+LONG = 1.5  # times as long as it could be, and
+MORE = 3 * NM  # so much more, a strand is told of, and others are asked to give way to it
+ORDERS = 3  # how many more orders of laying the strands are tried, to have none so long
+
 Names = dict[str, tuple[str, XY]]  # what the writer calls each via and point: its net and place
+Olds = dict[str, tuple[XY, float]]  # the middle of the pads of a part that is there, and its turn
 
 
 # The board to begin with
@@ -101,6 +112,9 @@ def begin(old: Path, change: Change, library: dict[str, Node], to: Path) -> None
     new_nets = {pad: net for pad, (net, _) in change.pads.items()}
     renamed, cut = _parted(c, new_nets, change.gone)
     nodes = _recut(board, c, renamed, cut)
+    out = change.removed.keys() | {r for r, p in change.parts.items() if p.instead}
+    nodes = [n for n in nodes if not (isinstance(n, list) and n[0] == "footprint"
+                                      and _property(n, "Reference") in out)]  # fmt: skip
     for fp in find_all(nodes, "footprint"):
         ref = _property(fp, "Reference")
         for pad in find_all(fp, "pad"):
@@ -112,12 +126,69 @@ def begin(old: Path, change: Change, library: dict[str, Node], to: Path) -> None
         on = {k: net for k, net in p.pads.items() if net != NOTHING}
         spot = Placement(p.footprint, p.ref, p.value, right, top + 15 * n, 0.0, False, nets=on)
         nodes.append(place(library[p.footprint], spot))
+    if change.areas:
+        nodes = _repoured(nodes, c, change)
     shutil.rmtree(to, ignore_errors=True)
     to.mkdir(parents=True)
     (to / "before.kicad_pcb").write_text(dumps(nodes) + "\n")
     rules = old.with_suffix(".kicad_pro").read_text()
     (to / "before.kicad_pro").write_text(rules.replace(f"{old.stem}.", "before."))
     _source(old, nodes, to / "inputs", {*change.parts})
+
+
+def _repoured(nodes: Node, c: Copper, change: Change) -> Node:
+    """The board *nodes* with the pours that are asked for in place of what they change. A new one
+    has the fill of the old, if there was one, and a line from each of its pads to the next, which
+    says what it joins: its outline is drawn once the parts have their places
+    (``redraw.poured``)."""
+    assert c.rules is not None
+    out, like, had = [], None, defaultdict(list)
+    for node in nodes:
+        if isinstance(node, list) and node[0] == "zone" and find(node, "keepout") is None:
+            key, area = (_net(node), _layers(node)[0]), outline(node)
+            if c.rest.get(key[1]) != key[0]:
+                like = like or node
+                of = [k for k, a in enumerate(change.areas) if (a.net, a.layer) == key and any(
+                    n in c.corners and area.intersects(_mm(c.corners[n].shapes[key[1]]))
+                    for n in a.olds)]  # fmt: skip
+                if of:
+                    had[of[0]] += [ring.buffer(0) for _, ring in filled(node)]
+                    continue
+        out.append(node)
+    at: dict[str, list[tuple[list[str], BaseGeometry]]] = defaultdict(list)
+    for fp in find_all(nodes, "footprint"):
+        for pad in find_all(fp, "pad"):
+            at[f"{_property(fp, 'Reference')}.{pad[1]}"].append((_layers(pad), _pad_shape(fp, pad)))
+    for k, a in enumerate(change.areas):
+        if not a.pads:
+            continue
+        pads = [shapely.union_all([s for on, s in at[p.partition("~")[0]] if a.layer in on])
+                for p in a.pads]  # fmt: skip
+        way = LineString([p.centroid for p in pads]) if len(pads) > 1 else pads[0]
+        gap = c.rules.clearance(a.net) / NM
+        new = Board()
+        new.zone(a.net, a.layer, _slit(way.buffer(0.1)), clearance=gap, thermal_gap=gap, priority=1,
+                 solid=like is None)  # fmt: skip
+        (zone,) = new.items
+        if like is not None:
+            ring = find(zone, "polygon")
+            zone[:] = [n for n in copy.deepcopy(like) if not (isinstance(n, list) and str(n[0]) in (
+                "filled_polygon", "uuid", "name", "polygon"))]  # fmt: skip
+            find(zone, "net")[-1], find(zone, "layer")[1] = a.net, a.layer  # type: ignore[index]
+            zone.append(ring)
+        off = [_mm(c.corners[n].shapes[a.layer]).buffer(2 * gap) for n in a.olds - {*a.pads}
+               if n in c.corners and c.corners[n].part in c.poses]  # fmt: skip
+        fill = shapely.union_all(had[k]).difference(shapely.union_all(off))
+        fill = max(shapely.get_parts(shapely.union_all([fill, *pads, way]).buffer(1e-2)),
+                   key=lambda p: p.area)  # fmt: skip
+        zone += [[Sym("name"), f"{ASKED}{k}"], [Sym("filled_polygon"), [Sym("layer"), a.layer], [
+            Sym("pts"), *([Sym("xy"), num(x), num(y)] for x, y in _slit(fill))]]]  # fmt: skip
+        out.append(zone)
+    return out
+
+
+def _mm(shape: BaseGeometry) -> BaseGeometry:
+    return shapely.transform(shape, lambda c: c / NM)
 
 
 def _source(old: Path, nodes: Node, to: Path, new: set[str]) -> None:
@@ -246,6 +317,9 @@ class Added(Layer):
         self.change, self.names = change, names
         self.out = Told(was)
         self.new = {*change.parts}
+        self.widths = {n: round(w * NM) for n, w in change.wide.items()}
+        self.asked: dict[tuple[str, XY], list[Relation]] = {}  # what is said of each new via
+        self.scale = 1.0
 
     def _known(self, name: str) -> str:
         """What the writer calls *name*, as the sheets have it: by its place."""
@@ -258,28 +332,72 @@ class Added(Layer):
         return near if near and math.dist(some[near], at) < 5000 else name
 
     def _written(self) -> bool:
+        """Lay what is written, and with it what has to be chosen. The order is that of the file,
+        and then what comes apart. What has no way in that is laid before the others, until all
+        have one; and then so is what has a long way, if all of it is the better for it."""
         for layer, sheet in self.sheets.items():
             for n, s in sheet.spots.items():
                 if s.part in self.new or n.partition("~")[0] in self.change.pads:
                     self.changed[layer].add(s.net)
-        todo, first = list(self.change.ways), set()
-        start = self._state()
-        while todo:
+        self.changed[next(iter(self.sheets))] |= self.change.touched
+        start, order, firsts = self._state(), [*self.change.ways], set()
+
+        def tried(todo: list[Way | str]) -> tuple:
             self._state(start)
-            self.out.lost = {}
-            for way in todo:
-                if (why := self._line(way)) is not None:
-                    self.out.lost[way.row] = why
-            lost = [w for w in todo if w.row in self.out.lost]
-            # One that has no way may have one if it is laid before the others.
-            if not lost or lost[0].row in first or lost[0] is todo[0]:
+            self._all(todo)
+            long = self._long() if not self.out.lost else []
+            far = self._track() + VIA_COSTS * sum(n.startswith("via new") for n in self.vias)
+            worth = len(self.out.lost), len(self.out.unjoined), sum(by for by, _ in long) + far
+            return worth, self._state(), dict(self.out.lost), dict(self.out.narrow), long, todo
+
+        def before(first: Way | str, todo: list[Way | str]) -> list[Way | str]:
+            return [first, *(w for w in todo if w is not first and w != first)]
+
+        best = tried([*order])
+        while lost := best[2]:
+            first = next(w for w in best[5] if isinstance(w, Way) and w.row in lost)
+            if first.row in firsts or first is best[5][0]:
                 break
-            first.add(lost[0].row)
-            todo = [lost[0], *(w for w in todo if w is not lost[0])]
-        self.out.unjoined = {f"line {row}": why for row, why in self.out.lost.items()}
+            firsts.add(first.row)
+            now = tried(before(first, best[5]))
+            best = now if now[0] < best[0] or now[2].keys() - firsts else best
+        for _ in range(ORDERS):
+            long = next((w for _, w in best[4] if str(w) not in firsts), None)
+            if best[2] or long is None:
+                break
+            firsts.add(str(long))
+            now = tried(before(long, best[5]))
+            best = min(best, now, key=lambda b: b[0])
+        self._state(best[1])
+        self.out.lost, self.out.narrow = best[2:4]
+        if self.out.lost:
+            self.out.unjoined = {f"line {row}": why for row, why in self.out.lost.items()}
+        return not self.out.lost
+
+    def _all(self, todo: list[Way | str]) -> None:
+        """Lay all of *todo* in its order, a net by its name, and then what is left."""
+        self.out.lost, self.out.narrow, self.out.unjoined = {}, {}, {}
+        for way in todo:
+            if isinstance(way, str):
+                self._joined({way})
+            elif (why := self._line(way)) is not None:
+                self.out.lost[way.row] = why
         if not self.out.lost:
             self._unwritten()
-        return not self.out.lost
+            self._joined()
+
+    def _long(self) -> list[tuple[float, Way | str]]:
+        """Each strand laid here that is much longer than it could be: by how much, and what it is
+        laid for."""
+        out: list[tuple[float, Way | str]] = []
+        for sheet in self.sheets.values():
+            for n, x in enumerate(sheet.lines):
+                if x.fresh and (far := taut(sheet, n)) > MORE:
+                    could, _ = least(sheet, x)
+                    if far > LONG * could + MORE:
+                        way = next((w for w in self.change.ways if w.row == x.said), x.net)
+                        out.append((far - could, way))
+        return sorted(out, key=lambda o: -o[0])
 
     def _unwritten(self) -> None:
         """Join each new pad that no line speaks of, going over nothing, if there is such a way."""
@@ -291,19 +409,45 @@ class Added(Layer):
             if any(on.of(p) != on.of(pad) for p in every if not p.startswith("via")):
                 self._line(Way(pads[pad], (pad, ANY), [Leg()], 0, ""))
 
-    def _joined(self) -> None:
+    def _joined(self, only: Container[str] | None = None) -> None:
         """As for a move; and what of the new pads finds no way on one layer is given a via."""
-        super()._joined()
+        super()._joined(only)
         for net in [*self.out.unjoined]:
             on, pads = self._parts(net)
             parts = sorted(on.split(p for p in pads if not p.startswith("via")), key=len)
             for part in parts[:-1]:
-                pad = min((p for p in part if p.split(".")[0] in self.new), default=None)
-                if pad and self._line(Way(net, (pad, ANY), [Leg()], 0, "")) is None:
+                pads_ = sorted((p for p in part if not p.startswith("via")), key=lambda p: (
+                    p.split(".")[0] not in self.new, natural(p)))  # fmt: skip
+                if pads_ and self._line(Way(net, (pads_[0], ANY), [Leg()], 0, "")) is None:
                     self.out.unjoined.pop(net, None)
             on, pads = self._parts(net)
             if len(left := on.split(p for p in pads if not p.startswith("via"))) > 1:
                 self.out.unjoined[net] = self._apart(net, left)
+
+    def _room(self) -> None:
+        """As for a move; and what was chosen and is still in too narrow a gap is laid again by a
+        way that is sure of every gap, and may have vias in it."""
+        super()._room()
+        while self.out.gaps and not self.out.unjoined:
+            g, was, few = self.out.gaps[0], self._state(), self.out.gaps
+            for n in dict.fromkeys(g.lines):
+                x = self.sheets[g.layer].lines[n]
+                if x.said or x.held or not x.fresh:
+                    continue
+                self.sheets[g.layer] = self._rip(self.sheets[g.layer], n, None)
+                self._tidy(dead=True)
+                on, pads = self._parts(x.net)
+                parts = sorted(on.split(p for p in pads if not p.startswith("via")), key=lambda p: (
+                    len(p), min(map(str, p))))  # fmt: skip
+                pad = min(map(str, parts[0]), key=natural)
+                why = self._line(Way(x.net, (pad, ANY), [Leg()], 0, "")) if len(parts) == 2 else ""
+                now = self._full()
+                if why is None and len(now) < len(few):
+                    self.out.gaps = now
+                    break
+                self._state(was)
+            if self.out.gaps is few:
+                break
 
     def _state(self, to: tuple | None = None) -> tuple:
         if to is None:
@@ -312,7 +456,69 @@ class Added(Layer):
         return (*super()._state(to[:-1]), set(self.poured))
 
     def _line(self, way: Way) -> str | None:
-        """Lay one written strand. If it has no way, why."""
+        """Lay one written strand: as wide as it is said to be, or if that is only wished for and
+        there is no room for it, less wide. If it has no way, why."""
+        if way.olds:
+            return self._widened(way)
+        top, why = max(leg.width or 0 for leg in way.legs), None
+        for self.scale in SCALES if top and not any(leg.must for leg in way.legs) else (1.0,):
+            if self.scale < 1 and top * self.scale * NM < self.track:
+                break
+            if (now := self._way(way)) is None:
+                if self.scale < 1:
+                    self.out.narrow[way.row] = self.scale
+                return None
+            why = why or now
+        return why
+
+    def _widened(self, way: Way) -> str | None:
+        """Give the strands that are there the width that is written, where they are if they have
+        room there and else by the shortest way that has it."""
+        for old in way.olds:
+            ends = old.way[0], old.way[-1]
+            some = [(LineString(x.way).hausdorff_distance(LineString(old.way)), layer, n)
+                    for layer, sheet in self.sheets.items() for n, x in enumerate(sheet.lines)
+                    if layer == old.layer and x.net == old.net and any(
+                        math.dist(p, x.way[0]) < 5000 and math.dist(q, x.way[-1]) < 5000
+                        for p, q in (ends, ends[::-1]))]  # fmt: skip
+            wide, why = round((way.legs[0].width or 0) * NM), None
+            if not some:  # an end of it has moved: what joins it again is to be so wide
+                self.widths |= {j[1]: wide for j in old.ends if j[0] == "pad"}
+                continue
+            _, layer, n = min(some)
+            sheet = self.sheets[layer]
+            x, others = sheet.lines[n], [y for m, y in enumerate(sheet.lines) if m != n]
+            for scale in SCALES if not way.legs[0].must else (1.0,):
+                new = replace(x, width=round(wide * scale), said=way.row, fresh=True)
+                if new.width <= x.width:
+                    break
+                new, spots = sheet.fitted(new, x.ends, x.width), dict(sheet.spots)
+                laid = _necked(new, self._name(), spots)
+                now = sheet.again(spots=spots, lines=[*others, *laid])
+                full = [g for g in now.gaps(near=(), of=range(len(others), len(now.lines)))
+                        if g.full]  # fmt: skip
+                if full:
+                    why = why or f"there is too little room for it: {'; '.join(map(str, full[:3]))}"
+                    now = self._led(sheet.again(lines=others), new, {x.ends[0]}, Goal(
+                        {x.ends[1]}), [], sure=True, press=scale == 1)  # fmt: skip
+                    if now is None:
+                        continue
+                if scale < 1:
+                    self.out.narrow[way.row] = scale
+                self.sheets[layer], why = now, None
+                self.changed[layer].add(x.net)
+                break
+            if why and way.legs[0].must:
+                return why
+            if why:
+                self.out.narrow[way.row] = 0.0  # it stays as it was
+        return None
+
+    told = 0  # how often it was looked for what is in the way of a strand
+    left = 0  # and how many more vias may be tried for it
+
+    def _way(self, way: Way) -> str | None:
+        self.told, self.left = 0, MOST_VIAS // (1 if way.row else 2)
         a, b = (self._known(e) for e in way.ends)
         for end, said in ((a, way.ends[0]), (b, way.ends[1])):
             if said in self.names and end == said:
@@ -377,6 +583,8 @@ class Added(Layer):
             }
             named = {frozenset(map(self._known, b.removeprefix(TRACK).split(" to ")))}
             return Goal((), {n for n in mine if frozenset(sheet.lines[n].ends) in named} or old)
+        if way.any_of:
+            return Goal({*way.any_of})
         if b == ANY:
             on, _ = self._parts(way.net)
             return Goal({n for n, s in sheet.spots.items() if s.net == way.net
@@ -391,7 +599,8 @@ class Added(Layer):
         leg = way.legs[k]
         if leg.via is None:
             goal = self._goal(way, layer, a, b)
-            if not (b.startswith(TRACK) or b == ANY) and b not in self.sheets[layer].spots:
+            if not (b.startswith(TRACK) or b == ANY) and not (
+                {b, *way.any_of} & self.sheets[layer].spots.keys()):  # fmt: skip
                 return f"{way.ends[1]} is not on that layer"
             return self._run(way, leg, layer, a, goal)
         others = [n for n in self.sheets if n != layer]
@@ -408,13 +617,17 @@ class Added(Layer):
                     for n in ([next_] if next_ else others)
                     if b in self.sheets[n].spots]  # fmt: skip
             within = within.intersection(shapely.union_all(some)) if some else within
-        many = VIAS if last else VIAS // 3
+        many = (VIAS if last else VIAS // 3) // (1 if way.row else 2)
         for at in islice(self._spots_for(leg, way.net, a, b, within), many):
+            if self.left <= 0:
+                break
+            self.left -= 1
             self._state(start)
             self._ran = list(ran)
             name = self._via(way.net, at)
             if name is None:
                 continue
+            self.asked[name, at] = leg.via
             why = self._run(way, leg, layer, a, Goal({name}))
             if why is None and k + 1 < len(way.legs):
                 for to in [next_] if next_ else others:
@@ -426,15 +639,25 @@ class Added(Layer):
                 why = f"there is too little room on its way: {'; '.join(full)}"
             if why is None:
                 done.append((self._track(), len(done), self._state(), list(self._ran)))
-                if len(done) == (1 if k else ENOUGH):
+                if len(done) == (1 if k or not way.row else ENOUGH):
                     break
             else:
                 whys.append(why)
         if not done:
             self._state(start)
-            return max(set(whys), key=whys.count) if whys else (
-                "there is no place for its via" + (f" {leg.via[0].text}" if leg.via else "")
-            )  # fmt: skip
+            if whys:
+                return max(dict.fromkeys(whys), key=whys.count)
+            why = "there is no place for its via" + (f" {leg.via[0].text}" if leg.via else "")
+            if leg.via and leg.via[0].within:  # how near would do
+                r = leg.via[0]
+                free = replace(leg, via=[replace(r, within=None)])
+                spots = {n: s for x in self.sheets.values() for n, s in x.spots.items()}
+                to = [spots[self._known(n)].at for n in _pads(r.what, spots)
+                      if self._known(n) in spots]  # fmt: skip
+                far = [math.dist(p, q) / NM for p in islice(
+                    self._spots_for(free, way.net, a, b, within), VIAS) for q in to]  # fmt: skip
+                why += f": the nearest is {min(far):.2f} mm off, middle to middle" if far else ""
+            return why
         _, _, state, self._ran = min(done, key=lambda d: d[:2])
         self._state(state)
         return None
@@ -451,8 +674,11 @@ class Added(Layer):
 
     def _run(self, way: Way, leg: Leg, layer: str, a: str, goal: Goal) -> str | None:
         sheet = self.sheets[layer]
-        wide = leg.width and round(leg.width * NM)
-        new = Line(way.net, wide or self._wide(way.net), ("", ""), (), said=way.row > 0)
+        wide = max(round((leg.width or 0) * self.scale * NM), self.track * (self.scale < 1))
+        new = Line(way.net, wide or self._wide(way.net, way.ends), ("", ""), (), said=way.row,
+                   fresh=True)  # fmt: skip
+        pads = {a, *(n for n, s in sheet.spots.items() if s.kind == "pad" and n in goal.corners)}
+        new = sheet.fitted(new, pads, min(self.track, new.width))
         by = [replace(p, names=tuple(map(self._known, p.names)),
                       others=tuple(map(self._known, p.others))) for p in leg.by]  # fmt: skip
         for p in by:
@@ -462,22 +688,31 @@ class Added(Layer):
         by = [replace(p, names=tuple(n for n in p.names if n in sheet.spots),
                       others=tuple(n for n in p.others if n in sheet.spots))
               for p in by]  # fmt: skip
-        found = lead(sheet, new, {a}, goal, by, sure=len(way.legs) == 1)
-        if found is None:
+        out = self._led(sheet, new, {a}, goal, by, len(way.legs) == 1, wide > self.track
+                        and self.scale == 1 and len(way.legs) == 1)  # fmt: skip
+        if out is None:
+            if not way.row or self.told >= WHYS:
+                return "it has no way at all on that layer"
+            self.told += 1
             called = {self._known(n): n for n in self.names}
             return why_not(sheet, new, {a}, goal, by, called)
-        out = sheet.with_(new, found, self._name())
         self.sheets[layer] = out
         self.changed[layer].add(way.net)
-        self._ran.append((layer, out.lines[-1].ends))
+        self._ran += [(layer, out.lines[n].ends) for n in out.laid]
         return None
 
-    def _wide(self, net: str) -> int:
-        """As wide as the net's other tracks mostly are, or else as the rules have them."""
-        some = [x.width for s in self.was.sheets.values() for x in s.lines if x.net == net]
-        return max(set(some), key=lambda w: (some.count(w), w)) if some else self.track
-
-    track = NM // 5
+    def _led(self, sheet: Sheet, new: Line, start: set[str], goal: Goal, by: list[Pass], sure: bool,
+             press: bool) -> Sheet | None:  # fmt: skip
+        """The *sheet* with the *new* strand laid. If it is to *press*, and has no way amid the
+        others, those that nothing is said of give way to it, and are joined again later."""
+        found = lead(sheet, new, start, goal, by, sure)
+        if found is None and press:
+            found = lead(sheet, new, start, goal, by, sure, lambda n: self._price(sheet, n))
+        if found is None:
+            return None
+        if not found.cuts:
+            return sheet.with_(new, found, self._name())
+        return self._laid(sheet, new, found, f"{new.net}, {new.width / NM:g} mm wide, needs room")
 
     def _via(self, net: str, at: XY) -> str | None:
         """Put a via there, if it is clear and every gap about it has room."""
@@ -501,7 +736,8 @@ class Added(Layer):
     def _within(self, layer: str, net: str, a: str, wide: float | None) -> BaseGeometry:
         """Where a strand of *net* can come to from *a* on *layer*."""
         sheet = self.sheets[layer]
-        line = Line(net, round(wide * NM) if wide else self._wide(net), ("", ""), ())
+        line = Line(net, round((wide or 0) * self.scale * NM) or self._wide(net), ("", ""), ())
+        line = sheet.fitted(line, [a], min(self.track, line.width))
         return shapely.union_all([shapely.Polygon([sheet.plane.at[i] for i in t])
                                   for t in sheet.reach(line, a)])  # fmt: skip
 
@@ -516,6 +752,10 @@ class Added(Layer):
         lo, hi = np.min(about, axis=0) - VIA_REACH, np.max(about, axis=0) + VIA_REACH
         x, y = (v.ravel() for v in np.meshgrid(*(np.arange(p, q, GRID) for p, q in zip(
             lo, hi, strict=True))))  # fmt: skip
+        # And where the net had one, which was not badly chosen.
+        olds = [at for n, (of, at) in self.names.items() if of == net and ":via:" in n]
+        x, y = (np.concatenate([v, np.array([p[k] for p in olds], v.dtype)])
+                for k, v in enumerate((x, y)))  # fmt: skip
         far = 1.5 * np.hypot(x - start[0], y - start[1]) + np.hypot(x - end[0], y - end[1])
         if leg.via:
             far += np.min([np.hypot(x - p, y - q) for p, q in about], axis=0)
@@ -526,6 +766,7 @@ class Added(Layer):
         can = shapely.contains_xy(within, x, y)
         x, y, far = x[can], y[can], far[can]
         near = shapely.distance(shapely.points(x, y), tracks) < size / 2 + gap
+        far = far + VIA_COSTS * shapely.contains_xy(self._between(), x, y)
         # Some that are far from each other come first, since near ones fail alike.
         tidy: list[XY] = []
         for apart, most in ((2.0 * NM, VIAS // 3), (0.4 * NM, VIAS)):
@@ -540,6 +781,35 @@ class Added(Layer):
                     yield at
                     if len(tidy) >= most:
                         break
+
+    def _track(self) -> float:
+        """How much track there is, with what is new on the side that has less counted twice: it
+        cuts the ground under the rest."""
+        main = max(self.sheets, key=lambda n: len(self.was.sheets[n].lines))
+        return super()._track() + sum(LineString(x.way).length for n, s in self.sheets.items()
+                                      if n != main for x in s.lines if x.fresh)  # fmt: skip
+
+    def _between(self) -> BaseGeometry:
+        """What lies between the tracks that are there and the lines that stand for them here: a
+        via there would be on another hand of a track than it seems."""
+        some = []
+        for layer, sheet in self.sheets.items():
+            for x in (x for x in sheet.lines if not x.fresh):
+                both = LineString(self._old(layer, x)), LineString(x.way)
+                some += shapely.polygonize([shapely.union_all(both)]).geoms
+        return shapely.union_all(some)
+
+    def run(self) -> Laid:
+        out = super().run()
+        spots = {n: s for sheet in self.sheets.values() for n, s in sheet.spots.items()}
+        for name, via in self.vias.items():
+            for r in self.asked.get((name, via[1]), ()):
+                some = [spots[self._known(n)] for n in _pads(r.what, spots)
+                        if self._known(n) in spots]  # fmt: skip
+                area = _within(r, some)
+                if area is not None:
+                    out.within[name] = out.within.get(name, area).intersection(area)
+        return out
 
     def _stands(self, r: Relation, at: XY, spots: dict[str, Spot]) -> bool:
         some = [spots[self._known(n)] for n in _pads(r.what, spots) if self._known(n) in spots]
@@ -593,6 +863,19 @@ class Added(Layer):
         return out
 
 
+def least(sheet: Sheet, x: Line) -> tuple[float, list[int]]:
+    """How long the strand *x* would be if it could go over the others, and which it would go over
+    then; infinitely, if it has no way at all."""
+    found = sheet.way(replace(x, necks=()), {x.ends[0]}, {x.ends[1]}, (), lambda n: 0.0,
+                      roomy=False,
+        over_own=True)  # fmt: skip
+    if found is None:
+        return math.inf, []
+    laid = sheet.again(lines=[]).with_(replace(x, necks=()), replace(found, nodes=tuple(
+        (c, 0) for c, _ in found.nodes), cuts=frozenset()), "an end")  # fmt: skip
+    return taut(laid, 0), sorted(n for n in found.cuts if sheet.lines[n].net != x.net)
+
+
 def _crowded(sheet: Sheet, name: str, net: str) -> bool:
     """Whether the strands that go by the thing *name* have too little room on a side to it."""
     i, none = sheet.number[name], Line(net, 0, ("", ""), ())
@@ -604,10 +887,30 @@ def _crowded(sheet: Sheet, name: str, net: str) -> bool:
     return False
 
 
+def _apart(a: Pose, b: Pose) -> tuple[int, int, int, int]:
+    return a.x.nm - b.x.nm, a.y.nm - b.y.nm, a.rot, b.rot
+
+
 def _pads(what: tuple[str, ...], spots: dict[str, Spot]) -> list[str]:
     """The corners that names of parts or corners stand for."""
     return [m for n in what for m in ([n] if n in spots or ":" in n else
                                       [k for k, s in spots.items() if s.part == n])]  # fmt: skip
+
+
+def _within(r: Relation, some: list[Spot]) -> BaseGeometry | None:
+    """Where the middle of a via may be by *r*, which is said of the things *some*."""
+    if r.how == "near":
+        far = (r.within or VIA_REACH / NM) * NM
+        area = shapely.union_all([Point(s.at).buffer(far) for s in some])
+        return area.difference(shapely.union_all([Point(s.at).buffer(r.least * NM) for s in some]))
+    if r.how == "between" or not some:
+        return None
+    x0, y0, x1, y1 = _round([s.shape.bounds if s.shape is not None else (*s.at, *s.at)
+                             for s in some])  # fmt: skip
+    far = 1000 * NM
+    return shapely.box(*{"above": (-far, -far, far, y0), "below": (-far, y1, far, far),
+                         "left of": (-far, -far, x0, far), "right of": (x1, -far, far, far)}[
+                             r.how])  # fmt: skip
 
 
 def _round(boxes: list[tuple]) -> tuple:
@@ -633,26 +936,64 @@ def stands(how: str, box: tuple, others: list[tuple]) -> bool:
 
 
 class Adder(Solver):
-    """The solver of part B, for a board that new parts come to and nothing else happens to."""
+    """The solver of part B, for a board that a change is written of. *new* has the parts that are
+    not on it yet, and *placed* those and the others whose place is written."""
 
-    def __init__(self, folder: Path, name: str, change: Change, names: Names) -> None:
-        self.change, self.names = change, names
+    reach = 4 * NM  # what makes way goes no further, if there is a place that near
+
+    def __init__(self, folder: Path, name: str, change: Change, names: Names, c: Copper) -> None:
+        self.change, self.names, self.placed = change, names, change.placed
         self.new = [*change.parts]
-        move = Move(name, folder, (0, 0), (), (-1, -1, -1, -1), OTHERS + len(self.new))
+        self.homes = homes(c)
+        self.open = {n for n, net in nets(c).items() if len(net.split()) > 1}  # not finished before
+        Layer.track = _track_of(folder / "before.kicad_pro")
+        self.sourceless = False  # whether the board's own source could not be held to
+        move = Move(name, folder, tuple(shift_of(e, c) for e in change.edges),
+                    OTHERS + len(self.placed))  # fmt: skip
         super().__init__(move)
-        self.must = {*self.new}
+        self.pushed = self._pushed() if change.edges else set()
+        self.must = {*self.placed} | self.pushed
+        self.stuck = []
+        for ref in {*self.homes} & {*self.k.poses} - {*self.new}:  # to the nanometre
+            self.homes[ref] = self._middle(ref, self.was[ref]), self.homes[ref][1]
+        self.others -= self.firm()
+        there = {r for r in self.k.poses if r not in self.must}
+        self.odd = {r for r in there if r not in self.k.held and not clear(
+            self.k, r, self.k.poses[r], there)}  # fmt: skip
         Added.size = via_of(folder / "before.kicad_pcb")[0]
-        Added.track = _track_of(folder / "before.kicad_pro")
         for ref in self.new:
             self.before[ref] = None
 
-    def _keeper(self) -> _Keeper:
-        inputs = self.move.start / "inputs"
-        source = inputs / "board.py"
-        board = (runpy.run_path(str(source))["board"] if source.is_file()
-                 else Board.from_inputs(inputs))  # fmt: skip
-        poses = {r: Pose(Length(x), Length(y), int(turn), on == "B.Cu")
-                 for r, (x, y, turn, on) in self.paper.copper.poses.items()}  # fmt: skip
+    def _pushed(self) -> set[str]:
+        """The parts that are not clear of what goes with an edge, and were."""
+        about, now = {r for r in self.move.about if r in self.k.poses}, self.k
+        some = {r for r in self.others - {*self.placed} if not clear(now, r, now.poses[r], about)}
+        before = self._keeper(replace(self.move, shifts=()))
+        return {r for r in some if clear(before, r, before.poses[r], about)}
+
+    def _was(self) -> dict[str, Pose]:
+        return {r: self._pose(r, Move("", Path())) for r in self.k.poses}
+
+    def _pose(self, ref: str, move: Move) -> Pose:
+        x, y, turn, on = self.paper.copper.poses[ref]
+        x, y = move.to(ref, (x, y))
+        return Pose(Length(x), Length(y), int(turn), on == "B.Cu")
+
+    def _keeper(self, move: Move | None = None) -> _Keeper:
+        move = move or self.move
+        with TemporaryDirectory() as tmp:
+            try:
+                board = source(move, Path(tmp) / "inputs")
+            except Exception:  # it speaks of a part or a pin that is there no more
+                self.sourceless = True
+                (Path(tmp) / "inputs" / "board.py").unlink()
+                board = Board.from_inputs(Path(tmp) / "inputs")
+        rules = self.paper.copper.rules
+        assert rules is not None
+        if not any(isinstance(s, Rules) for s in board.statements()):  # it is held to its project's
+            board.rules(track=Length(Layer.track), clearance=Length(round(rules.clearance(""))),
+                        edge=Length(round(rules.edge)))  # fmt: skip
+        poses = {r: self._pose(r, move) for r in self.paper.copper.poses}
         circuit = {p.ref: p.footprint for p in board.circuit.parts()}
         seats = Layout({r: Seat(poses[r], f) for r, f in circuit.items()})
         k = _Keeper(seats, board.circuit, board.library, board.extent,
@@ -661,6 +1002,17 @@ class Adder(Solver):
         k.poses = {r: k.poses.get(r) or poses[r] for r in circuit}
         for r in circuit:
             k.units.setdefault(r, (r,))
+        # What hangs over the edge of the old board may, and what lies by another as it did.
+        there = [r for r in circuit if r not in self.new and r not in k.held]
+        over = {r for r in there if not k._fits(r, k._box(r))}
+        fits = k._fits
+        k._fits = lambda ref, box: ref in over or fits(ref, box)  # type: ignore[method-assign]
+        k.beside = {  # type: ignore[attr-defined]
+            (a, b): _apart(k.poses[a], k.poses[b])
+            for a in there
+            for b in there
+            if a != b and not clear(k, a, k.poses[a], {b})
+        }
         return k
 
     def _paper(self) -> Paper:
@@ -738,19 +1090,50 @@ class Adder(Solver):
             return max(far - (r.within or math.inf), r.least - far, 0.0)
         if r.how == "facing":
             return self._facing(ref, r, poses)
+        if r.how == "turned":
+            return float((poses[ref].rot - self.homes.get(ref, ((0, 0), 0))[1] - r.by[0]) % 360 > 0)
+        if r.how in ("where", "moved"):
+            far = math.dist(self._middle(ref, poses[ref]), self._home(ref, r)) / NM
+            return max(far - max(r.within or 0, 0.002), 0.0)
         boxes = [b for n in r.what for b in self._box(n, poses)]
         return 0.0 if not boxes or stands(r.how, mine, boxes) else 1.0
 
+    def _home(self, ref: str, r: Relation) -> XY:
+        """Where *r* has the middle of *ref*: where it was, or so much off that."""
+        x, y = self.homes[ref][0]
+        return round(x + r.by[0] * NM), round(y + r.by[1] * NM)
+
+    def in_the_way(self, ref: str, r: Relation) -> list[str]:
+        """What there is at the one place that *r* leaves *ref*, turned as it was or else as it
+        is said to be."""
+        turn = next((x.by[0] for x in self.said(ref) if x.how == "turned"), 0)
+        rot = int(self.homes[ref][1] + turn) % 360
+        x, y = self._home(ref, r)
+        u, v = self._middle(ref, Pose(Length(0), Length(0), rot, False))
+        pose = Pose(Length(x - u), Length(y - v), rot, False)
+        others = self.start.keys() - {*self.new}
+        if not clear(self.k, ref, pose, set()):
+            return ["the board's edge or a hole in it"]
+        return sorted((o for o in others - {ref} if not clear(self.k, ref, pose, {o})), key=natural)
+
+    def _middle(self, ref: str, pose: Pose) -> XY:
+        t = _turned(self.k.shapes[ref], pose.rot, pose.back)
+        xs, ys = zip(*((x, y) for _, x, y in t.pads), strict=True)
+        return (min(xs) + max(xs)) // 2 + pose.x.nm, (min(ys) + max(ys)) // 2 + pose.y.nm
+
     def _facing(self, ref: str, r: Relation, poses: dict[str, Pose]) -> float:
-        """Whether of the pads of *ref* none is further to that side, or nearer to that thing."""
+        """Whether of the pads of *ref* none is further to that side, or nearer to that thing, and
+        some are less so: a pad is on no side of a part whose pads are all as far."""
         ((x, y), *_), every = self._at(r.pad, poses), self._at(ref, poses)
         to = r.what[0]
         if to in ("up", "down", "left", "right"):
             i, sign = (1 if to in ("up", "down") else 0), (-1 if to in ("up", "left") else 1)
-            return 0.0 if all(sign * (p[i] - (x, y)[i]) < 1000 for p in every) else 1.0
-        near = self._at(to, poses)
-        far = [min(math.dist(p, q) for q in near) for p in every]
-        return 0.0 if min(math.dist((x, y), q) for q in near) <= min(far) + 1000 else 1.0
+            far, mine = [-sign * p[i] for p in every], -sign * (x, y)[i]
+        else:
+            near = self._at(to, poses)
+            far = [min(math.dist(p, q) for q in near) for p in every]
+            mine = min(math.dist((x, y), q) for q in near)
+        return float(mine > min(far) + 1000 or (len(far) > 1 and max(far) < mine + 1000))
 
     def _net_of(self, name: str) -> str:
         ref, _, number = name.partition(".")
@@ -760,34 +1143,30 @@ class Adder(Solver):
         return self.change.places.get(ref, [])
 
     def given_up(self, poses: dict[str, Pose]) -> list[tuple[str, str]]:
-        """What does not hold that held on the old board, or is written."""
-        was = getattr(self, "_was_given_up", None)
-        if was is None:
-            old = {r: p for r, p in self.start.items() if r not in self.new}
-            was = self._was_given_up = {*self._of_source(old)}
-        out = [x for x in self._of_source({r: p for r, p in poses.items() if r not in self.new})
-               if x not in was]  # fmt: skip
-        return out + [(ref, r.text) for ref in self.new for r in self.said(ref)
+        """What of the source no longer holds because a part had to make way, or is written and
+        does not."""
+        out = []
+        if any(poses[r] != self.start[r] for r in self.others - {*self.placed}):
+            was = super().given_up({**self.start, **{r: poses[r] for r in self.placed}})
+            out = [x for x in super().given_up(poses) if x not in was and x[0] not in self.placed]
+        return out + [(ref, r.text) for ref in self.placed for r in self.said(ref)
                       if self.off(ref, r, poses) > 1e-6]  # fmt: skip
 
     def breaks(self, ref: str) -> list[str]:
         return super().breaks(ref) if ref in self.k.asks else []  # nothing is said of it
 
-    def _of_source(self, poses: dict[str, Pose]) -> list[tuple[str, str]]:
-        return super().given_up(poses)
-
     def holds(self, poses: dict[str, Pose]) -> bool:
         return super().holds(poses) and all(
-            self.off(ref, r, poses) < 1e-6 for ref in self.new for r in self.said(ref) if r.must
+            self.off(ref, r, poses) < 1e-6 for ref in self.placed for r in self.said(ref) if r.must
         )
 
     def rank(self, one: Try) -> Rank:
         poses = {**self.start, **dict(one.poses)}
-        some = [r for r in self.moved(poses) if r not in self.new]
+        some = [r for r in self.moved(poses) if r not in self.placed]
         far = sum(math.dist((poses[r].x.nm, poses[r].y.nm),
                             (self.start[r].x.nm, self.start[r].y.nm))
                   for r in some) / NM  # fmt: skip
-        far += sum(self.wires(r, poses) for r in self.new)
+        far += sum(self.wires(r, poses) for r in self.placed)
         return self.harm(poses), len(self.given_up(poses)), len(some), round(far, 3)
 
     def wires(self, ref: str, poses: dict[str, Pose]) -> float:
@@ -817,27 +1196,34 @@ class Adder(Solver):
 
     def spots(self, ref: str, poses: dict[str, Pose], fixed: set[str]
               ) -> list[tuple[float, Pose, frozenset[str]]]:  # fmt: skip
-        """Places for the new part *ref* with the others at *poses*: what each costs, and which
-        parts, none of them *fixed*, have to make way for it."""
+        """Places for the part *ref* with the others at *poses*: what each costs, and which parts,
+        none of them *fixed*, have to make way for it."""
         k, x0y0 = self.k, self.k.board
+        exact = [self._home(ref, r) for r in self.said(ref) if r.how in ("where", "moved")]
+        # If it is only said to be turned, or in the place of another, it is best where that was.
+        home = ref in self.homes and all(r.how in ("turned", "facing") for r in self.said(ref))
+        exact += [self.homes[ref][0]] if home else []
         by = [at for r in self.said(ref) if r.how != "facing" for n in r.what
               for at in self._at(n, poses)]  # fmt: skip
         nets_ = {str(n) for n in k.nets[ref].values() if n is not None} - {
             *self.paper.copper.rest.values()}  # fmt: skip
         by = by or [at for r in poses if r != ref for n, net in k.nets[r].items()
                     if str(net) in nets_ for at in self._at(f"{r}.{n}", poses)]  # fmt: skip
+        by = [*exact, *by] if home else exact or by
         by = by or [((x0y0[0] + x0y0[2]) // 2, (x0y0[1] + x0y0[3]) // 2)]
         xs, ys = np.array(by).T
         lo = max(xs.min() - REACH, x0y0[0]), max(ys.min() - REACH, x0y0[1])
         hi = min(xs.max() + REACH, x0y0[2]), min(ys.max() + REACH, x0y0[3])
-        gx, gy = (a.ravel() for a in np.meshgrid(np.arange(lo[0], hi[0], GRID),
-                                                 np.arange(lo[1], hi[1], GRID)))  # fmt: skip
+        grid = [a.ravel() for a in np.meshgrid(np.arange(lo[0], hi[0], GRID),
+                                               np.arange(lo[1], hi[1], GRID))]  # fmt: skip
         out = []
         turns = {_turned(k.shapes[ref], rot, False): rot for rot in (270, 180, 90, 0)}
         for turned, rot in sorted(turns.items(), key=lambda t: t[1]):  # one that is round has one
-            box = turned.box
+            box, middle = turned.box, self._middle(ref, Pose(Length(0), Length(0), rot, False))
+            gx = np.concatenate([[x - middle[0] for x, _ in exact], grid[0]]).astype(np.int64)
+            gy = np.concatenate([[y - middle[1] for _, y in exact], grid[1]]).astype(np.int64)
             ok = (gx + box[0] >= lo[0]) & (gx + box[2] <= hi[0]) & (gy + box[1] >= lo[1]) & (
-                gy + box[3] <= hi[1])  # fmt: skip
+                gy + box[3] <= hi[1]) | (np.arange(len(gx)) < len(exact))  # fmt: skip
             over: list[tuple[str, np.ndarray]] = []
             gap = np.full(len(gx), np.inf)  # how far it is from the nearest other part
             for o in poses:
@@ -864,6 +1250,8 @@ class Adder(Solver):
                 out_ = frozenset(o for o, hit in over if hit[n])
                 cost = self.wires(ref, now) + BROKEN * len(broken) + MAKES_WAY * len(out_)
                 cost += max(0.0, SPARE - gap[n] / NM) + 4 * max(0.0, 0.5 - gap[n] / NM)
+                if home:
+                    cost += HOME * math.dist(self._middle(ref, pose), exact[-1]) / NM
                 out.append((cost, pose, out_))
         out.sort(key=lambda t: (t[0], str(t[1])))
         kept: list[tuple[float, Pose, frozenset[str]]] = []
@@ -886,48 +1274,54 @@ class Adder(Solver):
             self.k.poses = was
 
     def firm(self) -> set[str]:
-        """What does not make way for a new part: what is held, and what is much larger than all
-        of the new ones, or has a place at an edge."""
+        """What does not make way for a part that is placed: what is held or has pins through the
+        board, as a connector has, and what is much larger than all of those, or has a place at
+        an edge."""
 
         def size(r: str) -> int:
             x0, y0, x1, y1 = self.k.shapes[r].box
             return (x1 - x0) * (y1 - y0)
 
-        most = 2 * max(map(size, self.new), default=0)
-        return {r for r in self.k.poses if r in self.k.held or size(r) > most
-                or any(s.against for s in self.k.asks.get(r, []))} - {*self.new}  # fmt: skip
+        most = 2 * max(map(size, self.placed), default=0)
+        return {r for r in self.k.poses if r in self.k.held or r in self.move.about or (
+            size(r) > most or self.k.shapes[r].through or any(
+                s.against for s in self.k.asks.get(r, []))
+            ) and r not in self.pushed} - {*self.placed}  # fmt: skip
 
-    def all_begun(self, pool: ProcessPoolExecutor) -> list[tuple[list[Try], str]]:
-        old = {r: p for r, p in self.start.items() if r not in self.new}
-        if not self.new:
+    def all_begun(self, pool: ProcessPoolExecutor | None) -> list[tuple[list[Try], str]]:
+        old = {r: p for r, p in self.start.items() if r not in self.placed}
+        if not self.must:
             return [([Try(())], "")]
         firm, out, self.nowhere = self.firm(), [], ""
-        orders = [*islice(permutations(self.new), 24)]
+        orders = [*islice(permutations(self.placed), 24)]
         after = [o for o in orders if all(o.index(n.split(".")[0]) <= o.index(ref) for ref in o
                  for r in self.said(ref) for n in r.what if n.split(".")[0] in o)]  # fmt: skip
         for order in (after or orders)[:6]:
-            some: list[tuple[float, dict[str, Pose], frozenset[str]]] = [(0.0, old, frozenset())]
+            some: list[tuple[float, dict[str, Pose], frozenset[str]]] = [
+                (0.0, old, frozenset(self.pushed))]  # fmt: skip
             for ref in order:
                 more = []
                 for cost, poses, gone in some:
                     left = {r: p for r, p in poses.items() if r not in gone}
                     more += [
-                        (cost + c, {**left, ref: pose, **{r: poses[r] for r in gone}}, gone | o)
-                        for c, pose, o in self.spots(ref, left, firm | {*order} - {ref})
-                    ]
+                        (n // 2, cost + c, {**left, ref: pose, **{r: poses[r] for r in gone}},
+                         gone | o)
+                        for n, (c, pose, o) in enumerate(
+                            self.spots(ref, left, firm | {*order} - {ref}))]  # fmt: skip
                 if not more:
                     self.nowhere = ref
                     break
-                some = sorted(more, key=lambda t: t[0])[: PLACES * 2]
+                # Of each placement so far the best two places first, or all would be alike.
+                some = [t[1:] for t in sorted(more, key=lambda t: t[:2])[: PLACES * 2]]
             else:
                 for _, poses, gone in some:
                     if len(gone) <= OTHERS:
                         out += self._with(poses, gone)
-        return [(out[: MOST // 2], self.nowhere)]
+        return [([*dict.fromkeys(out)][: MOST // 2], self.nowhere)]
 
     def _with(self, poses: dict[str, Pose], gone: frozenset[str]) -> list[Try]:
         """The placement with what makes way in the nearest places to where it was."""
-        new = tuple((r, poses[r]) for r in self.new)
+        new = tuple((r, poses[r]) for r in self.placed if poses[r] != self.start[r])
         if not gone:
             return [Try(tuple(sorted(new)))] if self.holds({**self.start, **dict(new)}) else []
         was, self.start = self.start, {**self.start, **dict(new)}
@@ -952,6 +1346,33 @@ class Adder(Solver):
 
     def after(self, one: Try, laid: Laid) -> list[Try]:
         return self.shifted(one, laid) if laid.gaps else []
+
+
+def homes(c: Copper) -> Olds:
+    """The middle of the pads of each part of the board, and its turn."""
+    at = defaultdict(list)
+    for k in c.corners.values():
+        if k.part:
+            at[k.part].append(k.at)
+    out = {}
+    for r, some in at.items():
+        if r in c.poses:
+            x, y = (round((min(v) + max(v)) / 2, -4) for v in zip(*some, strict=True))
+            out[r] = (int(x), int(y)), c.poses[r][2]
+    return out
+
+
+def shift_of(edge: Edge, c: Copper) -> Shift:
+    """What goes with an *edge*: all of the outline on that half of the board."""
+    x0, y0, x1, y1 = (v / NM for v in c.edges.bounds)
+    x, y = (x0 + x1) / 2, (y0 + y1) / 2
+    box = {
+        "left": (x0 - 1, y0 - 1, x, y1 + 1),
+        "right": (x, y0 - 1, x1 + 1, y1 + 1),
+        "top": (x0 - 1, y0 - 1, x1 + 1, y),
+        "bottom": (x0 - 1, y, x1 + 1, y1 + 1),
+    }[edge.side]
+    return Shift((round(edge.by[0] * NM), round(edge.by[1] * NM)), edge.refs, box)
 
 
 def _spoke(c: Copper, piece: int) -> str:

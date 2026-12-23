@@ -84,8 +84,9 @@ def planes(copper: Copper, rim: dict) -> dict[str, tuple[Plane, dict[str, int]]]
 
 
 def _names(copper: Copper, found: dict[str, Net]) -> dict[Joint, str]:
-    """A name for each via, branch point, loose end and piece of pour: its net, what it is,
-    and the pads it leads to, one for each strand or pour it is on."""
+    """A name for each via, branch point, loose end and piece of pour, and for each neck, where a
+    track changes its width: its net, what it is, and the pads it leads to, one for each strand
+    or pour it is on."""
     out: dict[Joint, str] = {("pad", n): n for n in copper.corners}
     seen: dict[str, int] = defaultdict(int)
     for net in found.values():
@@ -110,8 +111,9 @@ def _names(copper: Copper, found: dict[str, Net]) -> dict[Joint, str]:
             if j[0] == "pad" or (j[0] == "via" and j not in told) or (
                 j[0] == "pour" and j not in net.kept and not copper.pieces[j[1]].pads):  # fmt: skip
                 continue
+            arms = sum(j in pair for pair in net.strands)
             kind = "pour" if j[0] == "pour" else "via" if j[0] == "via" else (
-                "branch" if sum(j in pair for pair in net.strands) > 1 else "end")  # fmt: skip
+                "branch" if arms > 2 else "neck" if arms == 2 else "end")  # fmt: skip
             to = sorted({p for k in near[j] if (p := first(j, k))}, key=natural)
             name = f"{net.name}:{kind}:{'+'.join(to[:4])}"
             seen[name] += 1
