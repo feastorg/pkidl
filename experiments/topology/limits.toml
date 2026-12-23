@@ -1,0 +1,33 @@
+# What the judge holds a new board to (judge.py). `currents` names the board in
+# bench/tasks.toml whose stated currents are used; `about` is the parts the move is about, and
+# what is fixed on the board. The limits are docs/design/topology-experiment.md's, but for
+# `pours`, which are PROPOSED: README.md has the rule they are from.
+
+[solar-charger]
+currents = "solar-charger"
+ground = "GND"
+about = ["J103", "J104", "D103", "D104"]
+parts = 4          # condition 6
+track = 0.22       # condition 6
+bare_track = 1.0   # condition 5, millimetres
+
+[solar-charger.pours]
+"GND B.Cu" = 0.09
+"GND F.Cu" = 0.15
+"Net-(D101-Pad1) F.Cu" = 0.49  # PANEL
+"Net-(C106-Pad1) F.Cu" = 0.05  # VIN
+"Net-(C105-Pad1) F.Cu" = 0.03  # SW
+"Net-(C109-Pad2) F.Cu" = 0.03  # SENSE
+"Net-(C109-Pad1) F.Cu" = 0.16  # VBAT
+
+[usb-parallel]
+currents = "usb-parallel"
+ground = "GND"
+about = ["P1", "MH1", "MH2"]
+parts = 5
+track = 0.22
+bare_track = 1.0
+
+[usb-parallel.pours]
+"GND B.Cu" = 0.08
+"GND F.Cu" = 0.13
