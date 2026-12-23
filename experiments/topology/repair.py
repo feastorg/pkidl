@@ -449,13 +449,21 @@ class Repair:
             return NONE
         return Old.of(shapely.MultiLineString(had), shapely.union_all(there))
 
-    def run(self) -> Report:
-        """Draw all that is free, and let go what stands in its way, until all of it has room."""
+    def run(self, limit: float = math.inf) -> Report:
+        """Draw all that is free, and let go what stands in its way, until all of it has room. No
+        try is begun after *limit* seconds."""
+        until = time.monotonic() + limit
         scene, reach, passages, grown = self.scene, REACH, 0, False
         self.holder = self._holder()
         ends = goals(self.board, scene)
         best: tuple[int, tuple] | None = None  # how many were at another angle, and the rest
         for n in range(TRIES):
+            if n and time.monotonic() > until:
+                self.report.wrong = self.report.wrong or ["the time was up before all was in order"]
+                if best is not None and not passages:
+                    self._state(best[1])
+                    self.report.wrong = []
+                break
             self.report.wrong = []
             free = [r for r in scene.runs if not r.still]
             if not free:

@@ -177,7 +177,7 @@ def track_share(old: Node, k: _Keeper, moved: set[str]) -> tuple[float, float, f
         elif any(on in faces and body.intersects(line) for faces, body in bodies):
             under += line.length
     # Drawn again at the same length: one board has the old, and the other the new.
-    return (ends + under) / total, ends, under
+    return (ends + under) / (total or 1.0), ends, under
 
 
 def kept(old: Node, laid: Laid) -> list[Node]:
@@ -210,9 +210,9 @@ def kept(old: Node, laid: Laid) -> list[Node]:
         some = left
 
 
-def taut(sheet: Sheet, n: int) -> float:
-    """How long the strand *n* is at its shortest over the sides it goes over, between the shapes
-    at the corners of each: nothing else is in its way."""
+def pulled(sheet: Sheet, n: int) -> list[np.ndarray]:
+    """The strand *n* at its shortest over the sides it goes over, between the shapes at the
+    corners of each: nothing else is in its way."""
     way = [np.array(p, float) for p in sheet.lines[n].way]
     sides = []
     for c, _ in sheet.marks[n]:
@@ -226,6 +226,12 @@ def taut(sheet: Sheet, n: int) -> float:
             if over:
                 t = ((p - a)[0] * (b - a)[1] - (p - a)[1] * (b - a)[0]) / over
                 way[k] = p + d * min(max(t, 0.0), 1.0)
+    return way
+
+
+def taut(sheet: Sheet, n: int) -> float:
+    """How long that is."""
+    way = pulled(sheet, n)
     return float(sum(np.hypot(*(b - a)) for a, b in zip(way, way[1:], strict=False)))
 
 
@@ -255,7 +261,7 @@ def track_least(old: Node, laid: Laid) -> tuple[float, float]:
                for k in was.keys() | now.keys()}  # fmt: skip
         same = sum(min(was[k], held[k]) if new[k] != was[k] else was[k] for k in new)
         total = was.total() + sum(new.values())
-        out.append((total - 2 * same) / total)
+        out.append((total - 2 * same) / (total or 1.0))
     return out[0], out[1]
 
 
@@ -301,11 +307,15 @@ def paper_board(laid: Laid, poses: dict[str, Pose], move: Move, cu: Copper) -> N
     board[:] = keep
     olds = _numbers(paper)
     for n, (net, at, _, _) in paper.vias.items():
-        like = nodes[olds[n]] if n in olds else next(v for v in nodes if _net(v) == net)
+        if n not in olds and not nodes:
+            continue
+        like = nodes[olds[n]] if n in olds else next(
+            (v for v in nodes if _net(v) == net), nodes[0])  # fmt: skip
         node = copy.deepcopy(like)
         node[1:] = [x for x in node[1:] if not (isinstance(x, list) and x[0] == "uuid")]
-        place = find(node, "at")
-        assert place is not None
+        place, on = find(node, "at"), find(node, "net")
+        assert place is not None and on is not None
+        on[-1] = net
         place[1:3] = [num(c / NM) for c in at]
         board.append(node)
     board += [nodes[n] for n, _ in loose(laid)]

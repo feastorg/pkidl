@@ -582,3 +582,101 @@ So the copper is no longer than at first, and 3 to 4 % longer than if it were dr
 - **The way back is not the way there.** Nothing brings a detour back: that is for `tidy`, as the design has it.
 - **1,200 lines for `repair.py`, `ways.py`, `redraw.py`, `against.py` and `back.py`**, and 270 more in the files of parts B
   and C, where 1,200 were put down for keeping old copper.
+
+# Part E: the tool
+
+```sh
+uv run python experiments/topology/write.py show|picture|around BOARD ...              # what is there
+uv run python experiments/topology/write.py check|put BOARD CHANGE --footprints DIR    # and what is to come
+uv run python experiments/topology/readable.py BOARD ...                               # does the form read back?
+```
+
+[`writing.md`](writing.md) is the guide for whoever writes a change. `put` takes the old board, which KiCad has filled, the
+change and the footprints of the new parts. It writes the board, its circuit as `NEW-circuit.json`, and what was said
+and what chosen as `NEW-chosen.txt`. This is only the tool: that somebody can write with it is the other half of the part.
+
+## Can the readable form be read back?
+
+`readable.py` prints every strand of a board as `show` does, and works out the sides that each goes over and their order from
+those lines and the places of the pads alone. Then it compares.
+
+| Six boards, 518 strands | Open in the form as it was | Not the same, with what was added |
+|---|---|---|
+| Vias in triangles, as in part A's file | 156 | 0 |
+| Vias as corners, as in part C's, and as `show` now has them | 57 | 0 |
+
+Two things were added, and they are only printed where they are needed:
+
+- **Where a branch point is, or a via that is none of the corners**, if no strand of it goes over a side: `NET: NAME lies between A, B
+  and C`. That is 119 of the 156 strands, and 49 of the 57.
+- **On which hand of a strand such a point is**, or on which side of it a strand goes that is straight between two neighbours. It
+  is told among what the strand passes. That is the rest.
+
+The 393 boards of `cases.py` on which no nets touch read back too, both ways. With all hands turned round in one line of each, all 786 were
+noticed.
+
+## How it works
+
+| File | |
+|---|---|
+| `readable.py` | The lines, both ways. In which order two strands go over a side follows from where they part |
+| `change.py` | Reads a change, and holds every name to the board. It goes on after what is wrong |
+| `lead.py` | The shortest way that passes what is said, in order; and what stands in the way if there is none |
+| `putin.py` | The old board with the new parts beside it, the places, and the strands of one placement |
+| `write.py`, `picture.py` | The commands, and a drawing with the names on it |
+
+- **A new part is one that part B has to move**, from beside the board. So its places, the shifting of parts and vias, and the
+  test for room are part B's, and the copper is part D's.
+- **To pass a thing is to go over a line from it to another that it sees.** A thing said to be on one hand is never passed on the other. What
+  is written is laid first, goes over nothing and is never sent another way. The rest is part B's to choose.
+- **Places are tried by** relations given up, parts that have to make way (at most five), and track.
+- **What makes way** is only what is small and is not held to an edge.
+
+## What it did
+
+KiCad 10.0.8. The changes are in `added/`. I wrote them, and I knew the program, so they say nothing of how hard it is.
+
+| | `solar-charger` | `motor-driver` | `made.py` |
+|---|---|---|---|
+| Put in | A capacitor, and a test pad whose track passes between a connector's pin and the edge | A resistor into a line, by way of the back | A chip of six pins into two lines, and its capacitor |
+| 1. Errors beyond the footprints', unconnected | 0, 0 | 0, 0 | 0, 0 |
+| 2. Necks | 8 of 8 | 5 of 5 | none stated |
+| 3. The topology of the plan | yes | yes | yes |
+| 5. Most bare track added, mm | 0.00 | **1.32**, 1.16 | not judged |
+| 6. Other parts moved | 0 | 0 | 0 |
+| Track that differs | 0.025 | 0.034 | not judged |
+| Time in all | 42 s | 82 s | 6 s |
+
+- **`motor-driver` fails condition 5** by the limit of the others, 1 mm: the new line on the back and `/USART_RX` cross more tracks than
+  before. 1.16 is of `/TX_OUT`, a net that the old board did not have, and the judge compares nets by name.
+- **A fourth, crowded, came to nothing**: a second capacitor at `IC1` of `motor-driver`, for which `C1` has to make way. Places
+  were found, and the copper jammed. It is told as wrong, after some minutes. Parts that make way are shown to work on a small board of the tests only.
+
+## The judge on a board with new parts
+
+It can judge one as it is: a new part is told and not counted, and new track counts as track that differs. `--own` takes KiCad's
+report on the bare footprints with those of the new parts among them. Two things I would change, and have not:
+
+- a net that is new, or was parted by a new part, should have the bare track of the net that it came from to compare with;
+- it does not ask whether the new parts and pads are on the board as the circuit has them. `NEW-circuit.json` could be held to that.
+
+## What the form cannot say
+
+- Which side of another track a track keeps to. Nothing may cross, so the pads settle that, but not for a track that ends on another.
+- A name for a new via, and so nothing can be said to pass one.
+- That a part that is there goes elsewhere, or a part is taken out; a part on the back; a pour, a width that changes along the way,
+  a pair, or how much current a new track carries.
+- The place of the lettering. A new part's name may lie over other lettering, and does in all three.
+
+## What is weak
+
+- **A passed thing has to be next to the track.** If another is between, the line is refused, and the writer has to find out which.
+- **A new pad on a net with a pour of its own**, as the supply of `solar-charger`, is joined by a track and not by the pour.
+- **A line that lays an old track anew keeps none of its old sides.** What matters of them has to be said again.
+- **Only the first way that is in the way is named**, and where there are several placements, that of the best one.
+- **Time.** Ways by vias are looked for by trying places. In a crowded spot the copper takes minutes, past the one minute of condition 4.
+- **`make.py` is not always the same to the last digit**: `usb-parallel`, made twice with one program, had 18 of 251 pieces of copper in other
+  places, the first by 0.0001 mm. The version before this part does it too.
+
+Parts C and D were run again on both boards after the changes to their files. All of `cases.py` is right on both sets. The copper of
+part D is the same, piece for piece.

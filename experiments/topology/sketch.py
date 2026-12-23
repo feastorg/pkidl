@@ -14,7 +14,7 @@ from collections import defaultdict
 from collections.abc import Callable, Container, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import cmp_to_key
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import shapely
@@ -59,6 +59,7 @@ class Line:
     way: tuple[XY, ...]
     poured: bool = False  # it is all in a pour of its net, which does as well
     held: bool = False  # it is no strand, but a way that a pour of its net has to keep
+    said: bool = False  # it is written down, and is never sent another way
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,16 @@ class Found:
     nodes: tuple[Node, ...]
     to: str | tuple[int, Face]
     cuts: frozenset[int]
+
+
+class Follow(Protocol):
+    """What a new strand is to pass. How far it has come with that is what the methods take and
+    give, and None is where it may not go."""
+
+    begin: Any
+
+    def over(self, past: Any, at: XY, to: XY, c: Side, t: Face) -> Any: ...
+    def done(self, past: Any, at: XY, to: XY, t: Face) -> bool: ...
 
 
 class Sheet:
@@ -258,25 +269,31 @@ class Sheet:
 
     def way(self, new: Line, start: Iterable[str], corners: Container[str], strands: Container[int],
             price: Callable[[int], float], banned: Container[frozenset] = (), *,
-            over_own: bool = False) -> Found | None:  # fmt: skip
+            over_own: bool = False, follow: Follow | None = None, roomy: bool = True,
+            seen: set[Face] | None = None) -> Found | None:  # fmt: skip
         """The shortest way for the *new* strand from a corner of *start* to one of *corners* or
         onto one of *strands* with room on every side it goes over. *price* says what it costs
         to have a strand give way; one of the new strand's own net never does, but with
-        *over_own* it is no obstacle, as to a pour."""
+        *over_own* it is no obstacle, as to a pour. It passes what *follow* says, and if it is not
+        to be *roomy* nothing is asked of the sides. *seen* gets each triangle it comes to."""
         own = 0 if over_own else math.inf
 
         def give(some: Iterable[int]) -> float:
             return sum(own if self.lines[n].net == new.net else price(n) for n in some)
 
-        heap: list[tuple[float, int, XY, Face, Any, tuple[Node, ...], str, frozenset[int]]] = []
+        heap: list[tuple[float, int, XY, Face, Any, tuple[Node, ...], str, frozenset[int], Any]]
+        heap = []
         count = 0
 
         def push(far: float, at: XY, t: Face, item: Any, nodes: tuple[Node, ...], begun: str,
-                 cuts: frozenset[int]) -> None:  # fmt: skip
+                 cuts: frozenset[int], come: Any) -> None:  # fmt: skip
             nonlocal count
             if math.isfinite(far):
                 count += 1
-                heapq.heappush(heap, (far, count, at, t, item, nodes, begun, cuts))
+                heapq.heappush(heap, (far, count, at, t, item, nodes, begun, cuts, come))
+
+        def ends(come: Any, at: XY, to: XY, t: Face) -> bool:
+            return follow is None or follow.done(come, at, to, t)
 
         every = [tuple(sorted(t)) for t in self.plane.triangles()]
         for name in sorted(start, key=natural):
@@ -284,29 +301,34 @@ class Sheet:
                 i = self.number[name]
                 for t in every:
                     if i in t and self.within(t):
-                        push(0, self.spots[name].at, t, ("corner", i), (), name, frozenset())
+                        push(0, self.spots[name].at, t, ("corner", i), (), name, frozenset(),
+                             follow and follow.begin)  # fmt: skip
         done: set[Any] = set()
         while heap:
-            far, _, at, t, item, nodes, begun, cuts = heapq.heappop(heap)
+            far, _, at, t, item, nodes, begun, cuts, come = heapq.heappop(heap)
             if item == "end":
                 to = nodes[-1]
                 return Found(far, begun, nodes[:-1], to, cuts)  # type: ignore[arg-type]
-            if (item, t) in done:
+            if (item, t, come) in done:
                 continue
-            done.add((item, t))
+            done.add((item, t, come))
+            if seen is not None:
+                seen.add(t)
             rim = self.rim(t)
             for i in t:
                 name = self.names[i]
-                if name in corners and name != begun:
+                if name in corners and name != begun and ends(come, at, self.spots[name].at, t):
                     more = rim.between(item, ("corner", i))
                     push(far + math.dist(at, self.spots[name].at) + give(more - cuts), at, t,
-                         "end", (*nodes, name), begun, cuts | more)  # type: ignore[arg-type]  # fmt: skip
+                         "end", (*nodes, name), begun, cuts | more, come)  # type: ignore[arg-type]  # fmt: skip
             for chord in rim.chords:
                 if chord[0] in strands:
                     more = rim.onto(item, chord)
                     x = self._on(chord[0], t, at)
+                    if not ends(come, at, x, t):
+                        continue
                     push(far + math.dist(at, x) + give(more - cuts), at, t, "end",
-                         (*nodes, (chord[0], t)), begun, cuts | more)  # type: ignore[arg-type]  # fmt: skip
+                         (*nodes, (chord[0], t)), begun, cuts | more, come)  # type: ignore[arg-type]  # fmt: skip
             for c, g in rim.gaps:
                 if c == item[0] or c in self.wall or frozenset((item[0], c)) in banned:
                     continue
@@ -317,7 +339,7 @@ class Sheet:
                     rows.append(past)
                 for a, b, row, wall in rows:
                     row = [n for n in row if n not in gone]
-                    if self._over(a, b, row, new, wall):
+                    if roomy and self._over(a, b, row, new, wall):
                         fit = [n for n in dict.fromkeys(row) if n is not None and not self._over(
                             a, b, [x for x in row if x != n], new, wall)]  # fmt: skip
                         if not fit:
@@ -325,9 +347,18 @@ class Sheet:
                         gone.add(min(fit, key=lambda n: (give([n]), n)))
                 else:
                     p = self.point(c, self._middle(c, g))
+                    now = come if follow is None else follow.over(come, at, p, c, t)
+                    if follow is not None and now is None:
+                        continue
                     push(far + math.dist(at, p) + give(gone - cuts), p, self.beyond(c, t), (c, g),
-                         (*nodes, (c, g)), begun, frozenset(gone))  # fmt: skip
+                         (*nodes, (c, g)), begun, frozenset(gone), now)  # fmt: skip
         return None
+
+    def reach(self, new: Line, start: str) -> set[Face]:
+        """The triangles that the *new* strand has a way to from *start*."""
+        out: set[Face] = set()
+        self.way(new, {start}, (), (), lambda n: math.inf, seen=out)
+        return out
 
     def _row(self, a: Node) -> list[int | None]:
         """The strands over a side, with None where a new one would be."""
@@ -388,6 +419,24 @@ class Sheet:
         """Every cut between two things of the layer that see each other, with what it has and
         needs. With *near*, only those from a thing it names, or that a strand in *of* goes
         through."""
+        cuts, over = self._cut()
+        return [self._gap(cuts, k, over[k], self.lines) for k, (a, b, *_) in enumerate(cuts[0])
+                if near is None or a.name in near or b.name in near
+                or any(s in of for s in over[k])]  # fmt: skip
+
+    def gaps_of(self, new: Line, found: Found) -> list[Gap]:
+        """The gaps that the *new* strand would go through by the way *found*, to a corner, as if
+        nothing gave way to it."""
+        cuts, over = self._cut()
+        way = (self.spots[found.start].at, *(self.point(c, self._middle(c, g))
+               for c, g in found.nodes), self.spots[str(found.to)].at)  # fmt: skip
+        lines = [*self.lines, replace(new, ends=(found.start, str(found.to)), way=way)]
+        some = sorted(map(int, cuts[1].query(LineString(way), predicate="intersects")))
+        out = [self._gap(cuts, k, {*over[k], len(self.lines)}, lines) for k in some]
+        return [g for g in out if len(self.lines) in g.lines]
+
+    def _cut(self) -> tuple[tuple, dict[int, set[int]]]:
+        """Every cut of the layer, and the strands that go over each."""
         some = [s for s in self.spots.values() if s.shape is not None and s.kind != "edge"]
         key = (self.layer, tuple((s.name, s.at) for s in some),
                tuple(self.spots[n].at for pair in self.walls for n in pair))  # fmt: skip
@@ -396,29 +445,30 @@ class Sheet:
                 del _SEEN[next(iter(_SEEN))]
             _SEEN[key] = _cuts(some, self.edge(), [
                 LineString([self.spots[n].at for n in pair]) for pair in self.walls])  # fmt: skip
-        found, tree, points, times = _SEEN[key]
-        over: dict[int, set[int]] = defaultdict(set)
-        if found and self.lines:
-            for s, k in tree.query([LineString(x.way) for x in self.lines],
-                                   predicate="intersects").T:  # fmt: skip
-                over[int(k)].add(int(s))
-        out = []
-        for k, (a, b, arc, has) in enumerate(found):
-            if near is not None and a.name not in near and b.name not in near and not any(
-                s in of for s in over[k]):  # fmt: skip
-                continue
-            row = []
-            for s in sorted(over[k]):
-                x = self.lines[s]
-                if (one := (k, x.way, x.ends)) not in times:
-                    times[one] = _times(x, arc, (a, b), points)
-                row += [(d, s) for d in times[one]]
-            row = [s for _, s in sorted(row)]
-            needs = needed(self.copper, a, b, [self.lines[s] for s in row])
-            p, q = ((int(x), int(y)) for x, y in arc[1:3])
-            out.append(Gap(self.layer, a, b, has, needs, tuple(row),
-                           tuple(self.lines[s].net for s in row), (p, q)))  # fmt: skip
-        return out
+        if self._through is None:
+            self._through = defaultdict(set)
+            if _SEEN[key][0] and self.lines:
+                for s, k in _SEEN[key][1].query([LineString(x.way) for x in self.lines],
+                                                predicate="intersects").T:  # fmt: skip
+                    self._through[int(k)].add(int(s))
+        return _SEEN[key], self._through
+
+    _through: dict[int, set[int]] | None = None
+
+    def _gap(self, cuts: tuple, k: int, over: Iterable[int], lines: list[Line]) -> Gap:
+        found, _, points, times = cuts
+        a, b, arc, has = found[k]
+        row = []
+        for s in sorted(over):
+            x = lines[s]
+            if (one := (k, x.way, x.ends)) not in times:
+                times[one] = _times(x, arc, (a, b), points)
+            row += [(d, s) for d in times[one]]
+        row = [s for _, s in sorted(row)]
+        needs = needed(self.copper, a, b, [lines[s] for s in row])
+        p, q = ((int(x), int(y)) for x, y in arc[1:3])
+        return Gap(self.layer, a, b, has, needs, tuple(row), tuple(lines[s].net for s in row),
+                   (p, q))  # fmt: skip
 
 
 SEEN = 16  # how many placements' cuts are remembered

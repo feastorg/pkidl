@@ -1,0 +1,7 @@
+# A filter for the thermistor, where its wires come in, and a pad to measure it at.
+part C117, 100nF, Capacitors_SMD:C_0805: 1 Net-(C101-Pad1), 2 GND
+part TP1, TEMP, own:TestPad_1.5mm: 1 Net-(C101-Pad1)
+place C117: near J101.1 within 5 mm, must left of J101
+place TP1: near J101.2 within 6 mm, above J101
+Net-(C101-Pad1): J101.1 to TP1.1, front, past J101.2 on its left; the edge on its right
+Net-(C101-Pad1): C117.1 to any, front

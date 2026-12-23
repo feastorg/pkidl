@@ -46,13 +46,18 @@ def strip(board: Node) -> Node:
         isinstance(k, list) and str(k[0]) == "keepout" for k in n))]  # type: ignore[return-value]  # fmt: skip
 
 
-def told(copper: Copper) -> str:
-    """The topology of *copper*, with its signal vias and loose ends as corners."""
+def pinned(copper: Copper) -> Copper:
+    """*copper* with its signal vias and loose ends as corners."""
     found = nets(copper)
     names = _names(copper, found)
     signal = {j[1]: names.get(j, f"{net.name}:via:{n}")
               for net in found.values() for n, j in enumerate(sorted(net.signal()))}  # fmt: skip
-    return dump(topology(with_vias(copper, signal)))
+    return with_vias(copper, signal)
+
+
+def told(copper: Copper) -> str:
+    """The topology of *copper*, with those as corners."""
+    return dump(topology(pinned(copper)))
 
 
 @dataclass

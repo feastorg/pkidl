@@ -28,6 +28,7 @@ from plan import TRACK_MORE, loose, track_least, track_share, write
 from sketch import Gap
 
 from pkidl.circuit import Pin, natural
+from pkidl.keep import _Keeper
 from pkidl.placement import Pose, _moved, _overlap, _turned
 from pkidl.units import Length
 
@@ -60,11 +61,11 @@ class Try:
 class Solver:
     def __init__(self, move: Move) -> None:
         self.move = move
-        self.paper = Paper.of(load(move.start / "before.kicad_pcb"))
-        self.k = k = keeper(move)
+        self.paper = self._paper()
+        self.k = k = self._keeper()
         self.start = dict(k.poses)
-        still = replace(move, by=(0, 0))
-        self.was = {r: p for r, p in keeper(still).poses.items()}
+        self.was = {r: p for r, p in keeper(replace(move, by=(0, 0))).poses.items()} if (
+            any(move.by)) else dict(k.poses)  # fmt: skip
         self.others = set(k.poses) - set(move.about)
         about = {r for r in move.about if r in k.poses}
         self.must = {r for r in self.others if not clear(k, r, k.poses[r], about)}
@@ -77,6 +78,13 @@ class Solver:
         self.pulsed = {r for r in k.poses if self._pulsed(r)}
         self.found: dict[tuple, tuple[list, Iterator]] = {}
         self.nowhere = ""  # what last had no place
+        self.fits: list[tuple[Try, Laid]] = []  # all placements that do, the best first
+
+    def _keeper(self) -> _Keeper:
+        return keeper(self.move)
+
+    def _paper(self) -> Paper:
+        return Paper.of(load(self.move.start / "before.kicad_pcb"))
 
     def on(self, ref: str, of: set[str] | None = None) -> list[str]:
         """What of the parts that the move is about, or *of*, *ref* is not clear of where it was,
@@ -212,6 +220,9 @@ class Solver:
         finally:
             k.poses = was
 
+    def lay(self, poses: dict[str, Pose], put: dict[str, XY]) -> Laid:
+        return lay(self.paper, self.move, poses, put)
+
     # Placements
 
     def _places(self, unit: tuple[str, ...], stay: frozenset[str]) -> Iterator[tuple[int, dict]]:
@@ -265,6 +276,11 @@ class Solver:
         out = tuple(sorted((r, k.poses[r]) for r in ours if k.poses[r] != self.start[r]))
         k.poses = dict(self.start)
         return Try(out, (), order, avoid)
+
+    def all_begun(self, pool: ProcessPoolExecutor) -> list[tuple[list[Try], str]]:
+        """The placements to begin with, by the order that the parts are placed in, each with what
+        has no place."""
+        return list(pool.map(_begun, islice(permutations(units(self.k, self.must)), ORDERS)))
 
     def begun(self, order: tuple[tuple[str, ...], ...]) -> list[Try]:
         one = self.place(order, ())
@@ -444,7 +460,7 @@ def _begun(order: tuple[tuple[str, ...], ...]) -> tuple[list[Try], str]:
 def _work(one: Try) -> tuple[Laid | None, list[str], list[Try]]:
     """What came of *one*: its strands, or else what stood in the way and what to try next."""
     assert _SOLVER is not None
-    laid = lay(_SOLVER.paper, _SOLVER.move, {**_SOLVER.start, **dict(one.poses)}, dict(one.put))
+    laid = _SOLVER.lay({**_SOLVER.start, **dict(one.poses)}, dict(one.put))
     if laid.ok:
         # It may be enough to shift a via, in place of sending strands another way.
         more = _SOLVER.shifted(one, laid.first) if laid.first and not one.put else []
@@ -472,8 +488,7 @@ def solve(s: Solver, say: bool = False) -> Answer:
     ranks: dict[Try, Rank] = {}
     tried, nearest = 0, 0.0
     with ProcessPoolExecutor(AT_ONCE, mp_context=get_context("fork")) as pool:
-        orders = list(islice(permutations(units(s.k, s.must)), ORDERS))
-        begun = list(pool.map(_begun, orders))
+        begun = s.all_begun(pool)
         queue = {(t.poses, t.put): t for some, _ in begun for t in some}
         if not queue:
             return Answer(None, None, sorted({lost for _, lost in begun}), 0)
@@ -521,6 +536,7 @@ def solve(s: Solver, say: bool = False) -> Answer:
             first = min(first, tried) if good else first
             good.sort(key=lambda g: g[:2])
             nearest = min((ranks[g[2]][3] for g in good if g[0][0] == good[0][0][0]), default=0.0)
+    s.fits = [(one, laid) for _, _, one, laid in good]
     if good:
         _, _, one, laid = good[0]
         return Answer(one, laid, [], tried)

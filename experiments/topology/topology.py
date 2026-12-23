@@ -460,43 +460,10 @@ def _complete(t: Topology) -> list[str]:
 # For people
 
 
-def passed(layer: Layer, s: Thread) -> list[tuple[str, str]]:
-    """Each corner that *s* goes by, in order, and the hand it is on."""
-    if not s.word:
-        return []
-    first = s.word[0]
-    start = triangles(layer, s)[0]
-    t = next(t for t in layer.triangles if {*t} == start)
-    # Out of a triangle whose corners go clockwise, the first corner of the side is on the left.
-    k = next(k for k in range(3) if {t[k], t[(k + 1) % 3]} == {*first})
-    left, right = t[k], t[(k + 1) % 3]
-    out = [(left, "left"), (right, "right")]
-    for before, w in zip(s.word, s.word[1:], strict=False):
-        if w == before:
-            left, right = right, left  # round a via or a branch, and back over the same side
-            out += [(left, "left"), (right, "right")]
-        elif left in w:
-            right = w[0] if w[1] == left else w[1]
-            out.append((right, "right"))
-        else:
-            left = w[0] if w[1] == right else w[1]
-            out.append((left, "left"))
-    return out
-
-
 def show(t: Topology) -> str:
-    out = []
-    for layer in t.layers:
-        for s in layer.strands.values():
-            told: list[tuple[str, list[str]]] = []
-            for name, hand in passed(layer, s):
-                if told and told[-1][0] == hand:
-                    told[-1][1].append(name)
-                else:
-                    told.append((hand, [name]))
-            by = "; ".join(f"{' '.join(some)} on its {hand}" for hand, some in told)
-            out.append(f"{s.net}: {s.ends[0]} to {s.ends[1]}, {layer.name}, {s.width} mm"
-                       + (f", past {by}" if by else ""))  # fmt: skip
+    from readable import face, lines  # it reads and writes what is here
+
+    out = lines(t)
     for name, net, layer, pads, points in t.pours:
         hows: dict[str, list[str]] = defaultdict(list)
         for p, how in pads:
@@ -507,7 +474,7 @@ def show(t: Topology) -> str:
         said += [f"vias that carry: {' '.join(vias)}"] if vias else []
         said += [f"tracks at {' '.join(points)}"] if points else []
         rest = ", which has the rest of the layer" if t.rest.get(layer) == net else ""
-        out.append(f"pour of {net}, {layer}{rest}: {'; '.join(said)}")
+        out.append(f"pour of {net}, {face(layer)}{rest}: {'; '.join(said)}")
     out += sorted({f"stitched: {' and '.join(to)}" for _, _, carries, to in t.vias
                    if not carries and len(to) > 1})  # fmt: skip
     return "\n".join(out) + "\n"

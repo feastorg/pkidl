@@ -73,9 +73,10 @@ class Layer:
         while not self._carried():
             pass
         self._put_in()
-        self._joined()
-        self._own_vias()
-        self._room()
+        if self._written():
+            self._joined()
+            self._own_vias()
+            self._room()
         self.out.parted = self._parted() if self.out.ok else []
         for layer, sheet in self.sheets.items():
             self.sheets[layer] = sheet.again(lines=[x for x in sheet.lines if not x.held])
@@ -245,8 +246,14 @@ class Layer:
 
     # The strands
 
+    def _written(self) -> bool:
+        """Lay the strands that are written down, if there are any. False if one cannot be."""
+        return True
+
     def _price(self, sheet: Sheet, n: int) -> float:
         x = sheet.lines[n]
+        if x.said:
+            return math.inf
         if x.poured:
             return POURED
         return GIVES * (1 + self.weight[x.net])
@@ -421,8 +428,7 @@ class Layer:
                     to = str(found.to)
                     tried.discard(to)
                     # A way over the sides that has room there may still not fit between two pads.
-                    now = sheet.with_(new, replace(found, cuts=frozenset()), "")
-                    lacks = [g for g in now.gaps(near=(), of={len(now.lines) - 1}) if g.full]
+                    lacks = [g for g in sheet.gaps_of(new, found) if g.full]
                     full += [max(lacks, key=lambda g: g.needs - g.has)] if lacks else []
                     if not lacks:
                         done.add(to)
@@ -525,7 +531,7 @@ class Layer:
             for g in full[:1]:
                 for n, by in ((n, by) for n in dict.fromkeys(g.lines)
                               for by in (LineString(g.ends), None)):  # fmt: skip
-                    if self.sheets[g.layer].lines[n].held:
+                    if self.sheets[g.layer].lines[n].held or self.sheets[g.layer].lines[n].said:
                         continue
                     tried += 1
                     was = self._state()

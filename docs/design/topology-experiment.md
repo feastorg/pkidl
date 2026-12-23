@@ -115,6 +115,11 @@ and a move of nothing gives the board back byte for byte. Two things are to be k
 
 `usb-serial-card`, which decides nothing, fails again.
 
+**How E is judged**, set down before anybody wrote anything. Three writers, each by themselves, have the guide
+(`experiments/topology/writing.md`), the old board, its picture and its tracks in words. None has seen the
+program's code. E has passed if at least two of the three end with a board that meets the conditions. Every try
+is counted, and the time to the first board and to the last.
+
 ## The conditions
 
 1. KiCad finds no error that the footprints do not have by themselves, and nothing unconnected.

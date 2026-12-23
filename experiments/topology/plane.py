@@ -63,6 +63,7 @@ class Plane:
     names: list[str]
     at: np.ndarray
     third: dict[tuple[int, int], int] = field(default_factory=dict)
+    _sides: tuple[list[Side], np.ndarray] | None = None  # until a triangle is put in
 
     @classmethod
     def over(cls, names: list[str], at: np.ndarray) -> Plane:
@@ -80,6 +81,7 @@ class Plane:
 
     def _add(self, a: int, b: int, c: int) -> None:
         self.third[a, b], self.third[b, c], self.third[c, a] = c, a, b
+        self._sides = None
 
     def triangles(self) -> list[tuple[int, int, int]]:
         return [(a, b, c) for (a, b), c in self.third.items() if a < b and a < c]
@@ -119,8 +121,10 @@ class Plane:
     def word(self, way: Sequence[XY] | np.ndarray) -> list[Over]:
         """Each side that *way* goes over, in order. One that it only touches at a corner it sets
         out from or comes to is not gone over."""
-        sides = self.sides()
-        ij = np.array(sides)
+        if self._sides is None:
+            some = self.sides()
+            self._sides = some, np.array(some)
+        sides, ij = self._sides
         line = np.array(way, np.int64)
         points = tuple((int(x), int(y)) for x, y in line)
         out = []
