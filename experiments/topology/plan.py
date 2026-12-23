@@ -13,12 +13,13 @@ from check import with_vias
 from copper import NM, Copper, Corner, Joint, Pair, Strand, Via, nm, xy
 from judge import bench, read
 from lay import Laid
+from nets import nets
 from paper import OUT, Move, Paper, _inside
 from same import differences
 from shapely.geometry import Point, box
 from shapely.ops import unary_union
 from sketch import Sheet
-from topology import dump, show, topology
+from topology import _names, dump, show, topology
 
 from pkidl.fill import _layers, _net, _pad_shape
 from pkidl.importer import _property
@@ -94,6 +95,17 @@ def as_copper(laid: Laid, poses: dict[str, Pose], move: Move) -> Copper:
         if named.get(n) in {j for s in strands for j in s.ends}:
             piece = was.pieces[k]
             out.runs.setdefault(piece.net, []).append((named[n], ("pour", k), piece.layer))
+    # A pour of the ground that has come apart is as many pours.
+    for k, some, _ in laid.parted:
+        piece, new = out.pieces[k], len(out.pieces)
+        mine = {named[n] for n in some}
+        out.pieces = [*out.pieces, replace(piece, pads={
+            n: how for n, how in piece.pads.items() if n in some})]  # fmt: skip
+        out.pieces[k] = replace(piece, pads={
+            n: how for n, how in piece.pads.items() if n not in some})  # fmt: skip
+        for told in (out.joins, out.runs):
+            told[piece.net] = [(a, ("pour", new), on) if b == ("pour", k) and a in mine else
+                               (a, b, on) for a, b, on in told.get(piece.net, [])]  # fmt: skip
     return out
 
 
@@ -247,18 +259,16 @@ def track_least(old: Node, laid: Laid) -> tuple[float, float]:
     return out[0], out[1]
 
 
-def paper_board(laid: Laid, poses: dict[str, Pose], move: Move, cu: Copper) -> Node:
-    """The old board with its parts and edge where the plan has them. The old tracks that clear
-    everything stay, no pour is on it, and each strand's way is a thin line on a layer of notes:
-    it says which side of things the strand goes, and nothing of where its copper would be."""
-    board = copy.deepcopy(read(move.start / "before.kicad_pcb"))
-    paper = laid.paper
+def placed(old: Node, poses: dict[str, tuple[int, int, float]], move: Move) -> Node:
+    """The *old* board with its parts at *poses*, and with the edge of the *move* gone."""
+    board = copy.deepcopy(old)
     for fp in find_all(board, "footprint"):
-        ref = _property(fp, "Reference")
-        x, y, turn, _ = cu.poses[ref]
+        x, y, turn = poses[_property(fp, "Reference")]
         at = find(fp, "at")
         assert at is not None
         by = (turn - (float(at[3]) if len(at) > 3 else 0)) % 360
+        if not by and (x, y) == xy(fp, "at"):
+            continue
         at[1:] = [num(x / NM), num(y / NM), num(turn)]
         for item in fp:
             if by and isinstance(item, list) and item[0] in ("pad", "fp_text", "property"):
@@ -272,8 +282,18 @@ def paper_board(laid: Laid, poses: dict[str, Pose], move: Move, cu: Copper) -> N
                 continue
             for end in ("start", "mid", "end", "center"):
                 p = find(item, end)
-                if p is not None:
+                if p is not None and move.moved(xy(item, end)) != xy(item, end):
                     p[1:3] = [num(v / NM) for v in move.moved(xy(item, end))]
+    return board
+
+
+def paper_board(laid: Laid, poses: dict[str, Pose], move: Move, cu: Copper) -> Node:
+    """The old board with its parts and edge where the plan has them. The old tracks that clear
+    everything stay, no pour is on it, and each strand's way is a thin line on a layer of notes:
+    it says which side of things the strand goes, and nothing of where its copper would be."""
+    old = read(move.start / "before.kicad_pcb")
+    board = placed(old, {r: p[:3] for r, p in cu.poses.items()}, move)
+    paper = laid.paper
     nodes = sorted(find_all(board, "via"), key=lambda v: (_net(v), xy(v, "at")))
     stay = {id(t) for t in kept(board, laid)}
     keep = [t for t in board if not isinstance(t, list) or not t or (
@@ -313,6 +333,8 @@ def write(name: str, said: dict, laid: Laid, poses: dict[str, Pose], move: Move)
     said["corners"] = {n: {"net": k.net, "at_nm": [*k.at], "layers": [*k.shapes], "size_nm": round(
         next(iter(k.shapes.values())).bounds[2] - next(iter(k.shapes.values())).bounds[0])}
         for n, k in pinned.corners.items() if n not in cu.corners}  # fmt: skip
+    said["points"] = {name: [j[1], j[2]] for j, name in _names(pinned, nets(pinned)).items()
+                      if j[0] == "point"}  # fmt: skip
     file = topology(pinned)
     said["laid_afresh"] = [line for line in show(file).splitlines() if not line.startswith("pour")
                            and any(f" {r}." in line.split(", ")[0] for r in back)]  # fmt: skip

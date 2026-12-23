@@ -119,7 +119,7 @@ class Growth:
             for layer, p in s.at.items():
                 r = scene.via[0] / 2 if s.kind == "via" else 0.0
                 self.ends[s.name, layer] = add(p + (self.off[layer], 0), s.net, r,
-                                               s.kind == "fixed", True, 0)  # fmt: skip
+                                               s.still or s.kind == "fixed", True, 0)  # fmt: skip
         self.chains: list[list[int]] = []
         for n, (run, way) in enumerate(zip(scene.runs, ways, strict=True)):
             inner = _spaced(way)[1:-1]
@@ -130,7 +130,7 @@ class Growth:
                     self.ends[end, run.layer] = add(p + off, run.net, run.width / 2, True, False,
                                                     n)  # fmt: skip
                 chain.append(self.ends[end, run.layer])
-            mid = [add(p + off, run.net, run.width / 2, False, False, n) for p in inner]
+            mid = [add(p + off, run.net, run.width / 2, run.still, False, n) for p in inner]
             chain[1:1] = mid
             self.chains.append(chain)
             links += list(zip(chain, chain[1:], strict=False))
@@ -197,10 +197,11 @@ class Growth:
     def _put(self) -> None:
         """Tell the scene where everything is."""
         for (name, layer), i in self.ends.items():
-            if name in self.scene.spots:
+            if name in self.scene.spots and not self.still[i]:
                 self.scene.spots[name].at[layer] = self.x[i] - (self.off[layer], 0)
         for run, way in zip(self.scene.runs, self.ways(), strict=True):
-            run.way = way
+            if not run.still:
+                run.way = way
 
     def _step(self, size: float, pull: float) -> float:
         x, count = self.x, len(self.x)

@@ -18,6 +18,8 @@ from __future__ import annotations
 import heapq
 import math
 from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
 
 import numpy as np
 import shapely
@@ -32,21 +34,60 @@ OFF = 1e-5  # millimetres: a line by a thing is this far off it, and not on its 
 BUNCH = 0.00005  # millimetres: lines this near each other are a bunch
 BEND = 0.15  # millimetres: what a bend of 45 degrees costs, and one of 90 three times that
 BARE = 2.0  # what a millimetre along another layer's track costs more
+KEPT = 0.85  # what a millimetre of old track costs: worth a little, and not a jog for a short piece
+SHARED = 0.02  # and one along a strand of its net that is there anyway: no copper is added
+CROSSED = 2e-4  # millimetres
 TIMES = 12  # how often each strand is tried
 # What is this near a strand, in millimetres, has lines by it, and of each of the four kinds of
 # line so many are looked at: at first, and then.
 NEAR = (0.05, 24), (0.12, 48), (0.6, 80)
 
 
-def drawn(puller: Puller) -> list[Run]:
+@dataclass
+class Old:
+    """The track that a strand may lie on for less than new track costs: what its net *had* there
+    and nobody uses now, and what is still *there*, of the strands that it meets at an end."""
+
+    had: BaseGeometry
+    there: BaseGeometry
+    points: np.ndarray  # the ends of each piece of both, two by two
+
+    @classmethod
+    def of(cls, had: BaseGeometry, there: BaseGeometry) -> Old:
+        some = [
+            np.stack([w[:-1], w[1:]], 1)
+            for shape in (had, there)
+            for line in shapely.get_parts(shape)
+            if len(w := shapely.get_coordinates(line)) > 1
+        ]
+        pieces = np.concatenate(some) if some else np.zeros((0, 2, 2))
+        both = [shape.buffer(SAME, cap_style="flat") for shape in (had, there)]
+        for shape in both:
+            shapely.prepare(shape)
+        return cls(both[0].difference(both[1]), both[1], pieces)
+
+    def saves(self, links: np.ndarray | LineString) -> np.ndarray:
+        """By how much less *links* cost, for what of each is on the old track. A line that only
+        goes over that is on it for less than ``CROSSED``."""
+        out: np.ndarray | float = 0.0
+        for shape, less in ((self.had, 1 - KEPT), (self.there, 1 - SHARED)):
+            on = shapely.length(shapely.intersection(links, shape))
+            out = out + np.where(on > CROSSED, on, 0.0) * less
+        return np.asarray(out)
+
+
+NONE = Old.of(LineString(), LineString())
+
+
+def drawn(puller: Puller, old: Callable[[Run], Old] = lambda _: NONE) -> list[Run]:
     """Draw every strand at multiples of 45 degrees that can be, and every passage, which would
-    be a wall at an angle to the rest; the strands that cannot."""
-    runs = puller.scene.runs
+    be a wall at an angle to the rest; the strands that cannot. With *old* it keeps to that."""
+    runs = [r for r in puller.scene.runs if not r.still]
     left = runs
     for _ in range(TIMES):
         before = len(puller.moves)
         for r in sorted(runs, key=lambda r: (r.line.length, r.name)):
-            _draw(puller, r)
+            _draw(puller, r, old=old)
         left = [r for r in runs if not at_eighths(r.way) and not r.name.startswith(HELD)]
         if len(puller.moves) == before:
             break
@@ -68,13 +109,14 @@ def at_eighths(way: np.ndarray) -> bool:
     return bool(((d.min(1) < 2e-6) | (np.abs(d[:, 0] - d[:, 1]) < 2e-6)).all())
 
 
-def _draw(puller: Puller, run: Run, anyhow: bool = True) -> None:
+def _draw(puller: Puller, run: Run, anyhow: bool = True,
+          old: Callable[[Run], Old] = lambda _: NONE) -> None:  # fmt: skip
     if run.line.length < 1e-6 or not puller.stirred("eighths", run):
         return
-    under = _under(puller, run)
+    olds, under = old(run), _under(puller, run)
     halo = shapely.union_all(under)
     shapely.prepare(halo)
-    old = _cost(run.way, halo) if at_eighths(run.way) or not anyhow else math.inf
+    was = _cost(run.way, halo, olds) if at_eighths(run.way) or not anyhow else math.inf
     free, taken = puller.about(run)
     if (found := within(free, run)) is None:
         return
@@ -84,12 +126,26 @@ def _draw(puller: Puller, run: Run, anyhow: bool = True) -> None:
         taut = cut.tightened(now)
     except ValueError:
         return
-    for near, most in NEAR:
-        way = _path(taut, part, taken, near, most, under, halo)
-        if way is not None and _alike(cut, way, taut):
-            if _cost(way, halo) < old - 1e-3:
-                puller.move(run, way)
+    # The cheapest way may go round the other side of something. Then it is kept to the triangles
+    # that the taut one goes through, and those beside them, or without.
+    for room in (lambda: part, lambda: _sleeve(cut, taut, 1), lambda: _sleeve(cut, taut, 0)):
+        area = room()
+        for near, most in NEAR:
+            way = _path(taut, area, taken, near, most, under, halo, olds)
+            if way is not None and _alike(cut, way, taut):
+                if _cost(way, halo, olds) < was - 1e-3:
+                    puller.move(run, way)
+                return
+        if at_eighths(run.way) and olds is NONE:
             return
+
+
+def _sleeve(cut: Free, taut: np.ndarray, more: int) -> BaseGeometry:
+    """The triangles of *cut* that *taut* goes through, with so many *more* on each side."""
+    some = {*cut._row(taut)}
+    for _ in range(more):
+        some |= {m for n in some for m, _ in cut.next[n]}
+    return shapely.union_all([shapely.Polygon(cut.rings[n]) for n in sorted(some)]).buffer(OFF / 10)
 
 
 def _alike(cut: Free, way: np.ndarray, taut: np.ndarray) -> bool:
@@ -112,22 +168,26 @@ def _under(puller: Puller, run: Run) -> list[BaseGeometry]:
             and r.net not in (run.net, *scene.topology.rest.values())]  # fmt: skip
 
 
-def _cost(way: np.ndarray, halo: BaseGeometry) -> float:
+def _cost(way: np.ndarray, halo: BaseGeometry, olds: Old = NONE) -> float:
     d = np.diff(way, axis=0)
     angle = np.arctan2(d[:, 1], d[:, 0])
     turns = np.abs((np.diff(angle) + math.pi) % (2 * math.pi) - math.pi) / (math.pi / 4)
     return float(np.hypot(*d.T).sum() + BEND * (turns**1.58).sum()
-                 + BARE * LineString(way).intersection(halo).length)  # fmt: skip
+                 + BARE * LineString(way).intersection(halo).length
+                 - olds.saves(shapely.linestrings(np.stack([way[:-1], way[1:]], 1))).sum()
+                 )  # fmt: skip
 
 
 def _path(taut: np.ndarray, part: BaseGeometry, taken: list[BaseGeometry], near: float, most: int,
-          under: list[BaseGeometry], halo: BaseGeometry) -> np.ndarray | None:  # fmt: skip
+          under: list[BaseGeometry], halo: BaseGeometry, olds: Old = NONE
+          ) -> np.ndarray | None:  # fmt: skip
     """The cheapest path in *part* over the lines that go by the corners of *taut* and by each of
     what is *taken* that is *near* it. *halo* is all of what it had better not be *under*."""
     line = LineString(taut)
     # Two pieces in place of a straight one go no further off it than a fifth of its length.
     reach = near + 0.3 + 0.21 * float(np.hypot(*np.diff(taut, axis=0).T).max())
-    area = part.intersection(line.buffer(reach))
+    about = [line, *shapely.linestrings(olds.points)] if len(olds.points) else [line]
+    area = part.intersection(shapely.union_all(about).buffer(reach))
     area = next((p for p in shapely.get_parts(area) if p.dwithin(Point(taut[0]), 1e-5)), area)
     shapely.prepare(area)
     # The four kinds of line, each by one number: how far off the origin it is.
@@ -136,6 +196,10 @@ def _path(taut: np.ndarray, part: BaseGeometry, taken: list[BaseGeometry], near:
     some: list[list[tuple[float, float]]] = [
         [(far, float(k @ p)) for far, p in marks] for k in kinds
     ]
+    # And each that a piece of the old track is on.
+    for p, q in olds.points:
+        k = int(np.argmin(np.abs((q - p) @ kinds.T) / np.hypot(*kinds.T)))
+        some[k].append((-1.0, float(kinds[k] @ p)))
     # And those that go by a gap in the ground as near as they may without being over it.
     for shape in (s for s in (*taken, *under) if s.dwithin(line, near)):
         far = shape.distance(line)
@@ -169,7 +233,7 @@ def _path(taut: np.ndarray, part: BaseGeometry, taken: list[BaseGeometry], near:
     links = shapely.linestrings(np.array([[points[p], points[q]] for p, q, _ in pairs]))
     good = shapely.covers(area, links)
     bare = shapely.length(shapely.intersection(links, halo))
-    long = shapely.length(links)
+    long = shapely.length(links) - olds.saves(links)
     next_: dict[tuple[int, int], list[tuple[tuple[int, int], int, float]]] = defaultdict(list)
     for (p, q, k), ok, cost in zip(pairs, good, long + BARE * bare, strict=True):
         if ok:
@@ -177,7 +241,8 @@ def _path(taut: np.ndarray, part: BaseGeometry, taken: list[BaseGeometry], near:
             next_[p].append((q, way, float(cost)))
             next_[q].append((p, (way + 4) % 8, float(cost)))
     ends = [(round(p[0] * 1e5), round(p[1] * 1e5)) for p in (taut[0], taut[-1])]
-    found = _cheapest(next_, points, *(_nearest(points, e) for e in ends))
+    found = _cheapest(next_, points, *(_nearest(points, e) for e in ends),
+                      SHARED if len(olds.points) else 1.0)  # fmt: skip
     if found is None:
         return None
     way = np.array([points[k] for k in found])
@@ -210,8 +275,8 @@ def _nearest(points: dict, key: tuple[int, int]) -> tuple[int, int]:
         key=lambda k: (k not in points, k))  # fmt: skip
 
 
-def _cheapest(links: dict, points: dict, start: tuple[int, int], end: tuple[int, int]
-              ) -> list[tuple[int, int]] | None:  # fmt: skip
+def _cheapest(links: dict, points: dict, start: tuple[int, int], end: tuple[int, int],
+              least: float = 1.0) -> list[tuple[int, int]] | None:  # fmt: skip
     if end not in points:
         return None
     ex, ey = points[end]
@@ -235,7 +300,7 @@ def _cheapest(links: dict, points: dict, start: tuple[int, int], end: tuple[int,
                 continue
             x, y = points[to]
             dx, dy = abs(x - ex), abs(y - ey)
-            ahead = max(dx, dy) + (math.sqrt(2) - 1) * min(dx, dy)
+            ahead = least * (max(dx, dy) + (math.sqrt(2) - 1) * min(dx, dy))
             on_ = far + cost + BEND * turn**1.58
             heapq.heappush(heap, (on_ + ahead, on_, to, on, (at, way)))
     return None

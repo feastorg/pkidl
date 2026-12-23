@@ -64,6 +64,7 @@ class Spot:
     net: str
     kind: str  # via, branch or end, or fixed: it is in its place
     at: dict[str, np.ndarray] = field(default_factory=dict)
+    still: bool = False  # it is kept where it is
 
 
 @dataclass
@@ -76,6 +77,7 @@ class Run:
     width: float
     ends: tuple[str, str]
     way: np.ndarray
+    still: bool = False  # it is kept as it is
     _line: tuple[np.ndarray, LineString] | None = None
 
     @property

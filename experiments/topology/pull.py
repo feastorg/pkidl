@@ -155,7 +155,7 @@ class Puller:
 
     def tighten(self, run: Run) -> bool:
         """Give *run* the shortest way of its topology in what is free, if it is in that."""
-        if not self.stirred("taut", run):
+        if run.still or not self.stirred("taut", run):
             return True
         for more in (AROUND, 4 * AROUND):
             if (found := within(self.about(run, more)[0], run)) is None:
@@ -210,7 +210,7 @@ class Puller:
     def settle(self, spot: Spot) -> float:
         """Move *spot* to where its strands are shorter; by how much they are."""
         arms = [(r, r.ends[0] == spot.name) for r in self.scene.runs if spot.name in r.ends]
-        if not arms or spot.kind in ("end", "fixed"):
+        if not arms or spot.still or spot.kind in ("end", "fixed"):
             return 0.0
         if not any([self.stirred(f"settle {spot.name}", r) for r, _ in arms]):
             return 0.0

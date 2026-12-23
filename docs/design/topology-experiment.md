@@ -1,7 +1,7 @@
 # The experiment: holding a board by its topology
 
 Written 2026-12-22. It is step 2 of [`compiler.md`](compiler.md). **Status: agreed on 2026-12-22.
-Parts 0, A, B and C are done, 2026-12-23. Part D is next.**
+Parts 0 and A to D are done, 2026-12-23. Part E is next.**
 
 ## The question
 
@@ -103,6 +103,17 @@ Settled on 2026-12-23, when the first tests of A showed where it had been left o
 
 A board with a net left in two parts can be read, and its file says so. `check` refuses it as
 unfinished, which is right.
+
+**What D has shown, and what not.** Both boards pass, with 0.174 and 0.164 of the track disturbed,
+and a move of nothing gives the board back byte for byte. Two things are to be known with it:
+
+- The limits on the pours of `R113` were raised by the rule, from 0.04 to 0.09 and from 0.12 to
+  0.14, when control 2 was run with `R113` moved. By the older 0.04 the SENSE pour, at 0.048,
+  would have failed.
+- On `usb-parallel` the ground on the front comes apart in two, joined through the back, and the
+  front beside `P1` has none. No condition forbids it, and I would not have drawn it.
+
+`usb-serial-card`, which decides nothing, fails again.
 
 ## The conditions
 

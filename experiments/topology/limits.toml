@@ -17,8 +17,8 @@ bare_track = 1.0   # condition 5, millimetres
 "Net-(D101-Pad1) F.Cu" = 0.27  # PANEL
 "Net-(C106-Pad1) F.Cu" = 0.15  # VIN
 "Net-(C105-Pad1) F.Cu" = 0.04  # SW
-"Net-(C109-Pad2) F.Cu" = 0.04  # SENSE
-"Net-(C109-Pad1) F.Cu" = 0.12  # VBAT
+"Net-(C109-Pad2) F.Cu" = 0.09  # SENSE
+"Net-(C109-Pad1) F.Cu" = 0.14  # VBAT
 
 [usb-parallel]
 currents = "usb-parallel"

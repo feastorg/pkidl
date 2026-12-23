@@ -1,8 +1,8 @@
 # pkidl as a compiler
 
 Written 2026-12-22, and written again the same day after five surveys and two rounds of review.
-**Status: agreed on 2026-12-22.** Only its experiment is built. Where it disagrees with the charter or
-the roadmap, this is the newer thinking, and they are changed once it is agreed.
+**Status: agreed on 2026-12-22.** Only its experiment is built. Where it disagrees with the
+charter or the roadmap, this is the newer thinking, and they are changed once it is agreed.
 
 It goes with [`source-language.md`](source-language.md), what a board is written in, and
 [`topology-experiment.md`](topology-experiment.md), the first thing to be tried.
@@ -302,10 +302,10 @@ and written again. Sizes are guesses, in lines. The surveys have the sources.
 | Supply currents added up from the parts | Berkeley's EDG | 400 |
 | What is kept of a hand's edit | Diode's `pcb` | 400 |
 
-That is about 6,500 lines. **It is much too low.** Reading a topology, moving parts and drawing
-the copper were put at 2,550 lines, and took 7,500 (2026-12-23). At that rate the whole is nearer
-19,000, and with tests, at today's 1.4 lines for each, 45,000. Some of it is the experiment's own
-and would be written tighter a second time. Keeping old copper is still the least certain.
+That is about 6,500 lines. **It is much too low.** Reading a topology, moving parts, drawing the
+copper and keeping the old were put at 3,750 lines, and took 9,000 (2026-12-23). At that rate the
+whole is nearer 16,000, and with tests, at today's 1.4 lines for each, 38,000. Some of it is the
+experiment's own and would be written tighter a second time.
 
 KiCad stays the format, and the judge of its own rules. Freerouting stays as the bar to be
 measured against.

@@ -10,7 +10,7 @@ get a *bar*, a narrow strip across the narrowest place between them that no pour
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from itertools import combinations
@@ -68,6 +68,8 @@ class Holder:
             self.hows[net, layer] |= some
         self.bars: list[Bar] = []
         self.stubs: list[tuple[str, str, BaseGeometry]] = []  # by net and layer
+        self.failed: Counter[tuple] = Counter()  # by pour and pads: ways that did not fit
+        self.last: list[tuple] = []  # the passages that the last ``amend`` added
         self.gaps: dict[str, list[tuple[BaseGeometry, Thing, Thing]]] = {}
         self.shapes = {layer: {n: shapely.transform(c.shapes[layer], lambda c: c / NM)
                                for n, c in scene.copper.corners.items()
@@ -187,10 +189,17 @@ class Holder:
 
     # What is to be done
 
+    def withdraw(self) -> None:
+        """Take out the passages that were last put in, and have others tried in their place."""
+        self.failed.update(self.last)
+        self.scene.runs = [r for r in self.scene.runs if not r.name.startswith(HELD)]
+        self.last = []
+
     def amend(self) -> tuple[list[str], int]:
         """Add a passage or a bar for each two pads that are not as they should be, until all are
         or there is a passage, which the strands have to make room for first. What is wrong then,
         and how many passages were added."""
+        self.last = []
         while True:
             said, added, barred = self._amend()
             if added or not barred:
@@ -267,8 +276,10 @@ class Holder:
                                 if key not in ways:
                                     over = round(self._over(net, layer, width, line), 2)
                                     ways[key] = over, line.length, way
-            if ways:
-                key = min(ways, key=lambda k: ways[k][:2])
+            who = net, layer, *sorted(two)
+            if len(ways) > (skip := self.failed[who]):
+                key = sorted(ways, key=lambda k: ways[k][:2])[skip]
+                self.last.append(who)
                 self._keep(net, layer, width, key[:2], ways[key][2])
                 return True
         return False
@@ -365,6 +376,15 @@ class Holder:
             things = [Thing(c.name, c.net, Point(c.at), c.at, max(
                 c.clearance, copper.rules.clearance(c.net)), c.part) for c in corners]  # type: ignore[union-attr]  # fmt: skip
             self.gaps[layer] = [(cuts[k], things[i[k]], things[j[k]]) for k in clear]
+            # And between a pad and the edge.
+            walls = [LineString(two) for ring in shapely.get_parts(self.scene.inside.boundary)
+                     for two in zip(ring.coords, ring.coords[1:], strict=False)]  # fmt: skip
+            edge = Thing("the edge", "", self.scene.inside.boundary, None,
+                         copper.rules.edge, kind="edge")  # type: ignore[union-attr]  # fmt: skip
+            for thing, shape in zip(things, some, strict=True):
+                for cut in (shapely.shortest_line(shape, w) for w in walls):
+                    if 0 < cut.length < WIDEST and len(tree.query(cut, predicate="intersects")) < 2:
+                        self.gaps[layer].append((cut, thing, edge))
         runs = [r for r in self.scene.runs if r.layer == layer]
         worst = 0.0
         for cut, a, b in self.gaps[layer]:

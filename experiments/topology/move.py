@@ -33,10 +33,14 @@ from pkidl.units import Length
 
 AT_ONCE = 8  # placements worked out side by side; their number is part of the answer's order
 MOST = 48  # placements, before it is given up
+MORE = 16  # and once there is an answer, so many more
 AWAY = NM  # a place that failed is not tried again nearer than this
 MARGIN = 1.0  # millimetres that a capacitor's loop may grow by without its counting as harm
+PULSED = ("U", "IC", "Q", "Y", "L")  # parts that draw current in pulses, or keep it swinging
 AXES = 8  # how often the two axes are taken in turn
 FINE = NM // 20  # to which the furthest move is found
+SPREAD = 2.0  # millimetres: a placement so much further off may have the shorter track
+EASE = 30_000  # nanometres: a gap that is opened gets so much more, or no track at 45 degrees fits
 STILL = 10_000  # nanometres: a shift less than this is none
 
 Rank = tuple[int, int, int, float]
@@ -70,6 +74,7 @@ class Solver:
         self.pads: dict[tuple, list] = {}
         self.pins = {r: self._pins(r) for r in k.poses}
         self.before = {r: self._loop(r, self.was) for r in sorted(self.others | about)}
+        self.pulsed = {r for r in k.poses if self._pulsed(r)}
         self.found: dict[tuple, tuple[list, Iterator]] = {}
         self.nowhere = ""  # what last had no place
 
@@ -116,6 +121,26 @@ class Solver:
                 return supply, some
         return None
 
+    def _pulsed(self, ref: str) -> bool:
+        """Whether the loop of the capacitor *ref* carries the pulses of a chip, a transistor, a
+        crystal or a coil. One between the ground and a net with none of those on it, as at a
+        connector or on its shield, is a filter for what goes along the cable: it is better near
+        too, but a millimetre of its loop is worth no more than one of track."""
+        pins = self.pins[ref]
+        return pins is not None and any(
+            pins[0] in map(str, self.k.nets[r].values())
+            for r in self.k.poses
+            if r.startswith(PULSED)
+        )
+
+    def _longer(self, ref: str, poses: dict[str, Pose]) -> int:
+        """By how many millimetres, begun, the loop of *ref* is longer than before past the
+        margin."""
+        was, now = self.before.get(ref), self._loop(ref, poses)
+        if not was or not now:
+            return 0
+        return max(math.ceil(now[0] - was[0] - MARGIN - 1e-6), 0)
+
     def _pads(self, ref: str, pose: Pose, net: str) -> list[tuple[str, tuple[int, int]]]:
         key = (ref, pose, net)
         if key not in self.pads:
@@ -139,12 +164,12 @@ class Solver:
         return min(out)
 
     def harm(self, poses: dict[str, Pose]) -> int:
-        """By how many millimetres, begun, loops are longer than before past the margin."""
-        out = 0
-        for ref, was in self.before.items():
-            if was and (now := self._loop(ref, poses)):
-                out += max(math.ceil(now[0] - was[0] - MARGIN - 1e-6), 0)
-        return out
+        """How much longer than before the loops are that carry pulses."""
+        return sum(self._longer(r, poses) for r in self.before if r in self.pulsed)
+
+    def filters(self, poses: dict[str, Pose]) -> int:
+        """How much longer than before the loops are that only filter."""
+        return sum(self._longer(r, poses) for r in self.before if r not in self.pulsed)
 
     def given_up(self, poses: dict[str, Pose]) -> list[tuple[str, str]]:
         k = self.k
@@ -175,7 +200,8 @@ class Solver:
         some = self.moved(poses)
         far = sum(math.dist((poses[r].x.nm, poses[r].y.nm),
                             (self.start[r].x.nm, self.start[r].y.nm)) for r in some)  # fmt: skip
-        return self.harm(poses), len(self.given_up(poses)), len(some), round(far / NM, 3)
+        far = round(far / NM + self.filters(poses), 3)
+        return self.harm(poses), len(self.given_up(poses)), len(some), far
 
     def holds(self, poses: dict[str, Pose]) -> bool:
         """Whether nothing that has to be is broken."""
@@ -222,9 +248,7 @@ class Solver:
                 k.poses.update(poses)
                 cost = 0
                 for r in unit:
-                    was, now = self.before.get(r), self._loop(r, k.poses)
-                    if was and now:
-                        cost += 1000 * max(math.ceil(now[0] - was[0] - MARGIN), 0)
+                    cost += (1000 if r in self.pulsed else 1) * self._longer(r, k.poses)
                     cost += len(self.breaks(r))
                 k.poses.update(before)
                 if (best is None or cost < best[0]) and all(
@@ -275,7 +299,7 @@ class Solver:
             new = {**poses, ref: replace(p, rot=(p.rot + 180) % 360)}
             now = Try(tuple(sorted({**dict(one.poses), ref: new[ref]}.items())), one.put,
                       one.order, one.avoid, one.why)  # fmt: skip
-            if self.holds(new) and self.rank(now) <= self.rank(one):
+            if self.holds(new) and self.rank(now)[:3] <= self.rank(one)[:3]:
                 yield now
 
     # What to try after one that failed
@@ -363,7 +387,7 @@ def shift(s: Solver, poses: dict[str, Pose], laid: Laid, free: set[str]
             if a == b:
                 continue
             by = [g.ends[1][i] + at[b][i] - g.ends[0][i] - at[a][i] for i in (0, 1)]
-            needs = max(g.needs, rules.edge if g.b.kind == "edge" else 0)
+            needs = max(g.needs + EASE * bool(g.lines), rules.edge if g.b.kind == "edge" else 0)
             across = math.sqrt(max(needs**2 - by[1 - axis] ** 2, 0))
             if not across and g.b.kind != "edge":
                 continue
@@ -446,7 +470,7 @@ def solve(s: Solver, say: bool = False) -> Answer:
     good: list[tuple[tuple, int, Try, Laid]] = []
     failed: Counter[str] = Counter()
     ranks: dict[Try, Rank] = {}
-    tried = 0
+    tried, nearest = 0, 0.0
     with ProcessPoolExecutor(AT_ONCE, mp_context=get_context("fork")) as pool:
         orders = list(islice(permutations(units(s.k, s.must)), ORDERS))
         begun = list(pool.map(_begun, orders))
@@ -454,10 +478,13 @@ def solve(s: Solver, say: bool = False) -> Answer:
         if not queue:
             return Answer(None, None, sorted({lost for _, lost in begun}), 0)
         seen = set(queue)
-        while tried < MOST:
+        first = MOST  # how many had been tried at the first answer
+        while tried < min(MOST, first + MORE):
             todo = sorted(queue.values(), key=lambda t: (
                 ranks.setdefault(t, s.rank(t)), str((t.poses, t.put))))  # fmt: skip
-            now = [t for t in todo if not good or ranks[t] <= good[0][0][0]][:AT_ONCE]
+            now = [t for t in todo if not good or ranks[t][:3] < good[0][0][0]
+                   or (ranks[t][:3] == good[0][0][0] and ranks[t][3] <= nearest + SPREAD)
+                   ][:AT_ONCE]  # fmt: skip
             if not now:
                 break
             for t in now:
@@ -472,7 +499,8 @@ def solve(s: Solver, say: bool = False) -> Answer:
                         *(
                             why
                             or [
-                                f"it fits, {len(laid.sent)} sent, {laid.track() / NM:.1f} mm"
+                                f"it fits, {len(laid.parted)} parted, {len(laid.sent)} sent, "
+                                f"{laid.track() / NM:.1f} mm"
                                 if laid
                                 else ""
                             ]
@@ -480,7 +508,9 @@ def solve(s: Solver, say: bool = False) -> Answer:
                         flush=True,
                     )
                 if laid is not None:
-                    worth = ranks[t], len(laid.sent), round(laid.track() / NM, 1), sum(
+                    # What is left is millimetres: how far the parts go, and the track there is.
+                    far = round(ranks[t][3] + laid.track() / NM, 1)
+                    worth = ranks[t][:3], len(laid.parted), len(laid.sent), far, sum(
                         p.rot != s.start[r].rot for r, p in t.poses)  # fmt: skip
                     good.append((worth, tried, t, laid))
                 failed.update(why)
@@ -488,7 +518,9 @@ def solve(s: Solver, say: bool = False) -> Answer:
                     if (key := (m.poses, m.put)) not in seen:
                         seen.add(key)
                         queue[key] = m
+            first = min(first, tried) if good else first
             good.sort(key=lambda g: g[:2])
+            nearest = min((ranks[g[2]][3] for g in good if g[0][0] == good[0][0][0]), default=0.0)
     if good:
         _, _, one, laid = good[0]
         return Answer(one, laid, [], tried)
@@ -518,13 +550,15 @@ def told(s: Solver, a: Answer) -> dict:
     share, least_track = track_share(old, k, {*moved, *about}), track_least(old, laid)
     out = {
         "move": {"name": s.move.name, "by_mm": [v / NM for v in s.move.by],
-                 "about": [*s.move.about]},
+                 "about": [*s.move.about], "edge": [*s.move.box]},
         "parts": {r: {"by_mm": [round((p.x.nm - q.x.nm) / NM, 3), round((p.y.nm - q.y.nm) / NM, 3)],
                       "turned": (p.rot - q.rot) % 360, "at_nm": [p.x.nm, p.y.nm], "rot": p.rot,
                       "why": why(r)}
                   for r in moved for p, q in [(poses[r], s.start[r])]},
         "limit": s.limit, "least": sorted(s.must, key=natural), "tried": a.tried,
         "given_up": [f"{r}: {text}" for r, text in s.given_up(poses)],
+        "parted": [f"{p.net} on {p.layer}: {' '.join(some)}, for {why}"
+                   for k, some, why in laid.parted for p in [s.paper.copper.pieces[k]]],
         "put_back": laid.hops, "sent": [
             f"{net}, {layer}: {text}" for (net, layer), text in sorted(laid.sent.items())],
         "vias": {n: {"net": v[0], "at_nm": [*v[1]], "size_nm": v[2],
@@ -559,7 +593,8 @@ def words(said: dict) -> Iterator[str]:
         ("Given up", said["given_up"]),
         ("Vias", [f"{n} at {v['at_nm'][0] / NM:.2f}, {v['at_nm'][1] / NM:.2f}: {v['why']}"
                   for n, v in said["vias"].items()]),
-        ("Sent another way", said["sent"]), ("Topology changed", said["topology"]),
+        ("Pours of the ground parted", said["parted"]), ("Sent another way", said["sent"]), 
+        ("Topology changed", said["topology"]),
         ("Laid afresh", said["laid_afresh"]),
         ("Capacitors, to their pin and back by the ground",
          [f"{r} to {c['to']}: {c['before_mm']} mm, now {c['after_mm']}"

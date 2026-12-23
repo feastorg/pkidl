@@ -1,8 +1,9 @@
 """The boards that the judge is tried on: the two controls, and copies with one thing broken.
 
-``python experiments/topology/controls.py slide|pours|broken|check`` writes them under
+``python experiments/topology/controls.py slide|pours|planned|broken|check`` writes them under
 ``build/topology/``, unfilled, each with the start board's project beside it. KiCad then
 fills, saves and checks each, by the commands in ``README.md``, and ``judge.py`` judges it.
+``planned`` is the second control with the parts where part B's plan has them.
 ``check`` says what of the source holds on the moved layout, and what does not.
 """
 
@@ -175,6 +176,17 @@ def laid_out(name: str, *, by: float = 0.0, moves: dict | None = None) -> Board:
     return runpy.run_path(str(there / "board.py"))["board"]
 
 
+def planned(name: str) -> dict[str, tuple[float, float, float]]:
+    """The moves of part B's plan, in the form that ``MOVES`` has them."""
+    said = json.loads((OUT / "plans" / name / "plan.json").read_text())
+    out = {r: m for r, m in MOVES[name]["moves"].items() if r in said["move"]["about"]}
+    was = json.loads((start(name) / "inputs" / "layout.json").read_text())["parts"]
+    for ref, p in said["parts"].items():
+        x, y = ((a - b) / 1e6 for a, b in zip(p["at_nm"], was[ref]["at"], strict=True))
+        out[ref] = x, y, p["rot"] - was[ref]["rot"]
+    return out
+
+
 def poured(board: Board, copper: list[Node]) -> tuple[Node, list[str]]:
     """*board* with its parts where its layout has them, its pours drawn round them as
     ``pkidl.build`` draws them, and *copper* laid; and what its pours say of themselves."""
@@ -341,6 +353,12 @@ def main(do: str) -> None:
                 name,
                 "bare-moved",
             )
+        elif do == "planned":
+            moves = planned(name)
+            fits = that_fits(old, laid_out(name, by=m["by"], moves=moves))
+            now, said = poured(laid_out(name, by=m["by"], moves=moves), fits)
+            print(*said, sep="\n")
+            write(now, name, "poured-planned")
         elif do == "check":
             for moved in (False, True):
                 said, near = holds(
@@ -352,6 +370,7 @@ def main(do: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in ("slide", "pours", "broken", "check"):
+    if len(sys.argv) != 2 or sys.argv[1] not in (
+        "slide", "pours", "planned", "broken", "check"):  # fmt: skip
         raise SystemExit(__doc__)
     main(sys.argv[1])

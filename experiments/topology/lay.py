@@ -7,6 +7,7 @@ import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+from itertools import islice
 
 import shapely
 from copper import NM, XY, Groups, aside
@@ -25,6 +26,7 @@ TRIES = 24  # how many strands may be sent another way before it is given up
 LOOSE = 2 * NM  # how far round a gap a strand that is sent another way is taken up
 POUR = NM // 4  # the least that a pour is wide, as KiCad has it by default
 VIA_STEP, VIA_FAR = NM // 4, 6 * NM  # where a pad's own via is looked for
+VIA_TRIES = 40  # and how many places for it are tried
 
 
 @dataclass
@@ -38,6 +40,8 @@ class Laid:
     hops: dict[str, str] = field(default_factory=dict)  # parts taken out and put back, and why
     sent: dict[tuple[str, str], str] = field(default_factory=dict)  # net, layer: why
     vias: list[str] = field(default_factory=list)
+    # What of a pour of the ground no longer joins the rest: its number, and why.
+    parted: list[tuple[int, list[str], str]] = field(default_factory=list)
     first: Laid | None = None  # before any strand was sent another way for want of room
 
     def track(self) -> float:
@@ -72,6 +76,7 @@ class Layer:
         self._joined()
         self._own_vias()
         self._room()
+        self.out.parted = self._parted() if self.out.ok else []
         for layer, sheet in self.sheets.items():
             self.sheets[layer] = sheet.again(lines=[x for x in sheet.lines if not x.held])
         self.out.paper = replace(self.was, sheets=self.sheets, vias=self.vias, points=self.points)
@@ -361,7 +366,7 @@ class Layer:
             s = self.sheets[layer].spots[pad]
             size, on = next(((v[2], v[3]) for v in self.was.vias.values() if v[0] == s.net),
                             (0.6 * NM, tuple(self.sheets)))  # fmt: skip
-            for at in self._places(s.net, s.at, size, on):
+            for at in islice(self._places(s.net, s.at, size, on), VIA_TRIES):
                 name = self._name("via new")
                 spot = spot_of(name, s.net, at, Point(at).buffer(size / 2), self.copper)
                 now = {n: self.sheets[n].again(spots=self.sheets[n].spots | {name: spot})
@@ -396,6 +401,43 @@ class Layer:
                 done.add(str(found.to))
                 left.remove(str(found.to))
         return None
+
+    def _parted(self) -> list[tuple[int, list[str], str]]:
+        """The pours that have the rest of a layer, and whose pads the other layer joins too, may
+        come apart where parts have moved. By the number of the pour, each group of its pads and
+        vias but the largest that has no way to the others, and the gap that lacks the least."""
+        out = []
+        for k, piece in enumerate(self.copper.pieces):
+            sheet = self.sheets[piece.layer]
+            if self.copper.rest.get(piece.layer) != piece.net or len(piece.pads) < 2:
+                continue
+            vias = [n for n, s in sheet.spots.items() if s.kind == "via" and s.net == piece.net]
+            left, groups = sorted([*piece.pads, *vias], key=natural), []
+            new = Line(piece.net, POUR, ("", ""), (), held=True)
+            while left:
+                done, tried, full = {left.pop(0)}, {*left}, []
+                while tried and (found := sheet.way(new, done, tried, (), lambda n: math.inf,
+                                                    over_own=True)):  # fmt: skip
+                    to = str(found.to)
+                    tried.discard(to)
+                    # A way over the sides that has room there may still not fit between two pads.
+                    now = sheet.with_(new, replace(found, cuts=frozenset()), "")
+                    lacks = [g for g in now.gaps(near=(), of={len(now.lines) - 1}) if g.full]
+                    full += [max(lacks, key=lambda g: g.needs - g.has)] if lacks else []
+                    if not lacks:
+                        done.add(to)
+                        left.remove(to)
+                        tried = {*left}
+                why = str(min(full, key=lambda g: g.needs - g.has)) if full else (
+                    "strands go all round them")  # fmt: skip
+                groups.append((sorted(done, key=natural), why))
+            groups.sort(key=lambda g: len(g[0]))
+            out += [
+                (k, g, why)
+                for g, why in groups[:-1]
+                if {*piece.pads} & {*g} and {*piece.pads} - {*g}
+            ]
+        return out
 
     def _mend(self, cut: tuple[str, str, set[str], set[str]]) -> bool:
         """Hold a way open for a pour that is cut, and send what cuts it another way."""

@@ -317,6 +317,8 @@ parts may move, I stopped it after 100 s with none: `U2` is 0.85 mm from the edg
 
 ## What is weak
 
+The first and the third have since been put right in part D.
+
 - **`FB1` on `usb-parallel` is the wrong way round**, and `+5V` goes between the pins of `P1`. Turned the other way it
   costs a millimetre more of capacitor loop, and that comes first in the order.
 - **`along=` is a fraction of an edge.** When the edge gets shorter each one breaks, and the order then moves a
@@ -432,3 +434,151 @@ failed condition 3 on both, for the pieces of ground, and 5 on `solar-charger`, 
 - **Nothing keeps a power pour wide.** The necks passed with room to spare and were not asked for.
 - **2,376 lines, where 800 were put down** for drawing. Shortest paths and 45 degrees are 700 of them. The rest is
   finding places, growing and holding the pours, which the estimate did not have.
+
+# Part D: changing the copper
+
+```sh
+uv run python experiments/topology/repair.py OLD.kicad_pcb build/topology/plans/NAME -o NEW.kicad_pcb
+uv run python experiments/topology/against.py build/topology/plans/NAME NEW.kicad_pcb   # the plan's topology?
+uv run python experiments/topology/controls.py planned                                 # control 2 on part B's places
+uv run python experiments/topology/back.py NAME NEW.kicad_pcb INPUTS                   # a plan for the way back
+```
+
+`repair.py` takes the old board, filled, with its rules beside it, and the folder that `move.py` wrote. KiCad then fills
+and checks `NEW`, and `judge.py` judges it. It says what was kept, what was drawn again and why, and what was let go
+and for which gap. It exits with 1 if something does not fit, and names it.
+
+## The limits on pours, from control 2 run again
+
+Before any copper was made by this part, control 2 was run on part B's places. The choice of places was then changed
+(below), and it was run again on each that came of it, those in the results among them. For the last two the copper was
+first tried some minutes before KiCad had filled the control. It gave the same limits every time.
+
+| Pour | Today's pours | Limit | Was |
+|---|---|---|---|
+| `solar-charger` PANEL, front | 0.235 | **0.27** | 0.27 |
+| VIN, front | 0.111 | **0.15** | 0.15 |
+| SW, front | 0.000 | **0.04** | 0.04 |
+| SENSE, front | 0.048 | **0.09** | 0.04 |
+| VBAT, front | 0.102 | **0.14** | 0.12 |
+| GND, front | 0.112 | **0.15** | 0.15 |
+| GND, back | 0.038 | **0.08** | 0.08 |
+| `usb-parallel` GND, front | 0.103 | **0.14** | 0.14 |
+| GND, back | 0.054 | **0.09** | 0.09 |
+
+SENSE and VBAT are the pours of `R113`, which the first control had left where it was.
+
+## What changed in the choice of places
+
+- **A capacitor's loop counts as harm only if it carries pulses**: if its net has a chip, a transistor, a crystal or a
+  coil. One at a connector or on its shield is a filter, and a millimetre of its loop counts as one of track.
+- **Millimetres are added up.** Once harm, preferences and parts are equal, how far the parts go and how much track there
+  is count together. So a placement up to 2 mm further off is tried too, and 16 more once there is an answer.
+- **A ground pour that comes apart is worse** than one that does not. The plan says which pads part, and why.
+- **A gap that is opened gets 0.03 mm more** than it needs, since tracks at 45 degrees need more than the true distance.
+
+Of the four boards only `usb-parallel` got other places: `FB1` is the right way round, `+5V` no longer goes between the
+pins of `P1`, and no strand is sent another way. `C2`'s loop is 4.92 mm where it was 3.02, and `C4` goes 0.32 mm and not 0.28.
+
+## How it works
+
+| File | |
+|---|---|
+| `repair.py` | Each strand of the plan that the old board has, with its ends, topology and room, stays as it is. The others are free. It draws them, lets go what is in the way, and writes the old board with only that changed |
+| `ways.py` | A first way for a free strand, amid what stays: the shortest that goes over the sides that the topology has |
+| `eighths.py` | Part C's drawing, in which a millimetre of the net's own old track costs 0.85, and one along a strand that is there anyway next to nothing |
+| `redraw.py` | The pours and the stitching |
+
+- **The old track is a price, and not only a wall.** A strand that has to be drawn again lies on its old track wherever
+  that is no detour, from any point of a segment on. So how much of it is kept is not decided beforehand.
+- **It takes the strands one by one first**, and one that finds no room goes before the others. Only if that fails are
+  they thickened together, by part C's growing, with what stays where it is.
+- **Letting go goes outward.** If a strand has no room but for a kept one, that is let go, and only that. If something is
+  still too near, so is what is kept within 0.5 mm, then 1 mm, and so on.
+- **A pour's outline** is drawn by the rule for the old places and for the new. What the two differ by is changed, and the
+  rest of the old outline stays, whoever drew it.
+- **Stitching vias** stay where they are clear. New ones go in only where there is none as near as the old board had them.
+
+## Results, 2026-12-23
+
+**Part D has passed on both boards.** KiCad 10.0.8.
+
+| | `solar-charger` 1.4 mm | `usb-parallel` 4 mm |
+|---|---|---|
+| 1. Errors beyond the footprints', unconnected | 0, 0 | 0, 0 |
+| 2. Necks; the closest, has and needs, mm | 8 of 8; 3.26, 2.49 | 3 of 3; 0.20, 0.05 |
+| 3. The topology of the plan | yes | yes |
+| That of the old board | yes | but for the parts put back, and one pour |
+| 4. Time | 38 s | 21 s |
+| 5. Most bare track added, mm | 0.00 | 0.00 |
+| 6. Other parts moved, and the limit | 6, 6 | 5, 5 |
+| **Track that differs, and the limit** | **0.174**, 0.325 | **0.164**, 0.22 |
+| The pour nearest its limit | PANEL 0.235, 0.27 | GND, front 0.115, 0.14 |
+
+| | `solar-charger` | `usb-parallel` |
+|---|---|---|
+| Old segments that stay whole, taken out, drawn new, mm | 285.0, 116.4, 114.6 | 344.2, 101.8, 94.5 |
+| Vias kept, taken out, put in | 132, 15, 10 | 37, 6, 3 |
+| Strands drawn again, let go | 12, 0 | 16, 0 |
+| Track, old and new, mm | 401.4, 399.5 | 446.0, 438.7 |
+
+Of the vias put in, nine and none are stitching.
+
+Nothing had to be let go on either. What the topology of `usb-parallel` differs by from the old board:
+
+- the strands to `C1`, `C2`, `C5` and `FB1`, which are turned, and so taken out and put back, and those that go by them;
+- **the front pour of the ground is in two pieces.** `C1.1`, `P1.4` and `U1.18` are parted from the rest, since VBUS now
+  goes between `FB1` and the edge, and `+5V` from there to `U1.20`. They are joined by the back. None of the nine
+  placements that fit kept it whole.
+
+**A move of zero** gives both boards back, byte for byte.
+
+**There and back again**, with every part put exactly where it was:
+
+| | `solar-charger` | `usb-parallel` |
+|---|---|---|
+| Errors, unconnected | 0, 0 | 0, 0 |
+| Track: at first, there, and back, mm | 401.4, 399.5, 398.1 | 446.0, 438.7, 440.6 |
+| Share that differs from the first board | 0.138 | 0.088 |
+| Drawn afresh by part C, mm | 386 | 424 |
+| The same topology as the first | yes | no: `+5V` passes `C2.2` on its other side |
+| Let go | nothing | `R2.2` to `U1.12` |
+
+So the copper is no longer than at first, and 3 to 4 % longer than if it were drawn afresh.
+
+**Two boards that decide nothing:**
+
+| | `motor-driver-revised` 3 mm | `usb-serial-card` start 0.9 mm |
+|---|---|---|
+| Errors beyond the footprints', unconnected | 0, 0 | 1, 0 |
+| The topology of the plan | yes | no: two pieces of ground come together, and `U2.23` joins one |
+| Track that differs | 0.004 | 0.180 |
+| Most bare track added, mm | 0.00 | 21.4 |
+| Strands drawn again, let go | 2, 0 | 19, 1 |
+| Time | 19 s | 520 s |
+
+- **`motor-driver-revised`** is as it should be. Its pours between `U1` and `P3` differ by half, since `P3` is 3 mm nearer.
+- **`usb-serial-card` fails.** Every strand has its room, but eight are at other angles than multiples of 45 degrees, one
+  pad of `Q1` has too few spokes, and the strand from `U1.11` to `U2.24` runs for 21 mm along what cuts the ground.
+
+## What the documents left open, and what I chose
+
+- **What old track is worth**: 0.85 of new. At 0.5 the shares were 0.138 and 0.161, with short jogs to reach short pieces
+  of old track. I gave up that much for a tidier board.
+- **A pour that comes apart** is written into the plan as two, with its cause, so that the copper is made from what is
+  meant. Two pieces that come together are only told.
+- **Part C's bars stay**: `solar-charger` gets one, 0.1 mm wide, where two pieces of pour would have run together.
+
+## What is weak
+
+- **Letting go is little tried.** Neither board that decides needed it. It is tried by one strand on the way back, by one
+  on `usb-serial-card`, and by the small boards of `tests/test_topology_repair.py`.
+- **Time.** `solar-charger` takes two thirds of its minute. Where many strands go through one place, as on
+  `usb-serial-card`, it takes minutes, most of it for finding first ways one by one, over and over.
+- **It does not go back for a better place.** A placement whose copper turns out poor is not told to part B.
+- **The ground's loose pieces go.** To the left of `P1` on `usb-parallel` the front has no ground now: the piece there has
+  no pad, and KiCad takes such pieces out. No rule asked for a via in it.
+- **Names on the silkscreen stay with their parts**, and now lie over each other by `D103` and by `C2`.
+- **The way back is not the way there.** Nothing brings a detour back: that is for `tidy`, as the design has it.
+- **1,200 lines for `repair.py`, `ways.py`, `redraw.py`, `against.py` and `back.py`**, and 270 more in the files of parts B
+  and C, where 1,200 were put down for keeping old copper.
