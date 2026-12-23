@@ -328,6 +328,28 @@ def _rest(board: Node, edges: BaseGeometry) -> dict[str, str]:
     return {layer: net for layer, (_, net) in sorted(out.items())}
 
 
+def _within(shape: BaseGeometry, a: XY, b: XY) -> list[XY]:
+    """The shortest way from *a* to *b* in *shape*: pads that touch may leave a notch between
+    them, where another net's track can be."""
+    room = shape.buffer(NEAR)
+    if room.covers(LineString([a, b])):
+        return [a, b]
+    bends = shapely.get_coordinates(shapely.simplify(shape, NEAR / 2)).round().astype(int)
+    points = [a, b, *((int(x), int(y)) for x, y in bends)]
+    best: dict[int, tuple[float, list[XY]]] = {0: (0.0, [a])}
+    done: set[int] = set()
+    while todo := [n for n in best if n not in done]:
+        n = min(todo, key=lambda n: best[n][0])
+        done.add(n)
+        far, way = best[n]
+        for k, p in enumerate(points):
+            on = far + math.dist(points[n], p)
+            nearer = k not in done and p != points[n] and on < best.get(k, (math.inf,))[0]
+            if nearer and room.covers(LineString([points[n], p])):
+                best[k] = (on, [*way, p])
+    return best[1][1] if 1 in best else [a, b]
+
+
 def _strands(net: str, layer: str, tracks: list[tuple[LineString, int]], corners: list[Corner],
              vias: list[tuple[int, Via]]) -> list[Strand]:  # fmt: skip
     """The tracks of *net* on *layer* as strands, cut at each pad and via of the net they
@@ -371,7 +393,7 @@ def _strands(net: str, layer: str, tracks: list[tuple[LineString, int]], corners
         for end in (0, 1):
             arms[joints[n][end]].append((n, end))
     through = {j for j, a in arms.items() if j[0] == "point" and len(a) == 2}
-    at = {j: p for j, _, p in owned}
+    at = {j: (p, shape) for j, shape, p in owned}
     out, used = [], set()
 
     def follow(n: int, end: int) -> Strand:
@@ -389,7 +411,10 @@ def _strands(net: str, layer: str, tracks: list[tuple[LineString, int]], corners
             n, end = next(a for a in arms[last] if a != (n, 1 - end))
             if n in used:
                 break
-        way = [*([at[first]] if first in at else []), *way, *([at[last]] if last in at else [])]
+        if first in at:
+            way = [*_within(at[first][1], at[first][0], way[0]), *way]
+        if last in at:
+            way += _within(at[last][1], at[last][0], way[-1])[::-1]
         way = [p for i, p in enumerate(way) if i == 0 or p != way[i - 1]]
         return Strand(net, layer, (first, last), tuple(way), wide)
 

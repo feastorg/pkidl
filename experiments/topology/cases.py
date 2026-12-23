@@ -42,13 +42,11 @@ import heapq
 import json
 import math
 import random
-import subprocess
-import sys
 import time
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Sequence, Set
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from functools import cached_property
 from itertools import pairwise, product
@@ -1907,7 +1905,7 @@ class Maker:
                 ("under-part", self.under_parts(), 2, 1),
                 ("wound-at-end", self.spirals(), 2, 1),
                 ("via-slid", self.slides(False), 2, 1),
-                ("via-slid-past", self.slides(True), 2, 1),
+                ("via-slid-past", self.slides(True), 2, 0),
                 ("reordered", self.reordered(), 2, 1),
                 ("branch-on-pad", self.onto_pad(), 2, 1),
                 ("track-in-pour", self.in_pour(True), 1, 1),
@@ -2057,32 +2055,21 @@ def check(job: Job) -> str:
 # Running
 
 
-def ask(*args: object) -> tuple[int, str]:
-    command = [sys.executable, str(PROGRAM), *map(str, args)]
-    try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=600)
-    except subprocess.TimeoutExpired:
-        return -1, "ran past 600 s"
-    said = (done.stdout.strip() or done.stderr.strip()).splitlines()
-    return done.returncode, said[0 if done.returncode == 1 else -1][:150] if said else ""
-
-
 def put(job: tuple[Job, dict]) -> list[tuple[str, int, int, str]]:
-    """Every question that is asked of one case: which, what it should say, and what it did."""
+    """Every question that is asked of one case: which, what it should say, and what it did.
+    One process answers them all, by the same functions as the commands."""
+    from topology import answers  # what is under test: nothing else here may use it
+
     (where, case), board = job, BOARDS[job[0][1]]
-    file = folder(where) / f"{case['case']}.kicad_pcb"
-    out = []
-    if case["same"] is not None:
-        out.append(("same", case["same"], *ask("same", board, file)))
-        out.append(("same, turned", case["same"], *ask("same", file, board)))
-    if case["room"] is not None:
-        out.append(("room", case["room"], *ask("room", file)))
-    if case["legal"]:
-        there = file.with_suffix(".topology")
-        code, said = ask("read", file, "-o", there)
-        reads = ask("check", there) if code == 0 else (code or -1, said)
-        out.append(("reads back", case["reads"], *reads))
-    return out
+    try:
+        said = answers(board, folder(where) / f"{case['case']}.kicad_pcb")
+    except Exception as wrong:  # an error is an answer too, and is counted
+        return [("same", case["same"] or 0, 2, repr(wrong)[:150])]
+    asked = [("same", case["same"], said.same), ("same, turned", case["same"], said.back),
+             ("room", case["room"], said.rooms[1]),
+             ("reads back", case["reads"] if case["legal"] else None, said.checks[1])]  # fmt: skip
+    return [(what, right, int(bool(got)), got[0][:150] if got else "")
+            for what, right, got in asked if right is not None]  # fmt: skip
 
 
 def run(where: Iterable[Job], kind: str) -> int:
@@ -2093,7 +2080,7 @@ def run(where: Iterable[Job], kind: str) -> int:
     total: dict[str, Counter] = defaultdict(Counter)
     verdicts = {(1, 0): "MISS", (0, 1): "FALSE ALARM", (0, 0): "ok", (1, 1): "ok"}
     print(f"{'board':18} {'case':22} {'asked':13} {'right':5} {'said':4} verdict")
-    with ThreadPoolExecutor(PROCESSES) as pool:
+    with ProcessPoolExecutor(PROCESSES) as pool:
         for ((_, name), case), rows in zip(jobs, pool.map(put, jobs), strict=True):
             for asked, right, code, said in rows:
                 verdict = verdicts.get((right, code), "ERROR")

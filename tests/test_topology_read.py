@@ -117,7 +117,7 @@ def test_a_file_that_is_wrong_is_refused(tmp_path, was, now, why):
     text = topology.dump(topology.topology(topology.load(board(tmp_path))))
     assert was in text
     out.write_text(text.replace(was, now, 1))
-    assert topology.check(out), why
+    assert topology.check(out.read_text()), why
     assert topology.main(["check", str(out)]) == 1
 
 
@@ -144,6 +144,79 @@ def test_the_order_on_the_sides_shows_a_crossing_by_itself(tmp_path):
     assert not topology.verify(t)
     shared[0].reverse()
     assert any("crosses" in line for line in topology.verify(t))
+
+
+def alone(tmp_path: Path, **things: str) -> list[str]:
+    """What is wrong with the file of a board that has these *things* and no others."""
+    path = board(tmp_path, **(dict.fromkeys(BASE, "") | things))
+    return topology.check(topology.dump(topology.topology(topology.load(path))))
+
+
+@pytest.mark.parametrize("hand", [-1, 1])
+@pytest.mark.parametrize("names", ["LR", "RL"])
+def test_a_strand_beside_a_side_is_in_the_triangle_it_was_drawn_in(tmp_path, hand, names):
+    """A goes from pad to pad round B's via, over no side. The straight line between those pads
+    is a side, and B goes over it to its via: they cross only if A is put on its other bank."""
+    assert (
+        alone(
+            tmp_path,
+            a=part("A1", 20, 5, ("1", 0, "A")) + part("A2", 20, 15, ("1", 0, "A")),
+            b=part(names[0], 20 - 7 * hand, 10, ("1", 0, "B")),
+            c=part(names[1], 20 + 7 * hand, 10, ("1", 0, "C")),
+            way=track("A", (20, 5), (20 + 3 * hand, 9), (20 + 3 * hand, 11), (20, 15)),
+            to=track("B", (20 - 7 * hand, 10), (20 + 2 * hand, 10)) + via("B", 20 + 2 * hand, 10),
+        )
+        == []
+    )
+
+
+def test_a_strand_in_pads_that_touch_does_not_cut_across_the_notch(tmp_path):
+    pads = " ".join(
+        f'(pad "1" smd rect (at {x} {y}) (size {w} {h}) (layers "F.Cu") (net "A"))'
+        for x, y, w, h in ((0, 0, 3, 9), (6, 3, 9, 3))
+    )
+    assert (
+        alone(
+            tmp_path,
+            u=f'(footprint "a:b" (layer "F.Cu") (at 15 13) (property "Reference" "U1") {pads})',
+            a=part("A1", 25, 3, ("1", 0, "A")) + track("A", (25, 3), (25, 14.5)),
+            b=part("B1", 19, 3, ("1", 0, "B"))
+            + track("B", (19, 3), (19, 13.9))
+            + part("B2", 19, 13.9, ("1", 0, "B")),
+            c=part("C1", 30, 12, ("1", 0, "C")) + part("C2", 5, 12, ("1", 0, "D")),
+        )
+        == []
+    )
+
+
+def test_strands_that_share_their_last_stretch_are_in_the_order_they_part():
+    names = ["n", "e", "s", "w"]
+    flat = plane.Plane.over(names, np.array([(0, -150), (100, 1), (0, 155), (-100, 0)], np.int64))
+    ways = {hand: [(50 * hand, -10), (0, -10), (0, 10)] for hand in (-1, 1)}
+    side = next(s for s in flat.sides() if s == (1, 3))  # from e, on the right, to w
+    for turned in (False, True):
+        for order in ((-1, 1), (1, -1)):
+            some = [ways[hand][::-1] if turned else ways[hand] for hand in order]
+            words = [flat.word(way) for way in some]
+            ends = [(None, None)] * 2
+            faces = [flat.faces(way, e, w) for way, e, w in zip(some, ends, words, strict=True)]
+            found = plane.tidied(words, ends, faces)[1][side]
+            assert [order[n] for n, _ in found] == [1, -1]
+
+
+def test_all_the_answers_at_once_are_those_of_the_commands(tmp_path, capsys):
+    old, new = board(tmp_path, "old"), board(tmp_path, "new", a=track("A", (5, 5), (15, 5)))
+    said = topology.answers(old, new)
+    out = tmp_path / "board.topo"
+    for n, path in enumerate((old, new)):
+        topology.main(["read", str(path), "-o", str(out)])
+        assert out.read_text() == said.files[n]
+        assert topology.main(["check", str(out)]) == bool(said.checks[n])
+        assert topology.main(["room", str(path)]) == bool(said.rooms[n])
+    capsys.readouterr()
+    assert topology.main(["same", str(old), str(new)]) == 1
+    assert capsys.readouterr().out.splitlines()[-len(said.same) :] == said.same
+    assert said.back
 
 
 def test_the_same_board_is_the_same(tmp_path):
@@ -281,11 +354,11 @@ def test_check_says_whether_a_file_is_unread_or_unfinished(tmp_path):
     out = tmp_path / "board.topo"
     text = topology.dump(topology.topology(topology.load(board(tmp_path, a=""))))
     out.write_text(text)
-    said = topology.check(out)
+    said = topology.check(out.read_text())
     assert said[0].startswith("it reads back the same, but")
     assert said[1:] == ["A is in 2 parts: J1.1 / P1.1"]
     out.write_text(text + "\n")
-    assert topology.check(out)[0].startswith("it does not read back")
+    assert topology.check(out.read_text())[0].startswith("it does not read back")
 
 
 def test_an_error_is_told_apart_from_a_no(tmp_path):

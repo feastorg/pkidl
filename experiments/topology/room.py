@@ -28,6 +28,7 @@ from plane import crossings
 from shapely.geometry import LineString
 from shapely.geometry.base import BaseGeometry
 
+CLOSE = 12  # how many things about each are tried first for what is in the way
 SLACK = 1_000  # nanometres: circles are drawn with straight sides, and points are rounded
 
 
@@ -106,6 +107,21 @@ def _but(points: np.ndarray, thing: Thing | None) -> np.ndarray:
     return points if thing is None else points[np.any(points != np.array(thing.at), axis=1)]
 
 
+def _unblocked(shapes: np.ndarray, i: np.ndarray, j: np.ndarray) -> tuple[np.ndarray, ...]:
+    """The pairs *i*, *j* and the shortest line between each, less most of those with another
+    thing between: what is close to one of the two is nearly always what is in the way."""
+    lines = shapely.shortest_line(shapes[i], shapes[j])
+    middles = shapely.get_coordinates(shapely.centroid(shapes))
+    apart = np.hypot(*(middles[:, None, :] - middles[None, :, :]).transpose(2, 0, 1))
+    close = np.argsort(apart, axis=1)[:, 1 : 1 + CLOSE]
+    for ends in (0, 1):
+        for n in range(close.shape[1]):
+            by = close[(i, j)[ends], n]
+            open_ = (by == i) | (by == j) | ~shapely.intersects(shapes[by], lines)
+            i, j, lines = i[open_], j[open_], lines[open_]
+    return i, j, lines
+
+
 def full(c: Copper) -> tuple[list[str], int]:
     """Each gap that is too full, with what it has and needs, and how many were tested."""
     out: list[str] = []
@@ -116,14 +132,13 @@ def full(c: Copper) -> tuple[list[str], int]:
         shapely.prepare(shapes)
         points = np.array([t.at for t in things if t.at is not None], np.int64)
         strands = [s for s in c.strands if s.layer == layer]
-        tree = shapely.STRtree(shapes)
         tracks = shapely.STRtree([LineString(s.way) for s in strands])
         i, j = np.triu_indices(len(things), 1)
         some = np.array([t.at is not None for t in things])
         i, j = i[some[i]], j[some[i]]  # the edge is last, and is no gap with itself
-        lines = shapely.shortest_line(shapes[i], shapes[j])
+        i, j, lines = _unblocked(shapes, i, j)
         # Two things see each other if nothing else is on the line between them.
-        n, hit = tree.query(lines, predicate="intersects")
+        hit, n = shapely.STRtree(lines).query(shapes, predicate="intersects")
         blocked = np.bincount(n[(hit != i[n]) & (hit != j[n])], minlength=len(lines)) > 0
         clear = np.flatnonzero(~blocked & (shapely.length(lines) > 0))
         over: dict[int, list[int]] = defaultdict(list)

@@ -16,7 +16,7 @@ import argparse
 import re
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,8 +36,7 @@ Place = tuple[str, int]  # a strand, and which of the sides it goes over, from 1
 @dataclass
 class Thread:
     """A strand, in the file: its ends by name, and the sides it goes over in order. *first* is
-    the third corner of the triangle it sets out in, where its first side is one of the corner
-    it starts at, and so does not say."""
+    the third corner of the triangle it sets out in, where nothing else says which that is."""
 
     name: str
     net: str
@@ -163,7 +162,8 @@ def _layer(copper: Copper, name: str, plane: Plane, number: dict[str, int],
     strands = [s for s in copper.strands if s.layer == name]
     ends = [tuple(number[j[1]] if j[0] == "pad" else None for j in s.ends) for s in strands]
     drawn = [plane.word(s.way) for s in strands]
-    words, sides = tidied(drawn, ends)
+    faces = [plane.faces(s.way, e, w) for s, e, w in zip(strands, ends, drawn, strict=True)]
+    words, sides = tidied(drawn, ends, faces)
     raw = []
     for n, (s, word) in enumerate(zip(strands, words, strict=True)):
         called = [names[j] for j in s.ends]
@@ -172,6 +172,7 @@ def _layer(copper: Copper, name: str, plane: Plane, number: dict[str, int],
         if natural(called[1]) < natural(called[0]):
             called.reverse()
             word.reverse()
+            faces[n].reverse()
         raw.append((called, s, n, word))
     raw.sort(key=lambda r: ([natural(n) for n in (r[1].net, *r[0])],
                             [natural(label[i]) for c, _ in r[3] for i in c]))  # fmt: skip
@@ -182,10 +183,9 @@ def _layer(copper: Copper, name: str, plane: Plane, number: dict[str, int],
         for k, (c, m) in enumerate(word, 1):
             one.word.append(_pair(label, c)[0])
             place[n, m] = one.name, k
-        if word and called[0] in one.word[0]:
-            over = drawn[n][word[0][1]]
-            back = called[0] != names[s.ends[0]] or (len(word) > 1 and word[0][1] > word[-1][1])
-            one.first = label[over.beyond if back else over.behind]
+        if _open(one, out.corners):
+            known = {called[0], *(one.word[0] if one.word else called)}
+            (one.first,) = {label[i] for i in faces[n][0]} - known
         for j, end in zip(s.ends, (s.way[0], s.way[-1]), strict=True):
             if j[0] != "pad":
                 t = plane.triangle_at(end)
@@ -196,6 +196,14 @@ def _layer(copper: Copper, name: str, plane: Plane, number: dict[str, int],
         out.sides[pair] = [place[at] for at in (some[::-1] if back else some)]
     out.sides = dict(sorted(out.sides.items(), key=lambda p: [natural(n) for n in p[0]]))
     return out
+
+
+def _open(s: Thread, corners: Container[str]) -> bool:
+    """Whether the sides that *s* goes over do not say which triangle it sets out in: two have
+    the corner it starts at and its first side, or the corner that it goes straight to."""
+    if s.ends[0] not in corners:
+        return False
+    return s.ends[0] in s.word[0] if s.word else s.ends[1] in corners
 
 
 def _pair(label: list[str], c: Side) -> tuple[tuple[str, str], bool]:
@@ -385,6 +393,9 @@ def _strands(layer: Layer) -> list[str]:
 
 def triangles(layer: Layer, s: Thread) -> list[frozenset[str]]:
     """The triangles that the strand *s* goes through, in order."""
+    if bool(s.first) != _open(s, layer.corners):
+        raise ValueError(f"strand {s.name} is to say which triangle it sets out in if, and only "
+                         "if, nothing else does")  # fmt: skip
     every = [frozenset(t) for t in layer.triangles]
     start, end = ({*layer.points[e][1]} if e in layer.points else {e} for e in s.ends)
     first = start | {*(s.word[0] if s.word else end)} | ({s.first} if s.first else set())
@@ -502,10 +513,30 @@ def show(t: Topology) -> str:
     return "\n".join(out) + "\n"
 
 
-def check(path: Path) -> list[str]:
-    """What is wrong with the file at *path*: that it does not read back, or that it does and
-    what it says is unsound or unfinished."""
-    text = path.read_text()
+@dataclass
+class Answers:
+    """What the commands say of two boards. An empty list is a yes: they exit with 0 on it, and
+    with 1 on any other. *files* has the topology of each board, as ``read`` writes it."""
+
+    files: tuple[str, str]
+    checks: tuple[list[str], list[str]]
+    rooms: tuple[list[str], list[str]]
+    same: list[str]
+    back: list[str]  # the same question from the new board to the old
+
+
+def answers(old: Path, new: Path) -> Answers:
+    """All that ``read``, ``check``, ``room`` and ``same`` say of two boards, in one process and
+    with each board read once. An error is raised, where a command exits with 2."""
+    a, b = load(old), load(new)
+    one, two = (dump(topology(c)) for c in (a, b))
+    return Answers((one, two), (check(one), check(two)), (full(a)[0], full(b)[0]),
+                   differences(a, b)[0], differences(b, a)[0])  # fmt: skip
+
+
+def check(text: str) -> list[str]:
+    """What is wrong with the file that says *text*: that it does not read back, or that it does
+    and what it says is unsound or unfinished."""
     try:
         t = parse(text)
     except ValueError as wrong:
@@ -535,7 +566,7 @@ def main(argv: list[str]) -> int:
         print(show(parse(a.file.read_text())), end="")
         return 0
     if a.does == "check":
-        said = check(a.file)
+        said = check(a.file.read_text())
     elif a.does == "room":
         said, tested = full(load(a.board))
         print(f"{tested} gaps tested, {len(said)} too full")

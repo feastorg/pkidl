@@ -1,7 +1,7 @@
 # The experiment: holding a board by its topology
 
 Written 2026-12-22. It is step 2 of [`compiler.md`](compiler.md). **Status: agreed on 2026-12-22.
-Part 0 is done, 2026-12-23. Part A is next.**
+Parts 0 and A are done, 2026-12-23. Part B is next.**
 
 ## The question
 

@@ -6,9 +6,11 @@ in KiCad's sense, y down, and a triangle's corners go clockwise as seen from the
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
+from functools import cmp_to_key
 
 import numpy as np
 import shapely
@@ -100,46 +102,95 @@ class Plane:
         i, j, k = t[inside[0]]
         return int(i), int(j), int(k)
 
+    def faces(self, way: Sequence[XY], ends: tuple[End, ...], word: list[Over]) -> list[set[int]]:
+        """The triangles that *way* sets out in and comes in by, *word* being its word."""
+        if word:
+            first, last = word[0], word[-1]
+            return [{*first.side, first.behind}, {*last.side, last.beyond}]
+        a, b = ends
+        if a is None or b is None or a == b:
+            face = {*self.triangle_at(next((p for p, end in ((way[0], a), (way[-1], b))
+                                            if end is None), way[len(way) // 2]))}  # fmt: skip
+        else:  # it keeps to one bank of the side between its ends, or to the side itself
+            by = next((t for p in way if (t := turn(self.at[a], self.at[b], p))), 1)
+            face = {a, b, self.third[(a, b) if by > 0 else (b, a)]}
+        return [face, face]
+
     def word(self, way: Sequence[XY] | np.ndarray) -> list[Over]:
-        """Each side that *way* goes over, in order."""
+        """Each side that *way* goes over, in order. One that it only touches at a corner it sets
+        out from or comes to is not gone over."""
         sides = self.sides()
         ij = np.array(sides)
         line = np.array(way, np.int64)
+        points = tuple((int(x), int(y)) for x, y in line)
         out = []
-        for i, _, n in crossings(line, self.at[ij[:, 0]], self.at[ij[:, 1]]):
+        for i, t, n in crossings(line, self.at[ij[:, 0]], self.at[ij[:, 1]]):
             a, b = sides[n]
             p, q = (turn(line[i], line[i + 1], self.at[k]) for k in (a, b))
+            if (i, t) in ((0, 0), (len(line) - 2, 1)) and not (p and q):
+                continue
             # A triangle's corners go clockwise, so it is on the right of its own a, b.
             right, left = self.third.get((a, b), -1), self.third.get((b, a), -1)
             behind, beyond = (left, right) if p > 0 else (right, left)
-            out.append(Over((a, b), Fraction(p, p - q), behind, beyond))
+            out.append(Over((a, b), Fraction(p, p - q), behind, beyond, q > 0,
+                            points[i:], points[: i + 2][::-1]))  # fmt: skip
         return out
 
 
 @dataclass(frozen=True)
 class Over:
     """One time that a way goes over *side*: how far along it from its lower corner, and the
-    third corners of the triangle it comes from and of the one it goes to."""
+    third corners of the triangle it comes from and of the one it goes to. *after* is the way
+    from the point before the side on, *before* the way back from the point after it, and
+    *right* whether the side's higher corner is on the right of the way."""
 
     side: Side
     along: Fraction
     behind: int
     beyond: int
+    right: bool
+    after: tuple[XY, ...] = field(compare=False, repr=False)
+    before: tuple[XY, ...] = field(compare=False, repr=False)
 
 
-def tidied(words: list[list[Over]], ends: Sequence[tuple[End, ...]]
+def _order(a: Over, b: Over) -> int:
+    """Less than 0 where *a* goes over its side nearer to the lower corner than *b*. Two strands
+    of a net may go over it on one line, the last of the way to their pad or via: they are then
+    in the order in which they part, as if each kept to its own hand of that line."""
+    if a.along != b.along:
+        return -1 if a.along < b.along else 1
+    for back in (False, True):
+        one, two = (([*c.after] if c.right != back else [*c.before]) for c in (a, b))
+        for n in range(2, min(len(one), len(two))) if one[:2] == two[:2] else ():
+            if one[n] != two[n]:
+                x, y = (_bend(one[n - 2], one[n - 1], p) for p in (one[n], two[n]))
+                return -1 if (x < y) != back else 1
+    return 0
+
+
+def _bend(p: XY, q: XY, r: XY) -> float:
+    """How far to the right the way p-q-r bends at q, in radians."""
+    on = (q[0] - p[0]) * (r[0] - q[0]) + (q[1] - p[1]) * (r[1] - q[1])
+    return math.atan2(turn(p, q, r), on)
+
+
+def tidied(words: list[list[Over]], ends: Sequence[tuple[End, ...]], faces: list[list[set[int]]]
            ) -> tuple[list[list[tuple[Side, int]]], dict[Side, list[tuple[int, int]]]]:  # fmt: skip
     """*words* less each crossing that is at once undone, and each that only goes round the
     corner its strand ends at, but for those that something else lies between: a strand that
     goes round another's via still does. What is left of each word, each crossing with its
-    number, and the crossings of each side in order from its lower corner, as (word, number)."""
+    number, and the crossings of each side in order from its lower corner, as (word, number).
+
+    *faces* has the triangles that each strand sets out in and comes in by, and is kept to that:
+    a strand that no longer goes round its corner sets out in another."""
     left = [[(c.side, m) for m, c in enumerate(word)] for word in words]
     sides: dict[Side, list[tuple[int, int]]] = {}
+    by = cmp_to_key(_order)
     for n, word in enumerate(words):
         for m, c in enumerate(word):
             sides.setdefault(c.side, []).append((n, m))
     for some in sides.values():
-        some.sort(key=lambda at: words[at[0]][at[1]].along)
+        some.sort(key=lambda at: by(words[at[0]][at[1]]))
 
     def drop(n: int, *some: tuple[Side, int]) -> None:
         for c, m in some:
@@ -155,6 +206,8 @@ def tidied(words: list[list[Over]], ends: Sequence[tuple[End, ...]]
             if word and end in word[at][0]:
                 c, m = word[at]
                 if sides[c][0 if end == c[0] else -1] == (n, m):
+                    over = words[n][m]
+                    faces[n][at] = {*c, over.behind if at else over.beyond}
                     drop(n, (c, m))
                     return True
         return False

@@ -237,3 +237,8 @@ set, `--set 2`, is 243 fresh cases on six boards, made before the mended reader 
   the definition, so the figures above are by the table as it was.
 - **The one false alarm is a fault.** On `motor-driver` `round-part-by-vias-1` the file has two strands crossing, whose
   copper is 0.6 mm apart.
+
+**Third run, 2026-12-23.** The file did not say in which of two triangles a strand lies that goes
+straight from one pad to its neighbour. Now it does, and 893 more boards with random detours give no false crossing. By
+the table as it now stands, both sets are right throughout: every question on all 403 cases, both ways.
+**Part A has passed.** Neither set is unseen any longer.
