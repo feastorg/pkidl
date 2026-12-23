@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from copper import NM, Copper, Groups, Joint, both, frame, load
+from copper import NM, Copper, Groups, Joint, frame, load
 from nets import Net, nets
 from plane import Plane, Side, tidied
 from room import full
@@ -254,7 +254,7 @@ def parse(text: str) -> Topology:
         if line:
             try:
                 _line(t, line)
-            except (ValueError, IndexError, KeyError) as wrong:
+            except (ValueError, IndexError, TypeError) as wrong:
                 raise ValueError(f"line {n} cannot be read ({wrong}): {line}") from wrong
     return t
 
@@ -346,8 +346,8 @@ def _triangles(layer: Layer) -> list[str]:
             sides[t[i], t[(i + 1) % 3]] += 1
     out += [f"two triangles are on one bank of {a}|{b}" for (a, b), n in sides.items() if n > 1]
     rim = [s for s in sides if s[::-1] not in sides]
-    if len({a for a, _ in rim}) != len(rim) or not rim:
-        out.append("the triangles have more than one rim")
+    if sorted(a for a, _ in rim) != ["far.1", "far.2", "far.3", "far.4"]:
+        out.append("the rim of the triangles is not the four far corners")
     corners = {a for a, _ in sides}
     out += [f"corner {n} is in no triangle" for n in layer.corners if n not in corners]
     # As many corners and triangles as sides and one: there is no hole, and no second sheet.
@@ -503,12 +503,17 @@ def show(t: Topology) -> str:
 
 
 def check(path: Path) -> list[str]:
+    """What is wrong with the file at *path*: that it does not read back, or that it does and
+    what it says is unsound or unfinished."""
     text = path.read_text()
     try:
         t = parse(text)
     except ValueError as wrong:
-        return [str(wrong)]
-    return verify(t) if dump(t) == text else ["it is not written again as it was"]
+        return ["it does not read back:", str(wrong)]
+    if dump(t) != text:
+        return ["it does not read back: it is not written again as it was"]
+    said = verify(t)
+    return ["it reads back the same, but is not a sound and finished topology:"] * bool(said) + said
 
 
 def main(argv: list[str]) -> int:
@@ -535,7 +540,7 @@ def main(argv: list[str]) -> int:
         said, tested = full(load(a.board))
         print(f"{tested} gaps tested, {len(said)} too full")
     else:
-        said, notes = differences(*both(a.old, a.new))
+        said, notes = differences(load(a.old), load(a.new))
         print("\n".join([*notes, "the same topology" if not said else "not the same topology:"]))
     print("".join(f"{line}\n" for line in said), end="")
     return 1 if said else 0

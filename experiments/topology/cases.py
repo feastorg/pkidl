@@ -1,18 +1,25 @@
 """Boards with one thing changed in each, and whether that makes another topology.
 
 ``python experiments/topology/cases.py make [BOARD ...]`` writes copies of the finished boards
-under ``build/topology/cases/<board>/``, and ``cases.json`` beside them with the answer expected
-of each, the reason, and how that was found. ``... check`` proves again the ones that KiCad has
-filled. ``... run`` puts the program that reads and compares topology to all of them, at most six
-at a time, and counts what it misses apart from its false alarms.
+under ``build/topology/cases/<board>/``, and ``cases.json`` beside them with the answers expected
+of each, the reason, and how that was found. ``... run`` puts the program that reads and compares
+topology to all of them, at most six at a time, and counts what it misses apart from its false
+alarms. Boards that are named are run alone, so that they can go side by side.
+
+``--set 2`` is a second set, in ``cases-2/``: other nets, parts, places and vias than the first,
+whose ``cases.json`` has to be there, one board more, and the kinds that "What 'the same topology'
+means" in ``docs/design/topology-experiment.md`` has settled since.
 
 **The truth is worked out here,** and nothing of the program under test is used for it:
 
 - A track sent another way: the old way and the new one make a closed curve. What it winds round
   was passed on the other side.
-- A pour: which pads and vias each piece of the fill touches, before and after.
+- A pour: which pads each piece of the fill touches, before and after. A track of its own net may
+  be taken as part of it or not: a case has to come out the same both ways, or it is not asked.
 - A change that is none: the area between the old copper and the new holds nothing of any other
   net, no hole, and no pad that the track did not touch already.
+- A net left in two parts: its pads, tracks, vias and fill, grouped by what touches. `check` of
+  the file read from such a board is to refuse it, which is ``reads`` 1 in ``cases.json``.
 - A legal board: no track, via, pad or hole of two nets is nearer than 0.2 mm, nor any track to
   the edge than 0.5 mm, that was not so before. No fill is near another net's copper.
 
@@ -24,7 +31,8 @@ piece that touches nothing. It is not grown again where the old copper was. The 
     kicad-cli pcb drc --refill-zones --save-board --severity-all --format json \\
       -o build/topology/cases/BOARD/CASE-drc.json build/topology/cases/BOARD/CASE.kicad_pcb
 
-``check`` then proves each again on KiCad's fill, and that KiCad finds no new kind of error.
+``... check`` then proves every case again from its file, on KiCad's fill where there is one, puts
+``reads`` right by it, and sees that KiCad finds no new kind of error.
 """
 
 from __future__ import annotations
@@ -67,10 +75,14 @@ BOARDS = {
     "motor-driver": ROOT / "build/start/motor-driver-revised/before.kicad_pcb",
     "motor-driver-free": ROOT / "build/attempts/motor-driver-free-1/check/finished.kicad_pcb",
     "usb-parallel-free": ROOT / "build/attempts/usb-parallel-free-1/check/finished.kicad_pcb",
+    "usb-serial-card": ROOT
+    / "build/bench/calibration/usb-serial-card-revised-start/check/finished.kicad_pcb",
 }
-DEEP = {"solar-charger", "usb-parallel"}
+SETS = {1: tuple(BOARDS)[:5], 2: tuple(BOARDS)}
+DEEP = {"solar-charger", "usb-parallel", "usb-serial-card"}
 FACES = ("F.Cu", "B.Cu")
-CLEARANCE, EDGE = 0.2, 0.5  # millimetres: the rules of all five boards
+OTHER = {"F.Cu": "B.Cu", "B.Cu": "F.Cu"}
+CLEARANCE, EDGE = 0.2, 0.5  # millimetres: the rules of every board
 NEAR = 1e-3  # millimetres: copper this near is joined
 SPARE = 0.01  # millimetres: how much more than the rules what is laid here is given
 VIA, DRILL, HOLES = 0.8, 0.4, 0.25  # millimetres: a new via, and between two drilled holes
@@ -138,12 +150,8 @@ def _xy(node: Node, key: str = "at") -> Pt:
 
 
 def _drill(node: Node) -> float:
-    drill = find(node, "drill")
-    return (
-        max((float(v) for v in drill[1:] if isinstance(v, Sym) and v != "oval"), default=0.0)
-        if drill
-        else 0.0
-    )
+    said = [v for v in (find(node, "drill") or [])[1:] if isinstance(v, Sym) and v != "oval"]
+    return max(map(float, said), default=0.0)
 
 
 class Layout:
@@ -152,17 +160,10 @@ class Layout:
     def __init__(self, tree: Node) -> None:
         self.tree = tree
         self.known: dict[tuple, BaseGeometry] = {}
-        self.tracks = [
-            Track(
-                s,
-                _net(s),
-                str(_of(s, "layer")[1]),
-                _xy(s, "start"),
-                _xy(s, "end"),
-                float(_of(s, "width")[1]),
-            )
-            for s in find_all(tree, "segment")
-        ]
+        self.tracks = []
+        for s in find_all(tree, "segment"):
+            layer, width = str(_of(s, "layer")[1]), float(_of(s, "width")[1])
+            self.tracks.append(Track(s, _net(s), layer, _xy(s, "start"), _xy(s, "end"), width))
         self.things: list[Thing] = []
         for fp in find_all(tree, "footprint"):
             ref = _property(fp, "Reference")
@@ -239,6 +240,20 @@ class Layout:
                 shapely.prepare(piece)
                 touch = frozenset(t.name for t in mine if piece.dwithin(t.shape, NEAR))
                 out[net, layer, touch] += 1
+        return out
+
+    def holds(self, tracks: bool) -> Counter[tuple[str, str, frozenset[str]]]:
+        """The pads that each piece of each pour has, with the net's own *tracks* taken as part
+        of the pour or not. Pieces with no pad are left out."""
+        out: Counter = Counter()
+        for (net, layer), pieces in self.pieces.items():
+            on = [t.shape for t in self.tracks if (t.net, t.layer) == (net, layer) and tracks]
+            pads = [t for t in self.things if t.net == net and layer in t.layers and t.ref]
+            for piece in shapely.get_parts(unary_union([*pieces, *on])):
+                if not any(piece.intersects(p) for p in pieces):
+                    continue  # it is a track by itself
+                if has := frozenset(t.name for t in pads if piece.dwithin(t.shape, NEAR)):
+                    out[net, layer, has] += 1
         return out
 
     def parted(self, net: str, without: str = "") -> frozenset[frozenset[str]]:
@@ -325,28 +340,22 @@ def _id() -> Node:
     return [Sym("uuid"), str(uuid.UUID(int=_ids.getrandbits(128), version=4))]
 
 
-def segment(net: str, layer: str, width: float, a: Pt, b: Pt) -> Node:
-    return [
-        Sym("segment"),
-        [Sym("start"), num(a[0]), num(a[1])],
-        [Sym("end"), num(b[0]), num(b[1])],
-        [Sym("width"), num(width)],
-        [Sym("layer"), layer],
-        [Sym("net"), net],
-        _id(),
-    ]
+def lay(net: str, width: float, *legs: tuple[str, Sequence[Pt] | BaseGeometry]) -> list[Node]:
+    """Segments of *net* along each line on its layer."""
+    out = []
+    for layer, line in legs:
+        points = shapely.get_coordinates(line) if isinstance(line, BaseGeometry) else line
+        for a, b in pairwise(points):
+            if math.dist(a, b) > 1e-6:
+                ends = [[Sym("start"), *map(num, a)], [Sym("end"), *map(num, b)]]
+                more = [[Sym("width"), num(width)], [Sym("layer"), layer], [Sym("net"), net], _id()]
+                out.append([Sym("segment"), *ends, *more])
+    return out
 
 
 def via(net: str, at: Pt) -> Node:
-    return [
-        Sym("via"),
-        [Sym("at"), num(at[0]), num(at[1])],
-        [Sym("size"), num(VIA)],
-        [Sym("drill"), num(DRILL)],
-        [Sym("layers"), *FACES],
-        [Sym("net"), net],
-        _id(),
-    ]
+    size = [[Sym("at"), *map(num, at)], [Sym("size"), num(VIA)], [Sym("drill"), num(DRILL)]]
+    return [Sym("via"), *size, [Sym("layers"), *FACES], [Sym("net"), net], _id()]
 
 
 def swapped(tree: Node, out: Iterable[Node], into: Iterable[Node]) -> Node:
@@ -381,7 +390,10 @@ def slit(piece: Polygon) -> list[Pt]:
                 at = p[0] + (y - p[1]) * (q[0] - p[0]) / (q[1] - p[1])
                 if at >= x - 1e-6 and (best is None or at < best[0]):
                     best = at, i
-        assert best is not None
+        if best is None:  # it touches the ring to its right: from the nearest corner, then
+            i = min(range(len(out)), key=lambda i: math.dist(out[i], (x, y)))
+            out = [*out[: i + 1], *hole[k:], *hole[: k + 1], *out[i:]]
+            continue
         door = (round(best[0], 6), y)
         i = best[1] + 1
         out = [*out[:i], door, *hole[k:], *hole[: k + 1], door, *out[i:]]
@@ -623,6 +635,11 @@ def way(
     return out
 
 
+def sides(points: Sequence[Pt]) -> list[LineString]:
+    """The sides of the triangles between *points*."""
+    return [*shapely.get_parts(shapely.delaunay_triangles(MultiPoint(points), only_edges=True))]
+
+
 def winding(curve: Sequence[Pt], at: Pt) -> int:
     """How many times the closed *curve* goes round *at*."""
     v = np.asarray(curve) - np.asarray(at)
@@ -680,7 +697,7 @@ def detour(
     base = blocked(b, s.net, s.layer, s.width, but=but, gap=gap)
     no = {s.layer: base}
     if vias:
-        other = FACES[s.layer == FACES[0]]
+        other = OTHER[s.layer]
         no[other] = blocked(b, s.net, other, s.width, own=b.tracks, gap=gap)
     shapely.prepare(base)
 
@@ -734,18 +751,8 @@ def detour(
 
 def laid(b: Layout, d: Detour, *, keep: bool = False) -> Node:
     s = d.strand
-    whole = [
-        (s.layer, substring(s.line, 0, d.start)),
-        (s.layer, substring(s.line, d.end, s.line.length)),
-        *((layer, LineString(line)) for layer, line in d.legs if len(line) > 1),
-    ]
-    whole += [(s.layer, LineString(d.old))] if keep else []
-    new = [
-        segment(s.net, layer, s.width, tuple(p), tuple(q))
-        for layer, part in whole
-        if part.length > NEAR
-        for p, q in pairwise(shapely.get_coordinates(part).tolist())
-    ]
+    ends = (s.layer, substring(s.line, 0, d.start)), (s.layer, substring(s.line, d.end, 1e9))
+    new = lay(s.net, s.width, *ends, *d.legs, *([(s.layer, d.old)] if keep else []))
     new += [via(s.net, line[-1]) for _, line in d.legs[:-1]]
     return cleared(b, swapped(b.tree, [t.node for t in s.tracks], new))
 
@@ -757,6 +764,7 @@ def laid(b: Layout, d: Detour, *, keep: bool = False) -> Node:
 class Case:
     kind: str
     differ: bool
+    of: tuple[str, str]  # what it is about, and where: a second set takes others
     why: str
     proof: str
     tree: Node
@@ -765,14 +773,48 @@ class Case:
     room: int | None = 0  # what `room` is to say; None where it is not asked
 
 
-class Maker:
-    """The cases of one board."""
+@dataclass(frozen=True)
+class Frame:
+    """Places by how far along a track they are, and how far to its left."""
 
-    def __init__(self, name: str) -> None:
-        self.name = name
+    a: Pt
+    x: float
+    y: float
+
+    @classmethod
+    def on(cls, t: Track) -> Frame:
+        return cls(t.a, *_unit(t.a, t.b))
+
+    def at(self, along: float, across: float) -> Pt:
+        x, y = self.x, self.y
+        return (
+            round(self.a[0] + along * x - across * y, 4),
+            round(self.a[1] + along * y + across * x, 4),
+        )
+
+    def of(self, p: Pt) -> Pt:
+        dx, dy = p[0] - self.a[0], p[1] - self.a[1]
+        return dx * self.x + dy * self.y, dy * self.x - dx * self.y
+
+
+def family(kind: str) -> str:
+    """Kinds that are about the same things, and so should not take the same ones."""
+    alike = {"nudged": "moved", "too-full": "moved", "repoured": "bare-piece"}
+    kind = kind if kind.startswith("swap") else kind.removesuffix("-by-vias")
+    return alike.get(kind, kind)
+
+
+class Maker:
+    """The cases of one board. *before* are those of the first set, for a second."""
+
+    def __init__(self, name: str, before: Iterable[dict] = (), first: bool = True) -> None:
+        self.name, self.first = name, first
         self.b = Layout(parse(BOARDS[name].read_text()))
         self.deep = name in DEEP
         self.was = self.b.joins()
+        self.held = [self.b.holds(tracks) for tracks in (False, True)]
+        self.nets = {t.net for t in self.b.things if t.ref}
+        self.whole = {net: self.b.parted(net) for net in self.nets | self.b.poured}
         self.faults = self.b.faults()
         self.strands = strands(self.b)
         self.signals = [s for s in self.strands if s.net not in self.b.poured]
@@ -780,20 +822,43 @@ class Maker:
         for t in self.b.things:
             if t.ref:
                 self.parts[t.ref].append(t)
-        self.random = random.Random(name)
+        self.vias = {f"via {_of(n, 'uuid')[1]}": n for n in find_all(self.b.tree, "via")}
+        self.random = random.Random(name if first else f"{name}, again")
         self.cases: list[Case] = []
         self.missing: list[str] = []
-        self.cut_at: list[tuple[str, str, bool, LineString]] = []
-        self.pads_out: set[str] = set()
+        self.taken = {(family(c["kind"]), *c["of"]) for c in before}
+        self.mains = {t[:2] for t in self.taken}
+        self.cut_at: list[tuple[str, str, bool, BaseGeometry]] = [
+            (*c["of"][0].split("|"), c["kind"] == "pour-thinned", Point(json.loads(c["of"][1])))
+            for c in before
+            if c["kind"] in ("pour-cut", "pour-thinned")
+        ]
+        self.pads_out = {c["of"][0] for c in before if c["kind"] == "pad-out"}
 
-    def want(self, kind: str, found: Iterator[Case], most: int = 1) -> None:
-        """The first *most* that are found, but for one that is not as legal as it has to be."""
+    def want(self, kind: str, found: Iterable[Case], most: int = 1) -> None:
+        """The first *most* that are as legal as they have to be: of things that the first set
+        did not take, or else of the same in other places."""
         start, n = time.monotonic(), 0
-        for case in found:
-            new = Layout(case.tree).faults() - self.faults if case.legal else set()
-            if new:
+        later: list[Case] = []
+
+        def chosen() -> Iterator[Case]:
+            for case in found:
+                if case.of[0] and (family(case.kind), *case.of) in self.taken:
+                    continue
+                if not case.of[0] or (family(case.kind), case.of[0]) not in self.mains:
+                    yield case
+                elif len(later) < 12:
+                    later.append(case)
+                else:
+                    break
+            yield from later
+
+        for case in chosen():
+            if case.legal and Layout(case.tree).faults() - self.faults:
                 continue
             self.cases.append(case)
+            if not self.first:
+                self.mains.add((family(case.kind), case.of[0]))
             n += 1
             if n == most:
                 break
@@ -801,8 +866,24 @@ class Maker:
             self.missing.append(f"{kind}: {n} of {most}")
         print(f"{self.name}: {kind}, {n} of {most}, {time.monotonic() - start:.0f} s", flush=True)
 
+    def change(self, out: Iterable[Track], into: Iterable[Node]) -> Node:
+        return cleared(self.b, swapped(self.b.tree, [t.node for t in out], into))
+
     def pours_same(self, tree: Node) -> str:
         return "the same" if Layout(tree).joins() == self.was else "changed as well"
+
+    def opened(self, now: Layout) -> bool:
+        """Whether some net's pads are joined otherwise than they were."""
+        return any(now.parted(n) != self.whole[n] for n in self.nets)
+
+    def held_same(self, now: Layout) -> bool:
+        """Whether each piece of each pour has the pads it had, its net's tracks counted as part
+        of it or not, and no net is parted."""
+        return [now.holds(False), now.holds(True)] == self.held and not self.opened(now)
+
+    def carries(self, v: Thing) -> frozenset[frozenset[str]]:
+        """The groups of pads that there are only when *v* is gone."""
+        return self.b.parted(v.net, without=v.name) - self.whole[v.net]
 
     # Tracks sent another way
 
@@ -814,20 +895,18 @@ class Maker:
             near = [t for t in here if t.shape.distance(s.line) < 2.5]
             out += [[t] for t in near]
             out += [here] if near and 1 < len(here) <= 3 else []
-        out += [
-            [t]
-            for t in self.b.things
-            if not t.ref and t.net not in self.b.poured and t.shape.distance(s.line) < 2
-        ]
+        vias = [t for t in self.b.things if not t.ref and t.shape.distance(s.line) < 2]
+        out += [[t] for t in vias if t.net not in self.b.poured]
         out = [ts for ts in out if all(t.net != s.net for t in ts)]
         self.random.shuffle(out)
         held = [t for t in self.b.tracks if t.layer == s.layer]
-        return sorted(
-            out,
-            key=lambda ts: any(
-                t.net == k.net and t.shape.dwithin(k.line, NEAR) for t in ts for k in held
-            ),
-        )
+
+        def fixed(things: list[Thing]) -> bool:
+            on = ((t, k) for t in things for k in held if t.net == k.net)
+            return any(t.shape.dwithin(k.line, NEAR) for t, k in on)
+
+        out.sort(key=fixed)
+        return out if self.first else [*([t] for t in vias if t.net in self.b.poured), *out]
 
     def through(self, s: Strand) -> list[list[Thing]]:
         """The pads nearest to *s* of each big part that it goes between two pads of."""
@@ -849,15 +928,21 @@ class Maker:
             "chip": "between two other pads of the same part",
             "via": "round the other side of another signal's via",
         }
+        if not self.first:
+            said["several"] = "round the other side of several pads"
+            said["stitch"] = "round the other side of a via that only stitches"
         for vias in (False, True):
             found: dict[str, list[tuple[float, Detour]]] = defaultdict(list)
-            seen = set()
+            seen, tries = set(), 0
+            if vias:
+                said.pop("stitch", None)
             for s in self.random.sample(self.signals, len(self.signals)):
-                for pads in [
-                    *self.targets(s)[: (12 if self.deep else 6) if vias else 14],
-                    *self.through(s),
-                ]:
+                most = (12 if self.deep else 6) if vias else 14 if self.first else 24
+                for pads in [*self.targets(s)[:most], *self.through(s)]:
                     if vias and min(len(found[k]) for k in said) >= 4:
+                        break
+                    tries += 1
+                    if not self.first and tries > 250:  # a big board has more than it needs
                         break
                     d = detour(self.b, s, pads, 1.2, vias=vias)
                     if d is None or vias != (len(d.legs) > 1):
@@ -869,48 +954,45 @@ class Maker:
                         found[kind].append((d.longer, d))
             for kind, what in said.items():
                 name = f"round-{kind}" + ("-by-vias" if vias else "")
-                most = 2 if self.deep and not vias and kind != "via" else 1
+                if self.first:
+                    most = 2 if self.deep and not vias and kind != "via" else 1
+                else:
+                    most = (1 if vias else 2) + (self.deep and kind in ("via", "stitch"))
                 self.want(name, self.sent(name, what, found[kind]), most)
 
     def sent(self, name: str, what: str, found: list[tuple[float, Detour]]) -> Iterator[Case]:
-        tried, used = [], set()
-        for _, d in sorted(found, key=lambda f: f[0])[:10]:
+        tried, used, still = [], set(), name == "round-stitch"
+        for _, d in sorted(found, key=lambda f: f[0])[: 10 if self.first else 16]:
             tree = laid(self.b, d)
             now = Layout(tree)
             same = "the same" if now.joins() == self.was else "changed as well"
             if self.opened(now):
                 same += ", and a pad cut off"
-            tried.append((len(same), len(tried), d, tree, same))
+            if not still or self.held_same(now):
+                tried.append((len(same), len(tried), d, tree, same))
         for _, _, d, tree, same in sorted(tried, key=lambda x: x[:2]):
             if d.strand.net in used:
                 continue
             used.add(d.strand.net)
             names = ", ".join(sorted(t.name for t in d.round))
-            yield Case(
-                name,
-                True,
-                f"{d.strand.net} goes {what}",
-                f"old and new way wind round {names}; {len(d.legs) - 1} new vias; joins of "
-                f"the pours {same}; {d.longer:+.1f} mm",
-                tree,
-            )
-
-    def opened(self, now: Layout) -> bool:
-        """Whether some net's pads are joined otherwise than they were."""
-        return any(
-            now.parted(n) != self.b.parted(n) for n in {t.net for t in self.b.things if t.ref}
-        )
+            why = f"{d.strand.net} goes {what}"
+            proof = f"old and new way wind round {names}; {len(d.legs) - 1} new vias; joins of "
+            proof += f"the pours {same}; {d.longer:+.1f} mm"
+            proof += "; no pad is parted without those vias, nor put in another piece" * still
+            yield Case(name, not still, (d.strand.net, names), why, proof, tree)
 
     def sort(self, d: Detour) -> str:
         pads = [t for t in d.round if t.ref]
         refs = {t.ref for t in pads}
         if not pads:
-            foreign = [t for t in d.round if t.net not in self.b.poured]
-            return "via" if foreign else ""
+            if any(t.net not in self.b.poured for t in d.round):
+                return "via"
+            stitch = not self.first and d.round and not any(self.carries(t) for t in d.round)
+            return "stitch" if stitch else ""
         if all(t.ref.rstrip("0123456789") in ("H", "MH") for t in pads):
             return "hole"
         if len(refs) > 1:
-            return ""
+            return "" if self.first else "several"
         part = [t for t in self.parts[pads[0].ref] if d.strand.layer in t.layers]
         if len(part) >= 6:
             old, new = self.between(part, [d.old]), self.between(part, d.front)
@@ -924,41 +1006,49 @@ class Maker:
         """The pairs of neighbouring pads that *lines* go between."""
         way = MultiLineString([x for x in lines if len(x) > 1])
         by = {t.at: t for t in part}
-        pairs = {
-            frozenset(
-                (t, min((o for o in part if o is not t), key=lambda o: math.dist(o.at, t.at)))
-            )
-            for t in part
-        }
-        for side in shapely.get_parts(
-            shapely.delaunay_triangles(MultiPoint(list(by)), only_edges=True)
-        ):
-            pairs.add(frozenset(by[p] for p in side.coords))
+        pairs = set()
+        for t in part:
+            rest = (o for o in part if o is not t)
+            pairs.add(frozenset((t, min(rest, key=lambda o: math.dist(o.at, t.at)))))
+        for side in sides(list(by)):
+            pairs.add(frozenset(by[_pt(p)] for p in side.coords))
         found = set()
         for pair in pairs:
-            line = LineString([t.at for t in pair])
-            if way.crosses(line) and not any(
-                t.shape.intersects(line) for t in part if t not in pair
-            ):
+            line, rest = LineString([t.at for t in pair]), (t for t in part if t not in pair)
+            if way.crosses(line) and not any(t.shape.intersects(line) for t in rest):
                 found.add(frozenset(t.name for t in pair))
         return found
+
+    def under_parts(self) -> Iterator[Case]:
+        """A strand that passes differently under pads that are only on the other layer."""
+        for s in self.signals:
+            other = [t for t in self.b.things if t.ref and s.layer not in t.layers]
+            near = sorted((t.shape.distance(s.line), i) for i, t in enumerate(other))
+            for _, i in [n for n in near if n[0] < 2][:8]:
+                d = detour(self.b, s, [other[i]], 1.2)
+                if d is None or any(t.ref or t.net not in self.b.poured for t in d.round):
+                    continue
+                curve = [*d.old, *reversed(d.new), d.old[0]]
+                under = ", ".join(t.name for t in other if winding(curve, t.at))
+                tree = laid(self.b, d)
+                if under and not any(self.carries(t) for t in d.round) \
+                        and self.held_same(Layout(tree)):  # fmt: skip
+                    why = f"{s.net} on {s.layer} passes differently under {under}"
+                    proof = "nothing on its own layer lies between the two ways but, at most, "
+                    proof += "vias that only stitch"
+                    yield Case("under-part", False, (s.net, under), why, proof, tree)
+                    break
 
     def loops(self) -> Iterator[Case]:
         """A strand that goes by on both sides: a ring of its own track round a pad."""
         near = []
         for i, t in enumerate(self.b.things):
+            on = [k for k in self.b.tracks if k.net == t.net and k.line.dwithin(t.shape, NEAR)]
             for s in self.signals:
                 far = t.shape.distance(s.line)
-                if (
-                    t.ref
-                    and t.net != s.net
-                    and s.layer in t.layers
-                    and far < 4
-                    and not any(
-                        k.net == t.net and k.layer == s.layer and k.line.dwithin(t.shape, NEAR)
-                        for k in self.b.tracks
-                    )
-                ):
+                if t.ref and t.net != s.net and s.layer in t.layers and far < 4:
+                    if any(k.layer == s.layer for k in on):
+                        continue
                     near.append((far, i, s, t))
         later = []
         for _, _, s, t in sorted(near, key=lambda n: n[:2]):
@@ -970,14 +1060,10 @@ class Maker:
                     continue
                 tree = laid(self.b, d, keep=True)
                 same = self.pours_same(tree)
-                case = Case(
-                    "loop",
-                    True,
-                    f"{s.net} makes a full loop round {t.name}",
-                    f"the ring of its own track winds round {t.name} and no other pad; no "
-                    f"track had to be crossed; joins of the pours {same}",
-                    tree,
-                )
+                why = f"{s.net} makes a full loop round {t.name}"
+                proof = f"the ring of its own track winds round {t.name} and no other pad; no "
+                proof += f"track had to be crossed; joins of the pours {same}"
+                case = Case("loop", True, (s.net, t.name), why, proof, tree)
                 if same == "the same":
                     yield case
                 else:
@@ -985,240 +1071,294 @@ class Maker:
                 break
         yield from later
 
+    def spirals(self) -> Iterator[Case]:
+        """A track that goes once round the pad it ends on before it lands."""
+        for s in self.signals:
+            for line in (s.line, s.line.reverse()):
+                end = _pt(line.coords[-1])
+                pads = self.touching(s.net, s.layer, Point(end))
+                if len(pads) != 1 or not pads[0].ref:
+                    continue
+                pad, no = pads[0], blocked(self.b, s.net, s.layer, s.width, but=[pads[0].name])
+                if any(k.net == s.net and k.layer == s.layer and k not in s.tracks
+                       and k.shape.dwithin(pad.shape, 0.6) for k in self.b.tracks):  # fmt: skip
+                    continue
+                for gap in (0.35, 0.2):
+                    area = pad.shape.buffer(s.width / 2 + gap)
+                    ring, cross = area.exterior, line.intersection(area.exterior)
+                    if not isinstance(cross, Point) or area.contains(Point(line.coords[0])):
+                        continue
+                    a = ring.project(cross)
+                    round_ = [*shapely.get_coordinates(substring(ring, a, ring.length)),
+                              *shapely.get_coordinates(substring(ring, 0, a))]  # fmt: skip
+                    turn = LineString(round_)
+                    turn = substring(turn, 0, turn.length - s.width - 0.3).simplify(0.01)
+                    head = substring(line, 0, line.project(cross))
+                    new = LineString([*head.coords, *turn.coords[1:], end])
+                    if no.intersects(LineString([*turn.coords, end])) or not new.is_simple:
+                        continue
+                    if [t for t in self.b.things if s.layer in t.layers and t is not pad
+                            and t.shape.intersects(area)]:  # fmt: skip
+                        continue
+                    tree = self.change(s.tracks, lay(s.net, s.width, (s.layer, new)))
+                    if self.held_same(Layout(tree)):
+                        why = f"{s.net} winds once round {pad.name}, where it ends"
+                        proof = f"nothing else is within the turn, {gap} mm off the pad"
+                        yield Case("wound-at-end", False, (s.net, pad.name), why, proof, tree)
+                        break
+
     def too_full(self) -> Iterator[Case]:
         """A part put so near to a track that the gap it runs in no longer has room for it."""
         pads = [t for t in self.b.things if t.ref]
         for t in self.b.tracks:
-            by = [p for p in pads if t.layer in p.layers and p.net != t.net]
-            for a in by:
-                if (have := a.shape.distance(t.shape)) > 0.3:
+            by = [(p, p.shape.distance(t.shape)) for p in pads
+                  if t.layer in p.layers and p.net != t.net]  # fmt: skip
+            near = [p for p in by if p[1] < 2]
+            for (a, have), (b, far) in product(near, near):
+                if have > 0.3 or b.ref == a.ref or far <= 0.1:
                     continue
-                for b in by:
-                    far = b.shape.distance(t.shape)
-                    across = shapely.shortest_line(a.shape, b.shape)
-                    if b.ref == a.ref or not 0.1 < far < 2 or not across.crosses(t.line):
-                        continue
-                    line = shapely.shortest_line(b.shape, t.shape)
-                    (x, y), go = _unit(line.coords[0], line.coords[1]), far - 0.05
-                    tree = self.shoved(b.ref, round(go * x, 4), round(go * y, 4))
-                    if tree is None:
-                        continue
-                    now = {x.name: x.shape for x in Layout(tree).things}
-                    gap = now[a.name].distance(now[b.name])
-                    need = t.width + 2 * CLEARANCE
-                    if gap < need - 0.05:
-                        case = self.same(
-                            "too-full",
-                            f"{b.ref} is moved by {go:.2f} mm, until {t.net} has no room",
-                            f"the gap from {a.name} to {b.name} is {gap:.2f} mm, and the track "
-                            f"beside {a.name} by {have:.2f} mm needs {need:.2f}",
-                            cleared(self.b, tree),
-                        )
-                        if case is not None:
-                            case.legal, case.room = False, 1
-                            yield case
+                if not shapely.shortest_line(a.shape, b.shape).crosses(t.line):
+                    continue
+                line = shapely.shortest_line(b.shape, t.shape)
+                (x, y), go = _unit(line.coords[0], line.coords[1]), far - 0.05
+                tree = self.shoved(b.ref, round(go * x, 4), round(go * y, 4))
+                if tree is None:
+                    continue
+                now = {x.name: x.shape for x in Layout(tree).things}
+                gap, need = now[a.name].distance(now[b.name]), t.width + 2 * CLEARANCE
+                if gap < need - 0.05:
+                    why = f"{b.ref} is moved by {go:.2f} mm, until {t.net} has no room"
+                    proof = f"the gap from {a.name} to {b.name} is {gap:.2f} mm, and the track "
+                    proof += f"beside {a.name} by {have:.2f} mm needs {need:.2f}"
+                    tree = cleared(self.b, tree)
+                    for case in self.same("too-full", (b.ref, t.net), why, proof, tree):
+                        case.legal, case.room = False, 1
+                        yield case
 
     # Another layer, and another order
 
-    def spot(self, at: Pt, net: str) -> bool:
-        """Whether a new via may stand *at*."""
-        p = Point(at)
+    def spot(self, at: Pt, net: str, but: str = "") -> bool:
+        """Whether a new via may stand *at*, were the one named *but* not there."""
+        p, far = Point(at), VIA / 2 + CLEARANCE + SPARE
         if self.b.inside.exterior.distance(p) < EDGE + VIA / 2 + SPARE:
             return False
         for t in self.b.things:
-            if math.dist(at, t.at) < (t.drill + DRILL) / 2 + HOLES + SPARE and t.drill:
+            if t.name != but and (
+                (t.drill and math.dist(at, t.at) < (t.drill + DRILL) / 2 + HOLES + SPARE)
+                or t.shape.distance(p) < far
+            ):
                 return False
-            if t.shape.distance(p) < VIA / 2 + CLEARANCE + SPARE:
-                return False
-        return all(
-            t.net == net or t.shape.distance(p) >= VIA / 2 + CLEARANCE + SPARE
-            for t in self.b.tracks
-        )
+        return all(t.net == net or t.shape.distance(p) >= far for t in self.b.tracks)
 
-    def no(self, net: str, layer: str, width: float) -> BaseGeometry:
-        area = blocked(self.b, net, layer, width)
+    def no(self, net: str, layer: str, width: float, but: Iterable[str] = ()) -> BaseGeometry:
+        area = blocked(self.b, net, layer, width, but=but)
         shapely.prepare(area)
         return area
 
+    def touching(self, net: str, layer: str, *what: BaseGeometry) -> list[Thing]:
+        """The pads and vias of *net* on *layer* that any of *what* touches."""
+        mine = (t for t in self.b.things if t.net == net and layer in t.layers)
+        return [t for t in mine if any(t.shape.dwithin(w, NEAR) for w in what)]
+
     def other_layer(self) -> Iterator[Case]:
         for s in sorted(self.signals, key=lambda s: -s.line.length):
-            other = FACES[s.layer == FACES[0]]
+            other = OTHER[s.layer]
             no, n = self.no(s.net, other, s.width), s.line.length
-            spots = [
-                x
-                for x in np.arange(0.8, n - 0.8, 0.4)
-                if self.spot(_pt(s.line.interpolate(x).coords[0]), s.net)
-            ]
-            pairs = sorted(
-                ((q - p, p, q) for p in spots for q in spots if 3 <= q - p <= 12), reverse=True
-            )
-            for _, p, q in pairs[:60]:
+            along = np.arange(0.8, n - 0.8, 0.4)
+            spots = [x for x in along if self.spot(_pt(s.line.interpolate(x).coords[0]), s.net)]
+            pairs = [(q - p, p, q) for p in spots for q in spots if 3 <= q - p <= 12]
+            for _, p, q in sorted(pairs, reverse=True)[:60]:
                 mid = substring(s.line, p, q)
                 if no.intersects(mid):
                     continue
-                into: list[Node] = []
-                for layer, part in (
-                    (s.layer, substring(s.line, 0, p)),
-                    (other, mid),
-                    (s.layer, substring(s.line, q, n)),
-                ):
-                    into += [
-                        segment(s.net, layer, s.width, tuple(a), tuple(c))
-                        for a, c in pairwise(shapely.get_coordinates(part).tolist())
-                    ]
+                ends = (s.layer, substring(s.line, 0, p)), (s.layer, substring(s.line, q, n))
+                into = lay(s.net, s.width, ends[0], (other, mid), ends[1])
                 into += [via(s.net, _pt(mid.coords[k])) for k in (0, -1)]
-                tree = cleared(self.b, swapped(self.b.tree, [t.node for t in s.tracks], into))
-                yield Case(
-                    "other-layer",
-                    True,
-                    f"{s.net} goes on {other} for {q - p:.1f} mm, by two new vias",
-                    "the stretch lies over its old place, on the other layer; joins "
-                    f"of the pours {self.pours_same(tree)}",
-                    tree,
-                )
+                tree = self.change(s.tracks, into)
+                why = f"{s.net} goes on {other} for {q - p:.1f} mm, by two new vias"
+                proof = "the stretch lies over its old place, on the other layer; joins "
+                proof += f"of the pours {self.pours_same(tree)}"
+                yield Case("other-layer", True, (s.net, ""), why, proof, tree)
                 break
 
     def through_pads(self) -> Iterator[Case]:
         """From a drilled pad to a drilled pad: the other layer, and no via to show for it."""
-        holes = [t for t in self.b.things if t.ref and t.drill]
         for s in sorted(self.signals, key=lambda s: s.line.length):
-            ends = [
-                [t for t in holes if t.net == s.net and t.shape.dwithin(Point(p), NEAR)]
-                for p in (s.points[0], s.points[-1])
-            ]
-            if not all(ends) or ends[0][0] is ends[1][0]:
+            ends = []
+            for p in (s.points[0], s.points[-1]):
+                on = self.touching(s.net, s.layer, Point(p))
+                ends += [t for t in on if t.ref and t.drill][:1]
+            if len(ends) < 2 or ends[0] is ends[1]:
                 continue
-            other = FACES[s.layer == FACES[0]]
-            no = blocked(
-                self.b,
-                s.net,
-                other,
-                s.width,
-                but=[ends[0][0].name, ends[1][0].name],
-                own=[t for t in self.b.tracks if t.net == s.net],
-            )
-            pts = (
-                list(s.points)
-                if not no.intersects(s.line)
-                else self.over(no, s.points[0], s.points[-1], other)
-            )
-            if pts is None:
+            other, names = OTHER[s.layer], [t.name for t in ends]
+            no = blocked(self.b, s.net, other, s.width, but=names, own=self.b.tracks)
+            legs: list[Leg] | None = [(other, list(s.points))]
+            if no.intersects(s.line):
+                legs = way({other: no}, None, s.points[0], s.points[-1], other)
+            if legs is None:
                 continue
-            into = [segment(s.net, other, s.width, p, q) for p, q in pairwise(pts)]
-            tree = cleared(self.b, swapped(self.b.tree, [t.node for t in s.tracks], into))
-            yield Case(
-                "other-layer-no-via",
-                True,
-                f"{s.net} from {ends[0][0].name} to {ends[1][0].name} goes on {other}",
-                "both ends are drilled pads, so no via is new; joins of the pours "
-                f"{self.pours_same(tree)}",
-                tree,
-            )
+            tree = self.change(s.tracks, lay(s.net, s.width, *legs))
+            why = f"{s.net} from {names[0]} to {names[1]} goes on {other}"
+            proof = "both ends are drilled pads, so no via is new; joins of the pours "
+            proof += self.pours_same(tree)
+            yield Case("other-layer-no-via", True, (s.net, names[0]), why, proof, tree)
 
-    def over(self, no: BaseGeometry, a: Pt, b: Pt, layer: str) -> list[Pt] | None:
-        legs = way({layer: no}, None, a, b, layer)
-        return legs[0][1] if legs else None
+    def links(
+        self, layer: str, without: str, stitches: bool
+    ) -> list[tuple[list[Thing], LineString]]:
+        """The sides of the triangles between the pads, holes and vias of a layer and the corners
+        of the outline, each with what is at its ends."""
+        by = {_pt(p): None for p in self.b.inside.exterior.simplify(0.05).coords[:-1]}
+        by |= {t.at: t for t in self.b.things if layer in t.layers and t.name != without
+               and (stitches or t.ref or t.net not in self.b.poured)}  # fmt: skip
+        return [([t for p in side.coords if (t := by[_pt(p)])], side) for side in sides(list(by))]
+
+    def slides(self, past: bool) -> Iterator[Case]:
+        """A signal's via put further along one of its tracks: the other layer's follows it."""
+        for name, node in self.vias.items():
+            net, at = _net(node), _xy(node)
+            ends = [
+                (s, s.line if s.points[0] == at else s.line.reverse())
+                for s in self.signals
+                if s.net == net and at in (s.points[0], s.points[-1])
+            ]
+            if len(ends) != 2 or ends[0][0].layer == ends[1][0].layer:
+                continue
+            links = {(x, k): self.links(x, name, k) for x in FACES for k in (False, True)}
+            every = np.array([side for some in links.values() for _, side in some])
+            for (s, line), (o, oline) in (ends, ends[::-1]):
+                no = self.no(net, o.layer, o.width, but=[name])
+                gaps = [k for k in links[s.layer, True]
+                        if k[1].crosses(line) and self.narrow(net, s.layer, name, *k)]  # fmt: skip
+                if past and not gaps:
+                    continue
+                best = None
+                for d in np.arange(0.4, min(line.length - 0.8, 9), 0.2):
+                    cut = LineString(shapely.get_coordinates(substring(line, 0, d)))
+                    rest = substring(line, d, line.length)
+                    new = _pt(cut.coords[-1])
+                    if no.intersects(cut):
+                        break
+                    if not self.spot(new, net, name):
+                        continue
+                    if oline.length > 0.5 and d > 0.5 and substring(cut, 0.5, d).distance(
+                            substring(oline, 0.3, oline.length)) < s.width + 0.1:  # fmt: skip
+                        break
+                    by = [k for k in gaps if k[1].crosses(cut) and k[1].distance(rest) > 0.4]
+                    if past and by:
+                        best = d, cut, rest, new, by
+                        break
+                    if not past:
+                        if shapely.intersects(every, cut.buffer(0.15)).any():
+                            break
+                        best = d, cut, rest, new, []
+                if best is None:
+                    continue
+                d, cut, rest, new, by = best
+                into = lay(net, o.width, (o.layer, cut.reverse()), (o.layer, oline))
+                into += [*lay(net, s.width, (s.layer, rest)), with_(node, "at", *map(num, new))]
+                tree = cleared(
+                    self.b,
+                    swapped(self.b.tree, [node, *(t.node for t in s.tracks + o.tracks)], into),
+                )
+                if not self.held_same(Layout(tree)):
+                    continue
+                why = f"the via of {net} at {at[0]:.1f}, {at[1]:.1f} is {d:.1f} mm further on"
+                if past:
+                    names = " and ".join(t.name for t in by[0][0])
+                    proof = f"on {s.layer} the track went between {names}, next to each other, "
+                    proof += "and no longer does"
+                else:
+                    proof = "it crosses no side of the triangles between the pads, holes, vias and "
+                    proof += "corners of either layer"
+                kind = "via-slid-past" if past else "via-slid"
+                yield Case(kind, past, (net, name), why, proof, tree)
+                break
+
+    def narrow(self, net: str, layer: str, without: str, ends: list[Thing], side: LineString
+               ) -> bool:  # fmt: skip
+        """Whether *side* is a gap between two pads or signal vias that any triangles would have:
+        there is nothing else in the circle on it."""
+        if len(ends) != 2 or any(
+            t.net == net or not t.ref and t.net in self.b.poured for t in ends
+        ):
+            return False
+        mid, half = side.interpolate(0.5, normalized=True), side.length / 2 + 0.05
+        rest = (t for t in self.b.things if layer in t.layers and t.name != without)
+        return ends[0].shape.distance(ends[1].shape) < 3.5 and not any(
+            t not in ends and mid.distance(Point(t.at)) < half for t in rest
+        )
 
     def neighbours(self, long: float) -> Iterator[tuple[Strand, Track, Strand, Track, float]]:
         """Straight stretches of two signals side by side with nothing between, and how far
         apart: to the left of the first as it runs is less than 0."""
         runs = [(s, t) for s in self.signals for t in s.tracks if t.line.length >= long]
         found = []
-        for s, t in runs:
-            (x, y), n = _unit(t.a, t.b), t.line.length
-            for o, u in runs:
-                if o.net == s.net or o.layer != s.layer:
-                    continue
-                ends = [
-                    (
-                        (p[0] - t.a[0]) * x + (p[1] - t.a[1]) * y,
-                        (p[1] - t.a[1]) * x - (p[0] - t.a[0]) * y,
-                    )
-                    for p in (u.a, u.b)
-                ]
-                apart = ends[0][1]
-                over = min(n, max(e[0] for e in ends)) - max(0.0, min(e[0] for e in ends))
-                if abs(ends[1][1] - apart) < 0.02 and 0.3 < abs(apart) < 3 and over >= long:
-                    found.append((abs(apart), len(found), s, t, o, u, apart))
-        for _, _, s, t, o, u, apart in sorted(found, key=lambda f: f[:2]):
-            yield s, t, o, u, apart
+        for (s, t), (o, u) in product(runs, runs):
+            if o.net == s.net or o.layer != s.layer:
+                continue
+            (p, apart), (q, too) = (Frame.on(t).of(e) for e in (u.a, u.b))
+            over = min(t.line.length, max(p, q)) - max(0.0, min(p, q))
+            if abs(too - apart) < 0.02 and 0.3 < abs(apart) < 3 and over >= long:
+                found.append((abs(apart), len(found), s, t, o, u, apart))
+        for _, _, *two in sorted(found, key=lambda f: f[:2]):
+            yield tuple(two)
 
     def over_and_back(self) -> Iterator[Case]:
         """Legal: one of two neighbours goes under the other, runs on its far side, and comes
         back under it."""
         for s, t, o, _, apart in self.neighbours(4.0):
-            (x, y), side = _unit(t.a, t.b), math.copysign(1, apart)
+            f, side, other = Frame.on(t), math.copysign(1, apart), OTHER[s.layer]
             off = VIA / 2 + CLEARANCE + o.width / 2 + 2 * SPARE
             near, far = side * min(0.0, abs(apart) - off), side * (abs(apart) + off)
-            front = self.no(s.net, s.layer, s.width)
-            other = FACES[s.layer == FACES[0]]
-            back = self.no(s.net, other, s.width)
-
-            def at(along: float, across: float, t: Track = t, x: float = x, y: float = y) -> Pt:
-                return (
-                    round(t.a[0] + along * x - across * y, 4),
-                    round(t.a[1] + along * y + across * x, 4),
-                )
-
+            no = {x: self.no(s.net, x, s.width) for x in (s.layer, other)}
             jog, n = abs(near), t.line.length
+
+            def legs(p: float, q: float, f: Frame = f, near: float = near, far: float = far,
+                     jog: float = jog, s: Strand = s, other: str = other) -> list[Leg]:  # fmt: skip
+                a, b, c, d = f.at(p, near), f.at(p, far), f.at(q, far), f.at(q, near)
+                first, last = [f.at(p - jog, 0), a], [d, f.at(q + jog, 0)]
+                home = s.layer
+                return [
+                    (home, first),
+                    (other, [a, b]),
+                    (home, [b, c]),
+                    (other, [c, d]),
+                    (home, last),
+                ]
+
             for p in np.arange(jog + 0.1, n, 0.3):
-                corners = None
+                found = None
                 for q in np.arange(n - jog - 0.1, p + 1.5, -0.3):
-                    vias = [at(p, near), at(p, far), at(q, far), at(q, near)]
-                    if all(self.spot(v, s.net) for v in vias):
-                        on = [
-                            LineString([at(p - jog, 0), vias[0]]),
-                            LineString(vias[1:3]),
-                            LineString([vias[3], at(q + jog, 0)]),
-                        ]
-                        under = [LineString(vias[:2]), LineString(vias[2:])]
-                        if not any(front.intersects(w) for w in on if w.length) and not any(
-                            back.intersects(w) for w in under
-                        ):
-                            corners = vias, q
-                            break
-                if corners is None:
+                    way = legs(p, q)
+                    vias = [line[0] for _, line in way[1:]]
+                    if all(self.spot(v, s.net) for v in vias) and not any(
+                        no[x].intersects(LineString(line)) for x, line in way if line[0] != line[1]
+                    ):
+                        found = way, vias, q
+                        break
+                if found is None:
                     continue
-                vias, q = corners
-                ways = [
-                    (s.layer, t.a, at(p - jog, 0)),
-                    (s.layer, at(p - jog, 0), vias[0]),
-                    (other, vias[0], vias[1]),
-                    (s.layer, vias[1], vias[2]),
-                    (other, vias[2], vias[3]),
-                    (s.layer, vias[3], at(q + jog, 0)),
-                    (s.layer, at(q + jog, 0), t.b),
-                ]
-                into = [
-                    segment(s.net, layer, s.width, a, c)
-                    for layer, a, c in ways
-                    if math.dist(a, c) > NEAR
-                ]
-                into += [via(s.net, v) for v in vias]
-                tree = cleared(self.b, swapped(self.b.tree, [t.node], into))
-                order = self.order(tree, s.layer, at((p + q) / 2, 0), (x, y), (s.net, o.net))
-                yield Case(
-                    "swap-by-vias",
-                    True,
-                    f"{s.net} and {o.net} change places for {q - p:.1f} mm, under and back",
-                    f"across the middle {order}; joins of the pours {self.pours_same(tree)}",
-                    tree,
-                )
+                way, vias, q = found
+                ends = (s.layer, [t.a, way[0][1][0]]), (s.layer, [way[-1][1][1], t.b])
+                into = lay(s.net, s.width, ends[0], *way, ends[1]) + [via(s.net, v) for v in vias]
+                tree = self.change([t], into)
+                order = self.order(tree, s.layer, f, (p + q) / 2, (s.net, o.net))
+                why = f"{s.net} and {o.net} change places for {q - p:.1f} mm, under and back"
+                proof = f"across the middle {order}; joins of the pours {self.pours_same(tree)}"
+                yield Case("swap-by-vias", True, (_both(s.net, o.net), ""), why, proof, tree)
                 break
 
-    def order(self, tree: Node, layer: str, at: Pt, along: Pt, nets: tuple[str, str]) -> str:
+    def order(self, tree: Node, layer: str, f: Frame, along: float, nets: tuple[str, str]) -> str:
         """Which of two nets comes first across a line at right angles to them, then and now."""
-        cut = LineString([(at[0] - along[1] * d, at[1] + along[0] * d) for d in (-5, 5)])
+        cut = LineString([f.at(along, -5), f.at(along, 5)])
 
         def one(b: Layout) -> list[str]:
-            hits = []
-            for net in nets:
-                for t in b.tracks:
-                    if t.net == net and t.layer == layer and (hit := t.line.intersection(cut)):
-                        hits.append(
-                            (abs(cut.project(hit.centroid) - 5), cut.project(hit.centroid), net)
-                        )
-            near = {net: min(h for h in hits if h[2] == net)[1] for net in nets}
+            hits = defaultdict(list)
+            for t in b.tracks:
+                if t.net in nets and t.layer == layer and (hit := t.line.intersection(cut)):
+                    hits[t.net].append(cut.project(hit.centroid))
+            near = {net: min(hits[net], key=lambda h: abs(h - 5)) for net in nets}
             return sorted(nets, key=lambda net: near[net])
 
         old, new = one(self.b), one(Layout(tree))
@@ -1228,42 +1368,77 @@ class Maker:
     def crossed(self) -> Iterator[Case]:
         """The two change places on one layer. They have to cross twice, so it is not legal."""
         for s, t, o, u, apart in (*self.neighbours(4.0), *self.neighbours(2.4)):
-            (x, y), d = _unit(t.a, t.b), abs(apart)
-            ends = sorted((p[0] - t.a[0]) * x + (p[1] - t.a[1]) * y for p in (u.a, u.b))
-            lo, hi = max(0.0, ends[0]) + 0.4, min(t.line.length, ends[1]) - 0.4
+            f, d = Frame.on(t), abs(apart)
+            first, last = sorted((u.a, u.b), key=lambda p: f.of(p)[0])
+            lo, hi = max(0.0, f.of(first)[0]) + 0.4, min(t.line.length, f.of(last)[0]) - 0.4
             if hi - lo < 2 * d + 1:
                 continue
-
-            def at(along: float, across: float, t: Track = t, x: float = x, y: float = y) -> Pt:
-                return (
-                    round(t.a[0] + along * x - across * y, 4),
-                    round(t.a[1] + along * y + across * x, 4),
-                )
-
-            lane = Polygon([at(lo, 0), at(hi, 0), at(hi, apart), at(lo, apart)])
+            lane = Polygon([f.at(lo, 0), f.at(hi, 0), f.at(hi, apart), f.at(lo, apart)])
             if self.crowd(lane, s.layer, {id(t), id(u)}):
                 continue
-            turned = (u.b[0] - u.a[0]) * x + (u.b[1] - u.a[1]) * y < 0
-            first, last = (u.b, u.a) if turned else (u.a, u.b)
-            into = []
-            for net, w, a, c, home, away in (
-                (s.net, s.width, t.a, t.b, 0.0, apart),
-                (o.net, o.width, first, last, apart, 0.0),
-            ):
-                pts = [a, at(lo, home), at(lo + d, away), at(hi - d, away), at(hi, home), c]
-                into += [segment(net, s.layer, w, p, q) for p, q in pairwise(pts)]
-            tree = cleared(self.b, swapped(self.b.tree, [t.node, u.node], into))
-            order = self.order(tree, s.layer, at((lo + hi) / 2, 0), (x, y), (s.net, o.net))
-            yield Case(
-                "swap-crossed",
-                True,
-                f"{s.net} and {o.net} change places for {hi - lo:.1f} mm on one layer",
-                f"across the middle {order}, and nothing lay between them; they cross "
-                "twice, so it is not a legal board",
-                tree,
-                legal=False,
-                room=None,
-            )
+
+            def swap(a: Pt, home: float, away: float, c: Pt, f: Frame = f, lo: float = lo,
+                     hi: float = hi, d: float = d) -> list[Pt]:  # fmt: skip
+                mid = f.at(lo, home), f.at(lo + d, away), f.at(hi - d, away), f.at(hi, home)
+                return [a, *mid, c]
+
+            into = lay(s.net, s.width, (s.layer, swap(t.a, 0.0, apart, t.b)))
+            into += lay(o.net, o.width, (s.layer, swap(first, apart, 0.0, last)))
+            tree = self.change([t, u], into)
+            order = self.order(tree, s.layer, f, (lo + hi) / 2, (s.net, o.net))
+            why = f"{s.net} and {o.net} change places for {hi - lo:.1f} mm on one layer"
+            proof = f"across the middle {order}, and nothing lay between them; they cross "
+            proof += "twice, so it is not a legal board"
+            of = _both(s.net, o.net), ""
+            yield Case("swap-crossed", True, of, why, proof, tree, legal=False, room=None)
+
+    def reordered(self) -> Iterator[Case]:
+        """A net whose pads A, B and C were joined A to B to C, and now B to A to C."""
+        ends: dict[str, list[tuple[Strand, Thing, Thing]]] = defaultdict(list)
+        for s in self.signals:
+            on = [self.touching(s.net, s.layer, Point(p)) for p in (s.points[0], s.points[-1])]
+            if all(len(x) == 1 and x[0].ref for x in on) and on[0] != on[1]:
+                ends[s.net] += [(s, on[0][0], on[1][0]), (s, on[1][0], on[0][0])]
+        tries = []
+        for net, runs in ends.items():
+            joined = {frozenset((b.name, c.name)) for _, b, c in runs}
+            for (x, b, c), (y, b2, a) in product(runs, runs):
+                apart = frozenset((a.name, c.name)) not in joined and a is not c
+                if x is not y and b is b2 and apart and x.layer in a.layers:
+                    tries.append((math.dist(a.at, c.at), len(tries), net, x, y, a, b, c))
+        found = []
+        for _, i, net, x, y, a, b, c in sorted(tries, key=lambda t: t[:2])[:24]:
+            no = blocked(self.b, net, x.layer, x.width, but=[a.name, c.name])
+            own = [t.shape.buffer(x.width / 2 + 0.1) for t in self.b.tracks
+                   if t.net == net and t.layer == x.layer and t not in x.tracks]  # fmt: skip
+            no = no.union(unary_union(own).difference(a.shape.buffer(0.3)))
+            legs = way({x.layer: no}, None, a.at, c.at, x.layer)
+            if legs is None:
+                continue
+            tree = self.change(x.tracks, lay(net, x.width, *legs))
+            if self.opened(Layout(tree)):
+                continue
+
+            def run(s: Strand, start: Thing) -> list[Pt]:
+                near = Point(s.points[0]).distance(Point(start.at))
+                far = Point(s.points[-1]).distance(Point(start.at))
+                return [*s.points] if near < far else [*s.points[::-1]]
+
+            curve = [a.at, *run(y, a), *run(x, b), c.at, *reversed(legs[0][1])]
+            within = [
+                t.name
+                for t in self.b.things
+                if x.layer in t.layers
+                and t.net != net
+                and (t.ref or t.net not in self.b.poured)
+                and winding(curve, t.at)
+            ]
+            why = f"{c.name} of {net} is joined to {a.name}, and no longer to {b.name}"
+            proof = f"{a.name} is still joined to {b.name}: another pair of pads has a track "
+            proof += f"of its own; between the two ways lie {', '.join(within) or 'no pads'}"
+            case = Case("reordered", True, (net, c.name), why, proof, tree)
+            found.append((len(within), i, case))
+        yield from (case for _, _, case in sorted(found, key=lambda f: f[:2]))
 
     def crowd(
         self,
@@ -1276,27 +1451,13 @@ class Maker:
         """What of the board is in *area*, but for the tracks *but*, the things *ends* and the
         tracks of *net*."""
         skip = {t.name for t in ends}
-        out = [
-            t.name
-            for t in self.b.things
-            if layer in t.layers and t.name not in skip and t.shape.intersects(area)
-        ]
-        return out + [
-            t.name
-            for t in self.b.tracks
-            if t.layer == layer and id(t) not in but and t.net != net and t.shape.intersects(area)
-        ]
+        things = (t for t in self.b.things if layer in t.layers and t.name not in skip)
+        tracks = (
+            t for t in self.b.tracks if t.layer == layer and id(t) not in but and t.net != net
+        )
+        return [t.name for t in (*things, *tracks) if t.shape.intersects(area)]
 
     # Pours
-
-    def chords(self) -> Iterator[tuple[str, str, BaseGeometry, LineString, set[str], set[str]]]:
-        """Short straight cuts right across a piece of a pour, with a pad on each side."""
-        for _, _, net, layer, piece, chord, on in self.across:
-            halves = shapely.get_parts(piece.difference(_strip(chord, 0.5)))
-            sides = [{t.name for t in on if h.dwithin(t.shape, NEAR)} for h in halves]
-            sides = [s for s in sides if s]
-            if len(sides) == 2 and all(any("via" not in n for n in s) for s in sides):
-                yield net, layer, piece, chord, sides[0], sides[1]
 
     @cached_property
     def across(self) -> list[tuple]:
@@ -1306,8 +1467,7 @@ class Maker:
             mine = [t for t in self.b.things if t.net == net and layer in t.layers]
             for piece in pieces:
                 on = [t for t in mine if piece.dwithin(t.shape, NEAR)]
-                pads = [t for t in on if t.ref]
-                if len({t.ref for t in pads}) < 2:
+                if len({t.ref for t in on if t.ref}) < 2:
                     continue
                 solid = unary_union([piece, *(t.shape for t in on)])
                 things = STRtree([t.shape for t in on])
@@ -1319,21 +1479,11 @@ class Maker:
                     a = self.random.uniform(0, math.pi)
                     dx, dy = 40 * math.cos(a), 40 * math.sin(a)
                     line = LineString([(p.x - dx, p.y - dy), (p.x + dx, p.y + dy)])
-                    chord = next(
-                        (
-                            c
-                            for c in shapely.get_parts(line.intersection(solid))
-                            if c.distance(p) < NEAR
-                        ),
-                        None,
-                    )
-                    if (
-                        chord is None
-                        or not 1 < chord.length < 25
-                        or len(things.query(chord, predicate="dwithin", distance=0.5))
-                    ):
-                        continue
-                    found.append((chord.length, len(found), net, layer, piece, chord, on))
+                    parts = shapely.get_parts(line.intersection(solid))
+                    for chord in [c for c in parts if c.distance(p) < NEAR][:1]:
+                        near = things.query(chord, predicate="dwithin", distance=0.5)
+                        if 1 < chord.length < 25 and not len(near):
+                            found.append((chord.length, len(found), net, layer, piece, chord, on))
         return sorted(found, key=lambda f: f[:2])
 
     def cut(self, net: str, layer: str, strip: BaseGeometry) -> Node:
@@ -1342,29 +1492,30 @@ class Maker:
         def away(zone: Node, on: str) -> BaseGeometry | None:
             return strip.buffer(0.002) if (_net(zone), on) == (net, layer) else None
 
-        ring = [[Sym("xy"), num(x), num(y)] for x, y in shapely.get_coordinates(strip)[:-1]]
-        no = [[Sym(k), Sym("allowed")] for k in ("tracks", "vias", "pads")]
-        rule = [
-            Sym("zone"),
-            [Sym("layer"), layer],
-            _id(),
-            [Sym("hatch"), Sym("edge"), num(0.5)],
-            [Sym("connect_pads"), [Sym("clearance"), num(0)]],
-            [Sym("min_thickness"), num(0.25)],
-            [
-                Sym("keepout"),
-                *no,
-                [Sym("copperpour"), Sym("not_allowed")],
-                [Sym("footprints"), Sym("allowed")],
-            ],
-            [Sym("polygon"), [Sym("pts"), *ring]],
-        ]
-        return swapped(refill(self.b.tree, away), [], [rule])
+        ring = " ".join(f"(xy {num(x)} {num(y)})" for x, y in shapely.get_coordinates(strip)[:-1])
+        rule = parse(
+            f'(zone (layer "{layer}") (hatch edge 0.5) (connect_pads (clearance 0))'
+            " (min_thickness 0.25) (keepout (tracks allowed) (vias allowed) (pads allowed)"
+            f" (copperpour not_allowed) (footprints allowed)) (polygon (pts {ring})))"
+        )
+        return swapped(refill(self.b.tree, away), [], [[*rule[:2], _id(), *rule[2:]]])
 
-    def cuts(self, thin: bool, fill: str = "cut back") -> Iterator[Case]:
-        """A pour cut in two, or by the same cut stopped short of the far side."""
-
-        for again, (net, layer, _, chord, one, two) in product((False, True), self.chords()):
+    def cuts(self, kind: str, fill: str = "cut back", bridged: bool | None = None
+             ) -> Iterator[Case]:  # fmt: skip
+        """A pour cut in two, *bridged* by other copper or not; or by the same cut stopped short
+        of the far side; or cut where only vias are on one side, which is no change either."""
+        thin, bare = kind == "pour-thinned", kind in ("bare-piece", "repoured")
+        for again, (_, _, net, layer, piece, chord, on) in product((False, True), self.across):
+            halves = shapely.get_parts(piece.difference(_strip(chord, 0.5)))
+            two = [
+                {t.name for t in on if h.dwithin(t.shape, NEAR)}
+                for h in halves
+                if h.area > 2 * bare
+            ]
+            two = [s for s in two if s]
+            pads = [sorted(n for n in s if "via" not in n)[:3] for s in two]
+            if len(two) != 2 or all(pads) == bare:
+                continue
             before = [c for n, x, was, c in self.cut_at if (n, x, was) == (net, layer, thin)]
             # First a pour not yet cut, then a place far from the cuts.
             if before and not (again and all(c.distance(chord) > 8 for c in before)):
@@ -1372,181 +1523,163 @@ class Maker:
             if thin and chord.length < 1.5:
                 continue
             line = chord if not thin else substring(chord, 0, chord.length - 0.6)
-            back = -0.3 if thin else 0.3
-            strip = _strip(LineString([_past(line, 0.3)[0], _past(line, back)[1]]), 0.3)
-            tree = self.cut(net, layer, strip)
+            ends = _past(line, 0.3)[0], _past(line, -0.3 if thin else 0.3)[1]
+            tree = self.cut(net, layer, _strip(LineString(ends), 0.3))
             now = Layout(tree)
-            groups = (self.b.parted(net), now.parted(net))
+            still = self.whole[net] == now.parted(net)
             if thin:
-                if now.joins() == self.was and groups[0] == groups[1]:
-                    self.cut_at.append((net, layer, thin, chord))
-                    yield Case(
-                        "pour-thinned",
-                        False,
-                        f"{net} on {layer} is cut to a neck and not through",
-                        "each piece touches the pads and vias it did",
-                        tree,
-                        fill,
-                    )
-            elif now.joins() != self.was:
+                good = now.joins() == self.was and still
+                why = f"{net} on {layer} is cut to a neck and not through"
+                proof = "each piece touches the pads and vias it did"
+            elif bare:
+                good = now.joins() != self.was and self.held_same(now)
+                why = f"a piece with vias and no pad is cut off {net} on {layer}"
+                proof = "the pads are in the pieces they were in, and the vias in others"
+            else:
+                good = now.joins() != self.was and bridged in (None, still)
+                if not self.first:  # neither is it to be bridged by a track in the pour
+                    good = good and not any(now.holds(t) == self.held[t] for t in (False, True))
+                why = f"{net} on {layer} is cut in two"
+                proof = f"{pads[0]} and {pads[1]} are in two pieces, of one before; the net "
+                proof += "is still joined another way" if still else "is parted"
+            if good:
                 self.cut_at.append((net, layer, thin, chord))
-                still = "still joined another way" if groups[0] == groups[1] else "parted"
-                sides = [sorted(n for n in s if "via" not in n)[:3] for s in (one, two)]
-                yield Case(
-                    "pour-cut",
-                    True,
-                    f"{net} on {layer} is cut in two",
-                    f"{sides[0]} and {sides[1]} are in two pieces, of one before; the net "
-                    f"is {still}",
-                    tree,
-                    fill,
-                )
+                mid = chord.interpolate(0.5, normalized=True)
+                of = f"{net}|{layer}", f"[{mid.x:.2f}, {mid.y:.2f}]"
+                yield Case(kind, not (thin or bare), of, why, proof, tree, fill)
 
     def pad_out(self, fill: str = "cut back") -> Iterator[Case]:
         """A pad that its pour no longer touches."""
-        touched = [t for t in self.b.tracks if t.net in self.b.poured]
         for (net, layer), pieces in sorted(self.b.pieces.items()):
-            for pad in self.b.things:
-                if (
-                    not pad.ref
-                    or pad.net != net
-                    or layer not in pad.layers
-                    or pad.name in self.pads_out
-                ):
+            mine = [t for t in self.b.things if t.net == net and layer in t.layers]
+            tracks = [t for t in self.b.tracks if t.net == net]
+            for pad in mine:
+                if not pad.ref or pad.name in self.pads_out:
                     continue
                 if (
-                    any(
-                        o is not pad
-                        and o.net == net
-                        and layer in o.layers
-                        and o.shape.distance(pad.shape) < 0.5
-                        for o in self.b.things
-                    )
-                    or any(t.net == net and t.shape.distance(pad.shape) < 0.3 for t in touched)
+                    any(o is not pad and o.shape.distance(pad.shape) < 0.5 for o in mine)
+                    or any(t.shape.distance(pad.shape) < 0.3 for t in tracks)
                     or not any(p.dwithin(pad.shape, NEAR) for p in pieces)
                 ):
                     continue
                 ring = pad.shape.buffer(0.25, join_style="mitre")
 
-                def away(
-                    zone: Node, on: str, key: str = net, ring: BaseGeometry = ring
-                ) -> BaseGeometry | None:
-                    return ring if _net(zone) == key and on in FACES else None
+                def away(zone: Node, on: str, net: str = net, ring: BaseGeometry = ring
+                         ) -> BaseGeometry | None:  # fmt: skip
+                    return ring if _net(zone) == net and on in FACES else None
 
                 tree = self.apart(refill(self.b.tree, away), pad)
                 now = Layout(tree).joins()
                 gone, new = self.was - now, now - self.was
                 lost = [sorted(n for *_, names in x for n in names) for x in (gone, new)]
-                if len(gone) == len(new) == len(pad.layers) and lost[0] == sorted(
-                    [*lost[1], *[pad.name] * len(pad.layers)]
-                ):
+                each = len(pad.layers)
+                if len(gone) == len(new) == each and lost[0] == sorted(lost[1] + [pad.name] * each):
                     self.pads_out.add(pad.name)
-                    yield Case(
-                        "pad-out",
-                        True,
-                        f"{pad.name} is not joined to its pour, {net}",
-                        "the fill touches all that it did but this pad",
-                        tree,
-                        fill,
-                    )
+                    why = f"{pad.name} is not joined to its pour, {net}"
+                    proof = "the fill touches all that it did but this pad"
+                    yield Case("pad-out", True, (pad.name, ""), why, proof, tree, fill)
+
+    def footprint(self, tree: Node, ref: str) -> Node:
+        return next(f for f in find_all(tree, "footprint") if _property(f, "Reference") == ref)
 
     def apart(self, tree: Node, pad: Thing) -> Node:
         """*tree* with *pad* told to join no pour."""
-        fp = next(f for f in find_all(tree, "footprint") if _property(f, "Reference") == pad.ref)
+        fp = self.footprint(tree, pad.ref)
         node = find_all(fp, "pad")[int(pad.name.rsplit("#", 1)[1])]
         rest = [c for c in node if not (isinstance(c, list) and c and c[0] == "zone_connect")]
-        return replaced(
-            tree, {id(fp): replaced(fp, {id(node): [*rest, [Sym("zone_connect"), num(0)]]})}
-        )
+        now = replaced(fp, {id(node): [*rest, [Sym("zone_connect"), num(0)]]})
+        return replaced(tree, {id(fp): now})
 
-    def via_out(self, carrying: bool, fill: str = "cut back") -> Iterator[Case]:
+    def via_out(self, carrying: bool) -> Iterator[Case]:
         """A via of a pour taken out: one that some pad needs, or one that nothing does."""
         vias = [t for t in self.b.things if not t.ref and t.net in self.b.poured]
-        copper = [t for t in self.b.things if t.ref]
+        copper = [t for t in (*self.b.things, *self.b.tracks) if not t.name.startswith("via ")]
 
         def alone(v: Thing) -> float:
-            own = [t.shape.distance(v.shape) for t in copper if t.net == v.net]
-            own += [t.shape.distance(v.shape) for t in self.b.tracks if t.net == v.net]
-            return -min(own)
+            return -min(t.shape.distance(v.shape) for t in copper if t.net == v.net)
 
-        whole = {net: self.b.parted(net) for net in self.b.poured}
-        nodes = {f"via {_of(n, 'uuid')[1]}": n for n in find_all(self.b.tree, "via")}
         for v in sorted(vias, key=alone):
             if not carrying and alone(v) > -1.5:
                 break
-            split = self.b.parted(v.net, without=v.name) - whole[v.net]
-            tree = swapped(self.b.tree, [nodes[v.name]], [])
+            split, where = self.carries(v), f"{v.net} at {v.at[0]:.1f}, {v.at[1]:.1f}"
+            tree = swapped(self.b.tree, [self.vias[v.name]], [])
             if carrying and split:
+                why = f"the via of {where} is gone, and carried current"
                 lost = min((sorted(g) for g in split), key=len)
-                yield Case(
-                    "via-out",
-                    True,
-                    f"the via of {v.net} at {v.at[0]:.1f}, {v.at[1]:.1f} "
-                    "is gone, and carried current",
-                    f"without it {lost} is joined to nothing else",
-                    tree,
-                    fill,
-                )
+                proof = f"without it {lost} is joined to nothing else"
+                yield Case("via-out", True, (v.name, ""), why, proof, tree)
             if not carrying and not split and self.elsewhere(v):
-                yield Case(
-                    "stitch-out",
-                    False,
-                    f"a via of {v.net} at {v.at[0]:.1f}, {v.at[1]:.1f} that only stitches is gone",
-                    f"no pad or track of the net within {-alone(v):.1f} mm; every piece it "
-                    "touched has pads and other vias; no pad is parted",
-                    tree,
-                    fill,
-                )
-
-    def signal_via_out(self) -> Iterator[Case]:
-        for node in find_all(self.b.tree, "via"):
-            net, at = _net(node), _xy(node)
-            ends = {t.layer for t in self.b.tracks if t.net == net and at in (t.a, t.b)}
-            if net not in self.b.poured and len(ends) == 2:
-                yield Case(
-                    "signal-via-out",
-                    True,
-                    f"a via of {net} is gone, and its tracks stay",
-                    "tracks end there on both layers, and nothing joins them now",
-                    swapped(self.b.tree, [node], []),
-                    room=None,
-                )
+                why = f"a via of {where} that only stitches is gone"
+                proof = f"no pad or track of the net within {-alone(v):.1f} mm; every piece it "
+                proof += "touched has pads and other vias; no pad is parted"
+                yield Case("stitch-out", False, (v.name, ""), why, proof, tree)
 
     def elsewhere(self, v: Thing) -> bool:
         """Whether both pieces that *v* joins are joined by two other vias at the least."""
         on = [set(names) for net, _, names in self.was if net == v.net and v.name in names]
-        return (
-            len(on) == 2
-            and all(any("via" not in n for n in s) for s in on)
-            and len([n for n in on[0] & on[1] if n != v.name and "via" in n]) >= 2
-        )
+        if len(on) != 2 or not all(any("via" not in n for n in s) for s in on):
+            return False
+        return len([n for n in on[0] & on[1] if n != v.name and "via" in n]) >= 2
+
+    def signal_via_out(self) -> Iterator[Case]:
+        for name, node in self.vias.items():
+            net, at = _net(node), _xy(node)
+            ends = {t.layer for t in self.b.tracks if t.net == net and at in (t.a, t.b)}
+            if net not in self.b.poured and len(ends) == 2:
+                why = f"a via of {net} is gone, and its tracks stay"
+                proof = "tracks end there on both layers, and nothing joins them now"
+                tree = swapped(self.b.tree, [node], [])
+                yield Case("signal-via-out", True, (net, name), why, proof, tree, room=None)
+
+    def in_pour(self, more: bool) -> Iterator[Case]:
+        """A track of a pour's own net that lies all in the pour: one *more*, or one taken out."""
+        for (net, layer), pieces in sorted(self.b.pieces.items()):
+            mine = [t for t in self.b.things if t.net == net and layer in t.layers]
+            for i, piece in enumerate(pieces):
+                on = [t for t in mine if piece.dwithin(t.shape, NEAR)]
+                solid = unary_union([piece, *(t.shape for t in on)]).buffer(NEAR)
+                if more:
+                    pads = [t for t in on if t.ref]
+                    lines = [LineString([a.at, b.at]) for a, b in product(pads, pads) if a is not b]
+                    lines.sort(key=lambda x: -x.length)
+                    good = (x for x in lines if x.length > 2 and solid.covers(x.buffer(0.1)))
+                    for line in list(good)[:1]:
+                        tree = self.change([], lay(net, 0.2, (layer, line)))
+                        why = f"a track of {net}, {line.length:.1f} mm, is laid in its own pour"
+                        ends = ", ".join(t.name for t in self.touching(net, layer, line))
+                        proof = f"it lies in one piece, and touches {ends}"
+                        yield from self.same("track-in-pour", (net, f"{i}"), why, proof, tree)
+                    continue
+                for s in sorted(self.strands, key=lambda s: -s.line.length):
+                    if (s.net, s.layer) == (net, layer) and solid.covers(s.line):
+                        tree = swapped(self.b.tree, [t.node for t in s.tracks], [])
+                        why = f"a track of {net}, {s.line.length:.1f} mm, is taken out of its pour"
+                        proof = "it lay in one piece, and so did both its ends"
+                        of = net, f"{s.points[0]}"
+                        yield from self.same("track-out-of-pour", of, why, proof, tree)
 
     # What is no change
 
-    def same(
-        self, kind: str, why: str, proof: str, tree: Node, fill: str = "cut back"
-    ) -> Case | None:
+    def same(self, kind: str, of: tuple[str, str], why: str, proof: str, tree: Node,
+             fill: str = "cut back") -> Iterator[Case]:  # fmt: skip
         """A case, if the pours join what they did and no net is parted or joined."""
         now = Layout(tree)
-        if now.joins() != self.was or self.opened(now):
-            return None
-        return Case(kind, False, why, proof + "; joins of the pours and nets the same", tree, fill)
+        if now.joins() == self.was and not self.opened(now) and (self.first or self.held_same(now)):
+            proof += "; joins of the pours and nets the same"
+            yield Case(kind, False, of, why, proof, tree, fill)
 
-    def moved(self, lo: float, hi: float, fill: str = "cut back") -> Iterator[Case]:
+    def moved(self, kind: str, lo: float, hi: float, fill: str = "cut back") -> Iterator[Case]:
         """One part put elsewhere with the ends of its tracks."""
-        refs = [
-            r
-            for r, ts in self.parts.items()
-            if any(
-                t.shape.dwithin(Point(p), NEAR)
-                for t in ts
-                for k in self.b.tracks
-                if k.net == t.net
-                for p in (k.a, k.b)
-            )
-        ]
+        tracked = {
+            t.ref
+            for k in self.b.tracks
+            for p in (k.a, k.b)
+            for t in self.b.things
+            if t.net == k.net and t.shape.dwithin(Point(p), NEAR)
+        }
+        refs = [r for r in self.parts if r in tracked]
         self.random.shuffle(refs)
-        if hi < 0.1:  # a nudge: the parts with the most pads are the hardest
+        if kind == "nudged":  # the parts with the most pads are the hardest
             refs.sort(key=lambda r: -len(self.parts[r]))
         for ref in refs:
             for _ in range(8):
@@ -1555,116 +1688,79 @@ class Maker:
                 tree = self.shoved(ref, dx, dy)
                 if tree is None:
                     continue
-                kind = "nudged" if hi < 0.1 else "moved"
-                case = self.same(
-                    kind,
-                    f"{ref} is moved by {far:.2f} mm, with its tracks' ends",
-                    "nothing lies where its pads and tracks went over",
-                    cleared(self.b, tree),
-                    fill,
-                )
-                if case is not None:
-                    yield case
+                why = f"{ref} is moved by {far:.2f} mm, with its tracks' ends"
+                proof = "nothing lies where its pads and tracks went over"
+                cases = list(self.same(kind, (ref, ""), why, proof, cleared(self.b, tree), fill))
+                if cases:
+                    yield from cases
                     break
 
     def shoved(self, ref: str, dx: float, dy: float) -> Node | None:
-        pads = self.parts[ref]
-        fp = next(f for f in find_all(self.b.tree, "footprint") if _property(f, "Reference") == ref)
-        if ref in self.b.bodies:
-            body = shapely.affinity.translate(self.b.bodies[ref], dx, dy)
-            if any(
-                o != ref and body.intersects(b) and not b.intersects(self.b.bodies[ref])
-                for o, b in self.b.bodies.items()
-            ):
+        pads, fp, bodies = self.parts[ref], self.footprint(self.b.tree, ref), self.b.bodies
+        if ref in bodies:
+            body = shapely.affinity.translate(bodies[ref], dx, dy)
+            new = (o for o, b in bodies.items() if o != ref and body.intersects(b))
+            if any(not bodies[o].intersects(bodies[ref]) for o in new):
                 return None
         at = _of(fp, "at")
         by = {id(fp): with_(fp, "at", num(float(at[1]) + dx), num(float(at[2]) + dy), *at[3:])}
-        ends = {
-            (t.net, t.layer, p)
-            for t in self.b.tracks
-            for p in (t.a, t.b)
-            for pad in pads
-            if pad.net == t.net and t.layer in pad.layers and pad.shape.dwithin(Point(p), NEAR)
-        }
-        carried = {
-            id(t)
-            for t in self.b.tracks
-            if (t.net, t.layer, t.a) in ends or (t.net, t.layer, t.b) in ends
-        }
+        ends = {(t.net, t.layer, p) for t in self.b.tracks for p in (t.a, t.b)
+                if any(x.ref == ref for x in self.touching(t.net, t.layer, Point(p)))}  # fmt: skip
+        carried = [t for t in self.b.tracks if any((t.net, t.layer, p) in ends for p in (t.a, t.b))]
         for pad in pads:
             swept = unary_union([pad.shape, shapely.affinity.translate(pad.shape, dx, dy)])
             for layer in pad.layers:
                 mine = [t for t in self.b.things if t.net == pad.net]
                 touching = [t for t in mine if t.ref == ref or t.shape.intersects(pad.shape)]
-                if self.crowd(swept.convex_hull, layer, carried, [*pads, *touching]):
+                but = {id(t) for t in carried}
+                if self.crowd(swept.convex_hull, layer, but, [*pads, *touching]):
                     return None
-        for t in self.b.tracks:
-            if id(t) not in carried:
-                continue
+        for t in carried:
             new = [(p[0] + dx, p[1] + dy) if (t.net, t.layer, p) in ends else p for p in (t.a, t.b)]
             swept = MultiPoint([t.a, t.b, *new]).convex_hull
-            touch = [x for x in self.b.things if x.net == t.net and x.shape.intersects(t.line)]
-            if self.crowd(swept, t.layer, set(), touch, t.net):
+            if self.crowd(swept, t.layer, set(), self.touching(t.net, t.layer, t.line), t.net):
                 return None
-            by[id(t.node)] = with_(
-                with_(t.node, "start", num(new[0][0]), num(new[0][1])),
-                "end",
-                num(new[1][0]),
-                num(new[1][1]),
-            )
+            node = with_(t.node, "start", *map(num, new[0]))
+            by[id(t.node)] = with_(node, "end", *map(num, new[1]))
         return replaced(self.b.tree, by)
 
-    def bent(self, kind: str, why: str, t: Track, pts: Sequence[Pt]) -> Case | None:
-        """The track *t* gone through *pts* from end to end, if nothing lies between."""
-        area = Polygon([*pts]) if len(pts) > 2 else t.shape
-        touch = [x for x in self.b.things if x.net == t.net and x.shape.intersects(t.line)]
-        if self.crowd(area.buffer(t.width / 2 + CLEARANCE), t.layer, set(), touch, t.net):
-            return None
-        pts = [t.a, *((round(p[0], 4), round(p[1], 4)) for p in pts[1:-1]), t.b]
-        into = [segment(t.net, t.layer, t.width, p, q) for p, q in pairwise(pts)]
-        return self.same(
-            kind,
-            f"{t.net} {why}",
-            "nothing lies between the old way and the new",
-            cleared(self.b, swapped(self.b.tree, [t.node], into)),
-        )
+    def redrawn(self, kind: str, of: Pt, why: str, out: Sequence[Track], area: Sequence[Pt],
+                *into: Sequence[Pt], at: BaseGeometry | None = None) -> Iterator[Case]:  # fmt: skip
+        """The tracks *out* of one net and layer drawn as the lines *into*, if nothing lies in the
+        *area* between but the pads and vias that *out* touches, or that *at* does."""
+        t = out[0]
+        touch = self.touching(t.net, t.layer, *([at] if at else (k.line for k in out)))
+        room = Polygon(area).buffer(t.width / 2 + CLEARANCE)
+        if self.crowd(room, t.layer, set(), touch, t.net):
+            return
+        tree = self.change(out, lay(t.net, t.width, *((t.layer, line) for line in into)))
+        proof = "nothing lies between the old way and the new"
+        yield from self.same(kind, (t.net, f"{of[0]:.2f}, {of[1]:.2f}"), why, proof, tree)
+
+    def longest(self) -> Iterator[Track]:
+        for s in self.random.sample(self.strands, len(self.strands)):
+            yield max(s.tracks, key=lambda t: t.line.length)
 
     def shifted(self) -> Iterator[Case]:
-        for s in self.random.sample(self.strands, len(self.strands)):
-            t = max(s.tracks, key=lambda t: t.line.length)
+        for t in self.longest():
             if (n := t.line.length) < 4:
                 continue
-            x, y = _unit(t.a, t.b)
             for off in (0.4, -0.4, 0.2, -0.2, 0.1, -0.1):
-                pts = [
-                    t.a,
-                    *(
-                        (t.a[0] + u * x - v * y, t.a[1] + u * y + v * x)
-                        for u, v in (
-                            (0.8, 0),
-                            (0.8 + abs(off), off),
-                            (n - 0.8 - abs(off), off),
-                            (n - 0.8, 0),
-                        )
-                    ),
-                    t.b,
-                ]
-                case = self.bent("shifted", f"runs {abs(off)} mm to one side", t, pts)
-                if case is not None:
-                    yield case
+                d, f = abs(off), Frame.on(t)
+                mid = f.at(0.8, 0), f.at(0.8 + d, off), f.at(n - 0.8 - d, off), f.at(n - 0.8, 0)
+                pts, why = [t.a, *mid, t.b], f"{t.net} runs {d} mm to one side"
+                if cases := list(self.redrawn("shifted", t.a, why, [t], pts, pts)):
+                    yield from cases
                     break
 
     def cornered(self) -> Iterator[Case]:
-        for s in self.random.sample(self.strands, len(self.strands)):
-            t = max(s.tracks, key=lambda t: t.line.length)
-            x, y = _unit(t.a, t.b)
-            for off in (0.7, -0.7, 0.4, -0.4):
-                mid = ((t.a[0] + t.b[0]) / 2 - off * y, (t.a[1] + t.b[1]) / 2 + off * x)
-                if t.line.length > 2:
-                    case = self.bent("corner-added", "has a corner more", t, [t.a, mid, t.b])
-                    if case is not None:
-                        yield case
-                        break
+        for t in self.longest():
+            for off in (0.7, -0.7, 0.4, -0.4) if t.line.length > 2 else ():
+                pts = [t.a, Frame.on(t).at(t.line.length / 2, off), t.b]
+                why = f"{t.net} has a corner more"
+                if cases := list(self.redrawn("corner-added", t.a, why, [t], pts, pts)):
+                    yield from cases
+                    break
 
     def chamfered(self) -> Iterator[Case]:
         for s in self.random.sample(self.strands, len(self.strands)):
@@ -1676,173 +1772,178 @@ class Maker:
                     continue
                 a = (round(corner[0] + d * x, 4), round(corner[1] + d * y, 4))
                 c = (round(corner[0] + d * u, 4), round(corner[1] + d * v, 4))
-                touch = [
-                    x
-                    for x in self.b.things
-                    if x.net == s.net
-                    and (x.shape.intersects(one.line) or x.shape.intersects(two.line))
-                ]
-                area = Polygon([a, corner, c]).buffer(s.width / 2 + CLEARANCE)
-                if self.crowd(area, s.layer, set(), touch, s.net):
-                    continue
-                into = [segment(s.net, s.layer, s.width, *e) for e in ((p, a), (a, c), (c, q))]
-                tree = cleared(self.b, swapped(self.b.tree, [one.node, two.node], into))
-                case = self.same(
-                    "corner-cut",
-                    f"a corner of {s.net} is cut off by {d:.1f} mm",
-                    "nothing lies in the corner cut off",
-                    tree,
-                )
-                if case is not None:
-                    yield case
+                why, area = f"a corner of {s.net} is cut off by {d:.1f} mm", [a, corner, c]
+                yield from self.redrawn("corner-cut", corner, why, [one, two], area, [p, a, c, q])
 
-    def slid(self) -> Iterator[Case]:
-        """A branch point, on no pad and no via, put further along one of its arms."""
+    def branches(self) -> Iterator[tuple[str, str, Pt, list[Track]]]:
+        """Where three tracks of a net meet on no pad and no via."""
         at = defaultdict(list)
         for t in self.b.tracks:
             for p in (t.a, t.b):
                 at[t.net, t.layer, p].append(t)
         for (net, layer, p), arms in at.items():
-            if len(arms) != 3 or any(
-                t.net == net and layer in t.layers and t.shape.dwithin(Point(p), 0.1)
-                for t in self.b.things
-            ):
-                continue
-            for arm in arms:
-                for branch in arms:
-                    if branch is arm or arm.line.length < 0.9 or branch.line.length < 0.5:
-                        continue
-                    end, far = (o.b if o.a == p else o.a for o in (arm, branch))
-                    x, y = _unit(p, end)
-                    d = min(1.0, arm.line.length / 2)
-                    new = (round(p[0] + d * x, 4), round(p[1] + d * y, 4))
-                    area = Polygon([p, new, far]).buffer(arm.width / 2 + CLEARANCE)
-                    touch = [
-                        t
-                        for t in self.b.things
-                        if t.net == net and t.shape.dwithin(Point(far), NEAR)
-                    ]
-                    if self.crowd(area, layer, set(), touch, net):
-                        continue
-                    into = [
-                        segment(net, layer, arm.width, p, new),
-                        segment(net, layer, arm.width, new, end),
-                        segment(net, layer, branch.width, new, far),
-                    ]
-                    tree = cleared(self.b, swapped(self.b.tree, [arm.node, branch.node], into))
-                    case = self.same(
-                        "branch-slid",
-                        f"a branch of {net} is {d:.1f} mm further on",
-                        "nothing lies between the old branch and the new",
-                        tree,
-                    )
-                    if case is not None:
-                        yield case
+            if len(arms) == 3 and not self.touching(net, layer, Point(p).buffer(0.099)):
+                yield net, layer, p, arms
+
+    def slid(self) -> Iterator[Case]:
+        """A branch point put further along one of its arms."""
+        for net, _, p, arms in self.branches():
+            for arm, branch in product(arms, arms):
+                if branch is arm or arm.line.length < 0.9 or branch.line.length < 0.5:
+                    continue
+                end, far = (o.b if o.a == p else o.a for o in (arm, branch))
+                (x, y), d = _unit(p, end), min(1.0, arm.line.length / 2)
+                new = (round(p[0] + d * x, 4), round(p[1] + d * y, 4))
+                why = f"a branch of {net} is {d:.1f} mm further on"
+                into = [p, new, end], [new, far]
+                yield from self.redrawn(
+                    "branch-slid", p, why, [arm, branch], [p, new, far], *into, at=Point(far)
+                )
+
+    def onto_pad(self) -> Iterator[Case]:
+        """A branch point slid along an arm as far as the pad that the arm ends on."""
+        for net, layer, p, arms in sorted(self.branches(), key=lambda b: b[0] in self.b.poured):
+            ends = [s for s in self.strands if (s.net, s.layer) == (net, layer)
+                    and p in (s.points[0], s.points[-1])]  # fmt: skip
+            for s, branch in product(ends, arms):
+                run = s.points if s.points[0] == p else s.points[::-1]
+                pads = [t for t in self.touching(net, layer, Point(run[-1])) if t.ref]
+                if branch in s.tracks or not pads:
+                    continue
+                far = branch.b if branch.a == p else branch.a
+                but = [t.name for t in self.touching(net, layer, Point(far), Point(run[-1]))]
+                own = [t.shape.buffer(branch.width / 2 + 0.1) for t in self.b.tracks
+                       if (t.net, t.layer) == (net, layer) and t is not branch]  # fmt: skip
+                free = pads[0].shape.buffer(0.3).union(Point(far).buffer(0.4))
+                no = blocked(self.b, net, layer, branch.width, but=but)
+                no = no.union(unary_union(own).difference(free))
+                legs = way({layer: no}, None, run[-1], far, layer)
+                if legs is None:
+                    continue
+                curve = [*run, *legs[0][1][::-1], p]
+                if any(winding(curve, t.at) for t in self.b.things
+                       if layer in t.layers and t.name not in but):  # fmt: skip
+                    continue
+                why = f"a branch of {net} is slid onto {pads[0].name}"
+                proof = "the old way by the arm and the new one go round no pad, hole or via"
+                tree = self.change([branch], lay(net, branch.width, *legs))
+                of = net, f"{p[0]:.2f}, {p[1]:.2f}"
+                yield from self.same("branch-on-pad", of, why, proof, tree)
 
     def rewritten(self) -> Iterator[Case]:
         """The same copper, said in other segments."""
-        halves = []
+        halves, part = [], 0.5 if self.first else 0.3
         for t in self.b.tracks:
-            m = ((t.a[0] + t.b[0]) / 2, (t.a[1] + t.b[1]) / 2)
-            m = (round(m[0], 6), round(m[1], 6))
-            halves += [segment(t.net, t.layer, t.width, *e) for e in ((t.a, m), (m, t.b))]
+            m = [round(a + part * (b - a), 6) for a, b in zip(t.a, t.b, strict=True)]
+            halves += lay(t.net, t.width, (t.layer, [t.a, _pt(m), t.b]))
         nodes = [t.node for t in self.b.tracks]
-        yield Case(
-            "split",
-            False,
-            "every segment is two",
-            "the same lines",
-            swapped(self.b.tree, nodes, halves),
-        )
-        back = [segment(t.net, t.layer, t.width, t.b, t.a) for t in self.b.tracks]
+        tree = swapped(self.b.tree, nodes, halves)
+        yield Case("split", False, ("", ""), "every segment is two", "the same lines", tree)
+        back = [n for t in self.b.tracks for n in lay(t.net, t.width, (t.layer, [t.b, t.a]))]
         self.random.shuffle(back)
         vias = find_all(self.b.tree, "via")
-        yield Case(
-            "reversed",
-            False,
-            "segments are reversed, and listed in another order with the vias",
-            "the same lines",
-            swapped(self.b.tree, [*nodes, *vias], [*back, *reversed(vias)]),
-        )
+        tree = swapped(self.b.tree, [*nodes, *vias], [*back, *reversed(vias)])
+        why = "segments are reversed, and listed in another order with the vias"
+        yield Case("reversed", False, ("", ""), why, "the same lines", tree)
 
     def merged(self) -> Iterator[Case]:
         for s in self.random.sample(self.strands, len(self.strands)):
-            line = list(shapely.get_coordinates(s.line.simplify(1e-4)))
-            if len(line) < len(s.points):
-                into = [
-                    segment(s.net, s.layer, s.width, tuple(p), tuple(q)) for p, q in pairwise(line)
-                ]
-                yield Case(
-                    "merged",
-                    False,
-                    f"segments of {s.net} in one line are one",
-                    "the same line",
-                    swapped(self.b.tree, [t.node for t in s.tracks], into),
-                )
+            line = s.line.simplify(1e-4)
+            if len(line.coords) < len(s.points):
+                into = lay(s.net, s.width, (s.layer, line))
+                tree = swapped(self.b.tree, [t.node for t in s.tracks], into)
+                why = f"segments of {s.net} in one line are one"
+                yield Case("merged", False, (s.net, ""), why, "the same line", tree)
 
-    def elsewhere_whole(self, by: float) -> Node:
+    def whole_board(self, kind: str) -> Iterator[Case]:
+        if kind == "itself":
+            why, proof = "the board itself", "nothing is changed"
+            yield Case(kind, False, ("", ""), why, proof, self.b.tree)
+        elif kind == "refilled":
+            why, proof = "filled again by KiCad", "no copper is changed"
+            yield Case(kind, False, ("", ""), why, proof, self.b.tree, "kicad")
+        else:
+            by = (10.0, 10.0) if self.first else (-7.3, 4.1)
+            why = f"the whole board is moved by {by[0]:g} and {by[1]:g} mm"
+            yield Case(kind, False, ("", ""), why, "all goes as one", self.put_at(*by))
+
+    def put_at(self, dx: float, dy: float) -> Node:
         def go(node: Node) -> Node:
             if node and node[0] in ("at", "start", "mid", "end", "center", "xy") and len(node) > 2:
-                return [node[0], num(float(node[1]) + by), num(float(node[2]) + by), *node[3:]]
+                return [node[0], num(float(node[1]) + dx), num(float(node[2]) + dy), *node[3:]]
             if node and node[0] == "footprint":
-                at = _of(node, "at")
-                return with_(node, "at", num(float(at[1]) + by), num(float(at[2]) + by), *at[3:])
+                return with_(node, "at", *go(_of(node, "at"))[1:])
             return [go(c) if isinstance(c, list) else c for c in node]
 
         keep = ("setup", "general", "paper", "layers")
         return [c if not isinstance(c, list) or c[0] in keep else go(c) for c in self.b.tree]
 
     def make(self) -> None:
-        deep = self.deep
+        """Each kind, and how many of it: on a board gone into in depth, and on another."""
+        k = "kicad"
         self.detours()
-        self.want("loop", self.loops())
-        self.want("other-layer", self.other_layer())
-        self.want("other-layer-no-via", self.through_pads())
-        self.want("swap-crossed", self.crossed())
-        self.want("swap-by-vias", self.over_and_back())
-        self.want("too-full", self.too_full())
-        self.want("pour-cut", self.cuts(thin=False), 3 if deep else 1)
-        self.want("pad-out", self.pad_out(), 2 if deep else 1)
-        self.want("via-out", self.via_out(carrying=True), 2 if deep else 1)
-        self.want("signal-via-out", self.signal_via_out())
-        if deep:
-            self.want("pour-cut, by KiCad", self.cuts(thin=False, fill="kicad"))
-            self.want("pad-out, by KiCad", self.pad_out(fill="kicad"))
+        kinds: list[tuple[str, Iterable[Case], int, int]] = [
+            ("loop", self.loops(), 1, 1),
+            ("other-layer", self.other_layer(), 1, 1),
+            ("other-layer-no-via", self.through_pads(), 1, 1),
+            ("swap-crossed", self.crossed(), 1, 1),
+            ("swap-by-vias", self.over_and_back(), 1, 1),
+            ("too-full", self.too_full(), 1, 1),
+        ]
+        if self.first:
+            kinds += [
+                ("pour-cut", self.cuts("pour-cut"), 3, 1),
+                ("pad-out", self.pad_out(), 2, 1),
+                ("via-out", self.via_out(True), 2, 1),
+                ("signal-via-out", self.signal_via_out(), 1, 1),
+                ("pour-cut, by KiCad", self.cuts("pour-cut", k), 1, 0),
+                ("pad-out, by KiCad", self.pad_out(k), 1, 0),
+                ("itself", self.whole_board("itself"), 1, 1),
+                ("refilled", self.whole_board("refilled"), 1, 1),
+            ]
+        else:
+            new = self.name not in SETS[1]
+            kinds += [
+                ("under-part", self.under_parts(), 2, 1),
+                ("wound-at-end", self.spirals(), 2, 1),
+                ("via-slid", self.slides(False), 2, 1),
+                ("via-slid-past", self.slides(True), 2, 1),
+                ("reordered", self.reordered(), 2, 1),
+                ("branch-on-pad", self.onto_pad(), 2, 1),
+                ("track-in-pour", self.in_pour(True), 1, 1),
+                ("track-out-of-pour", self.in_pour(False), 1, 1),
+                ("pour-cut", self.cuts("pour-cut", bridged=False), 1, 1),
+                ("pour-cut, bridged, by KiCad", self.cuts("pour-cut", k, True), 1, 1),
+                ("pour-cut, bridged", self.cuts("pour-cut", bridged=True), 1, 1),
+                ("bare-piece", self.cuts("bare-piece"), 1, 1),
+                ("repoured", self.cuts("repoured", k), 1, 1),
+                ("pad-out", self.pad_out(), 1, 1),
+                ("pad-out, by KiCad", self.pad_out(k), int(new), 0),
+                ("via-out", self.via_out(True), 2, 1),
+                ("signal-via-out", self.signal_via_out(), 1, 1),
+                ("refilled", self.whole_board("refilled"), int(new), 0),
+            ]
+        kinds += [
+            ("nudged", self.moved("nudged", 0.05, 0.05), 3, 1),
+            ("moved", self.moved("moved", 0.5, 1.0), 3, 1),
+            ("moved, by KiCad", self.moved("moved", 0.5, 1.0, k), int(self.first), 0),
+            ("shifted", self.shifted(), 2, 1),
+            ("corner-added", self.cornered(), 1, 1),
+            ("corner-cut", self.chamfered(), 1, 1),
+            ("branch-slid", self.slid(), 1, 1),
+            ("rewritten", self.rewritten(), 2, 2),
+            ("merged", self.merged(), 1, 1),
+            ("board-moved", self.whole_board("board-moved"), 1, 1),
+            ("stitch-out", self.via_out(False), 2, 1),
+            ("pour-thinned", self.cuts("pour-thinned"), 2, 1),
+        ]
+        for kind, found, deep, other in kinds:
+            if most := deep if self.deep else other:
+                self.want(kind, found, most)
 
-        self.cases.append(
-            Case("itself", False, "the board itself", "nothing is changed", self.b.tree)
-        )
-        self.cases.append(
-            Case(
-                "refilled",
-                False,
-                "filled again by KiCad",
-                "no copper is changed",
-                self.b.tree,
-                "kicad",
-            )
-        )
-        self.want("nudged", self.moved(0.05, 0.05), 3 if deep else 1)
-        self.want("moved", self.moved(0.5, 1.0), 3 if deep else 1)
-        if deep:
-            self.want("moved, by KiCad", self.moved(0.5, 1.0, "kicad"))
-        self.want("shifted", self.shifted(), 2 if deep else 1)
-        self.want("corner-added", self.cornered())
-        self.want("corner-cut", self.chamfered())
-        self.want("branch-slid", self.slid())
-        self.want("rewritten", self.rewritten(), 2)
-        self.want("merged", self.merged())
-        self.cases.append(
-            Case(
-                "board-moved",
-                False,
-                "the whole board is moved by 10 mm each way",
-                "all goes as one",
-                self.elsewhere_whole(10),
-            )
-        )
-        self.want("stitch-out", self.via_out(carrying=False), 2 if deep else 1)
-        self.want("pour-thinned", self.cuts(thin=True), 2 if deep else 1)
+
+def _both(a: str, b: str) -> str:
+    return " and ".join(sorted((a, b)))
 
 
 def _unit(a: Sequence[float], b: Sequence[float]) -> Pt:
@@ -1861,165 +1962,168 @@ def _strip(line: LineString, width: float) -> BaseGeometry:
     return line.buffer(width / 2, cap_style="square")
 
 
-def make(name: str) -> str:
-    m = Maker(name)
+Job = tuple[int, str]  # a set, and a board of it
+
+
+def folder(job: Job) -> Path:
+    return OUT.with_name("cases" if job[0] == 1 else f"cases-{job[0]}") / job[1]
+
+
+def read_cases(job: Job) -> list[dict]:
+    return json.loads((folder(job) / "cases.json").read_text())
+
+
+def write_cases(job: Job, cases: list[dict]) -> None:
+    (folder(job) / "cases.json").write_text(json.dumps(cases, indent=1) + "\n")
+
+
+def finished(b: Layout) -> bool:
+    """Whether every net's pads are all joined."""
+    nets = {t.net for t in b.things if t.ref and not t.net.startswith("none ")}
+    return all(len(b.parted(net)) == 1 for net in nets)
+
+
+def make(job: Job) -> str:
+    (which, name), out, board = job, folder(job), BOARDS[job[1]]
+    before = read_cases((1, name)) if which > 1 and name in SETS[1] else []
+    m = Maker(name, before, which == 1)
     m.make()
-    out = OUT / name
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*"):
         if old.suffix in (".kicad_pcb", ".kicad_pro", ".kicad_prl", ".json"):
             old.unlink()
-    project = BOARDS[name].with_suffix(".kicad_pro")
+    project = board.with_suffix(".kicad_pro").read_text()
     said, count = [], Counter()
     for case in m.cases:
         count[case.kind] += 1
         file = f"{case.kind}-{count[case.kind]}"
         (out / f"{file}.kicad_pcb").write_text(dumps(case.tree) + "\n")
-        (out / f"{file}.kicad_pro").write_text(
-            project.read_text().replace(f"{BOARDS[name].stem}.", f"{file}.")
-        )
-        said.append(
-            {
-                "case": file,
-                "kind": case.kind,
-                "same": int(case.differ),
-                "room": case.room,
-                "fill": case.fill,
-                "legal": case.legal,
-                "why": case.why,
-                "proof": case.proof,
-            }
-        )
-    (out / "cases.json").write_text(json.dumps(said, indent=1) + "\n")
+        (out / f"{file}.kicad_pro").write_text(project.replace(f"{board.stem}.", f"{file}."))
+        row = {k: v for k, v in vars(case).items() if k not in ("tree", "differ")}
+        reads = int(not finished(Layout(case.tree)))
+        said.append({"case": file, "same": int(case.differ), "reads": reads, **row})
+    write_cases(job, said)
     return f"{name}: {len(said)} cases" + "".join(f"\n  could not make {x}" for x in m.missing)
 
 
-def read_cases(names: Iterable[str]) -> list[tuple[str, dict]]:
-    return [(n, c) for n in names for c in json.loads((OUT / n / "cases.json").read_text())]
+def is_filled(job: Job, case: dict) -> bool:
+    return case["fill"] != "kicad" or (folder(job) / f"{case['case']}-drc.json").exists()
 
 
-def is_filled(name: str, case: dict) -> bool:
-    return case["fill"] != "kicad" or (OUT / name / f"{case['case']}-drc.json").exists()
-
-
-def check(name: str) -> str:
-    """Every board of *name* proved again from its file."""
-    old = Layout(parse(BOARDS[name].read_text()))
-    was, had = old.joins(), old.faults()
-    lines = []
-    for _, case in read_cases([name]):
-        if not is_filled(name, case):
+def check(job: Job) -> str:
+    """Every board of a set proved again from its file, and `reads` put right by it."""
+    name, board = job[1], BOARDS[job[1]]
+    old = Layout(parse(board.read_text()))
+    had, held = old.faults(), [old.holds(t) for t in (False, True)]
+    lines, cases = [] if finished(old) else [f"{name}: a net is parted before"], read_cases(job)
+    for case in cases:
+        if not is_filled(job, case):
             lines.append(f"{name} {case['case']}: not filled by KiCad yet")
             continue
-        now = Layout(parse((OUT / name / f"{case['case']}.kicad_pcb").read_text()))
-        bad = []
-        if case["kind"] != "board-moved" and case["legal"] and (new := now.faults() - had):
+        now = Layout(parse((folder(job) / f"{case['case']}.kicad_pcb").read_text()))
+        bad, kind = [], case["kind"]
+        if kind != "board-moved" and case["legal"] and (new := now.faults() - had):
             bad.append(f"is not legal: {sorted(new)[:3]}")
-        joins = now.joins()
-        if case["kind"] in ("pour-cut", "pad-out"):
-            bad += ["pours join what they did"] if joins == was else []
-        elif case["kind"] in ("stitch-out", "via-out"):
-            gone = {t.name for t in old.things} - {t.name for t in now.things}
-            left = Counter({(n, x, s - gone): k for (n, x, s), k in was.items()})
-            bad += ["pours join other things"] if joins != left else []
-        elif not case["same"] and joins != was:
-            bad.append(f"pours differ: {sum((joins - was).values())} pieces")
+        same = [now.holds(t) == h for t, h in zip((False, True), held, strict=True)]
+        if kind in ("pour-cut", "pad-out") and any(same) and case["same"] is not None:
+            # A track of its own net still joins the pieces. Whether that is one pour is open.
+            lines.append(f"{name} {case['case']}: `same` is not asked any more")
+            case["same"] = None
+        if case["same"] == 0 and not all(same):
+            bad.append(f"the pours' pads are in other pieces, without tracks or with: {same}")
+        reads = int(not finished(now))
+        if reads and case["same"] == 0:
+            bad.append("a net is parted")
+        if case.get("reads", 0) != reads:
+            lines.append(f"{name} {case['case']}: `reads` is now {reads}")
+        case["reads"] = reads
         if case["fill"] == "kicad":
-            report = json.loads((OUT / name / f"{case['case']}-drc.json").read_text())
-            first = json.loads(BOARDS[name].with_name(f"{BOARDS[name].stem}-drc.json").read_text())
-            errors = [
-                Counter(v["type"] for v in r["violations"] if v["severity"] == "error")
-                for r in (report, first)
-            ]
+            files = (
+                folder(job) / f"{case['case']}-drc.json",
+                board.with_name(f"{board.stem}-drc.json"),
+            )
+            report, first = (json.loads(f.read_text()) for f in files)
+            errors = [Counter(v["type"] for v in r["violations"] if v["severity"] == "error")
+                      for r in (report, first)]  # fmt: skip
             if errors[0] - errors[1]:
                 bad.append(f"KiCad: {dict(errors[0] - errors[1])}")
-            opened = len(report["unconnected_items"]) - len(first["unconnected_items"])
-            if opened and case["kind"] not in ("pour-cut", "pad-out"):
-                bad.append(f"KiCad: {opened} unconnected")
+            if bool(report["unconnected_items"]) != bool(reads):
+                bad.append(f"KiCad: {len(report['unconnected_items'])} unconnected")
         lines += [f"{name} {case['case']}: {x}" for x in bad]
-    return "\n".join([*lines, f"{name}: {len(read_cases([name]))} cases, {len(lines)} complaints"])
+    write_cases(job, cases)
+    return "\n".join([*lines, f"{name}: {len(cases)} cases, {len(lines)} complaints"])
 
 
 # Running
 
 
 def ask(*args: object) -> tuple[int, str]:
+    command = [sys.executable, str(PROGRAM), *map(str, args)]
     try:
-        done = subprocess.run(
-            [sys.executable, str(PROGRAM), *map(str, args)],
-            capture_output=True,
-            text=True,
-            timeout=600,
-        )
+        done = subprocess.run(command, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
         return -1, "ran past 600 s"
     said = (done.stdout.strip() or done.stderr.strip()).splitlines()
     return done.returncode, said[0 if done.returncode == 1 else -1][:150] if said else ""
 
 
-def put(job: tuple[str, dict]) -> list[tuple[str, int, int, str]]:
+def put(job: tuple[Job, dict]) -> list[tuple[str, int, int, str]]:
     """Every question that is asked of one case: which, what it should say, and what it did."""
-    name, case = job
-    board, file = BOARDS[name], OUT / name / f"{case['case']}.kicad_pcb"
-    out = [
-        ("same", case["same"], *ask("same", board, file)),
-        ("same, turned", case["same"], *ask("same", file, board)),
-    ]
+    (where, case), board = job, BOARDS[job[0][1]]
+    file = folder(where) / f"{case['case']}.kicad_pcb"
+    out = []
+    if case["same"] is not None:
+        out.append(("same", case["same"], *ask("same", board, file)))
+        out.append(("same, turned", case["same"], *ask("same", file, board)))
     if case["room"] is not None:
         out.append(("room", case["room"], *ask("room", file)))
     if case["legal"]:
         there = file.with_suffix(".topology")
         code, said = ask("read", file, "-o", there)
-        out.append(("reads back", 0, *(ask("check", there) if code == 0 else (code, said))))
+        reads = ask("check", there) if code == 0 else (code or -1, said)
+        out.append(("reads back", case["reads"], *reads))
     return out
 
 
-def run(names: Sequence[str], kind: str) -> int:
+def run(where: Iterable[Job], kind: str) -> int:
     if not PROGRAM.exists():
         raise SystemExit(f"there is no {PROGRAM}")
-    jobs = [(n, c) for n, c in read_cases(names) if c["kind"].startswith(kind)]
-    late = [(n, c["case"]) for n, c in jobs if not is_filled(n, c)]
-    jobs = [(n, c) for n, c in jobs if is_filled(n, c)]
+    every = [(j, c) for j in where for c in read_cases(j) if c["kind"].startswith(kind)]
+    jobs = [(j, c) for j, c in every if is_filled(j, c)]
     total: dict[str, Counter] = defaultdict(Counter)
+    verdicts = {(1, 0): "MISS", (0, 1): "FALSE ALARM", (0, 0): "ok", (1, 1): "ok"}
     print(f"{'board':18} {'case':22} {'asked':13} {'right':5} {'said':4} verdict")
     with ThreadPoolExecutor(PROCESSES) as pool:
-        for (name, case), rows in zip(jobs, pool.map(put, jobs), strict=True):
+        for ((_, name), case), rows in zip(jobs, pool.map(put, jobs), strict=True):
             for asked, right, code, said in rows:
-                verdict = (
-                    "ok"
-                    if code == right
-                    else "MISS"
-                    if (right, code) == (1, 0)
-                    else "FALSE ALARM"
-                    if (right, code) == (0, 1)
-                    else "ERROR"
-                )
+                verdict = verdicts.get((right, code), "ERROR")
                 total[asked][verdict] += 1
                 note = "" if verdict == "ok" else f": {case['why']} [{said}]"
                 print(f"{name:18} {case['case']:22} {asked:13} {right:5} {code:4} {verdict}{note}")
     print(f"\n{'asked':13} {'right':>6} {'misses':>7} {'false alarms':>13} {'errors':>7}")
     for asked, n in total.items():
         print(f"{asked:13} {n['ok']:6} {n['MISS']:7} {n['FALSE ALARM']:13} {n['ERROR']:7}")
-    for name, case in late:
-        print(f"left out, KiCad has not filled it yet: {name} {case}")
-    return int(any(n[v] for n in total.values() for v in ("MISS", "FALSE ALARM", "ERROR")))
+    for (_, name), case in (x for x in every if x not in jobs):
+        print(f"left out, KiCad has not filled it yet: {name} {case['case']}")
+    return int(any(n.total() != n["ok"] for n in total.values()))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("do", choices=("make", "check", "run"))
     parser.add_argument("boards", nargs="*", metavar="BOARD", help=f"of {', '.join(BOARDS)}")
+    parser.add_argument("--set", type=int, choices=tuple(SETS), default=1)
     parser.add_argument("--kind", default="", help="run: only the kinds that begin so")
     args = parser.parse_args()
-    names = args.boards or list(BOARDS)
-    if unknown := set(names) - set(BOARDS):
-        parser.error(f"no board {', '.join(sorted(unknown))}")
+    if unknown := set(args.boards) - set(SETS[args.set]):
+        parser.error(f"no board {', '.join(sorted(unknown))} in set {args.set}")
+    jobs = [(args.set, name) for name in args.boards or SETS[args.set]]
     if args.do == "run":
-        return run(names, args.kind)
-    with ProcessPoolExecutor(min(PROCESSES, len(names))) as pool:
-        said = list(pool.map(make if args.do == "make" else check, names))
+        return run(jobs, args.kind)
+    with ProcessPoolExecutor(min(PROCESSES, len(jobs))) as pool:
+        said = list(pool.map(make if args.do == "make" else check, jobs))
     print(*said, sep="\n")
-    return int(args.do == "check" and any("complaints" in s and ", 0 comp" not in s for s in said))
+    return int(args.do == "check" and any(", 0 complaints" not in s for s in said))
 
 
 if __name__ == "__main__":

@@ -221,3 +221,19 @@ sight of it. The answer for each case is worked out by other means than the read
   of it was contradictory.
 
 What counts as a difference has since been settled in the experiment's document.
+
+**Second run, 2026-12-23, on the mended reader.** The first set is right throughout, both ways. The second
+set, `--set 2`, is 243 fresh cases on six boards, made before the mended reader was tried on any.
+
+| Asked | Right | Misses | False alarms |
+|---|---|---|---|
+| The same? | 240 | 3 | 0 |
+| The same, old and new exchanged? | 240 | 3 | 0 |
+| Room in every gap? | 232 | 0 | 0 |
+| Does the file read back? | 236 | 0 | 1 |
+
+- **The three misses** are all of the cases where a signal via slides along its track past a pad. The document's table said
+  that this differs, and its own definition says that it does not. After this run I changed the table to agree with
+  the definition, so the figures above are by the table as it was.
+- **The one false alarm is a fault.** On `motor-driver` `round-part-by-vias-1` the file has two strands crossing, whose
+  copper is 0.6 mm apart.

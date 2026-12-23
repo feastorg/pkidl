@@ -41,13 +41,21 @@ class Net:
             out += sorted(group & self.ended) or [v for v in [min(group)] if v in self.kept]
         return out
 
-    def split(self, cut: frozenset[Joint] = frozenset(), strands: bool = True
-              ) -> frozenset[frozenset]:  # fmt: skip
-        """The net's pads in the groups that are joined, by all its copper, or all but its
-        tracks, with the vias in *cut* cut through between the layers."""
-        pairs = self.every() if strands else self.joins
+    def signal(self) -> set[Joint]:
+        """The vias that other nets' tracks go by on one side or the other: each that carries
+        by itself, and in a net with no pour each that joins tracks on two layers."""
+        alone = {j for group in self.groups if len(group) == 1 for j in group}
+        out = alone & self.carry
+        if not any(j[0] == "pour" for j in self.near):
+            on = {(j, layer) for a, b, layer in self.strands for j in (a, b)}
+            out |= {j for j in alone if sum(k == j for k, _ in on) > 1}
+        return out
+
+    def split(self, cut: frozenset[Joint] = frozenset()) -> frozenset[frozenset]:
+        """The net's pads in the groups that are joined by all its copper, with the vias in
+        *cut* cut through between the layers."""
         return Groups(((a, layer) if a in cut else a, (b, layer) if b in cut else b)
-                      for a, b, layer in pairs).split(self.pads)  # fmt: skip
+                      for a, b, layer in self.every()).split(self.pads)  # fmt: skip
 
 
 def nets(copper: Copper) -> dict[str, Net]:

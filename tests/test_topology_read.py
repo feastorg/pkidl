@@ -80,8 +80,16 @@ def board(tmp_path: Path, name: str = "board", **changes: str) -> Path:
 
 
 def compared(tmp_path: Path, **changes: str) -> list[str]:
-    old, new = board(tmp_path, "old"), board(tmp_path, "new", **changes)
-    return topology.differences(*topology.both(old, new))[0]
+    return between(tmp_path, {}, changes)
+
+
+def between(tmp_path: Path, old: dict[str, str], new: dict[str, str]) -> list[str]:
+    """What differs from *old* to *new*, once it is seen that the way back answers alike."""
+    a = topology.load(board(tmp_path, "old", **old))
+    b = topology.load(board(tmp_path, "new", **new))
+    said, back = topology.differences(a, b)[0], topology.differences(b, a)[0]
+    assert len(said) == len(back), (said, back)
+    return said
 
 
 def test_a_board_reads_back_the_same_and_has_no_coordinates(tmp_path):
@@ -164,28 +172,88 @@ def test_two_tracks_that_change_places_are_named(tmp_path):
     a = track("A", (5, 5), (15, 5), (15, 8), (25, 8), (25, 5), (35, 5))
     b = track("B", (5, 8), (14, 8), (14, 5), (26, 5), (26, 8), (35, 8))
     said = "\n".join(compared(tmp_path, a=a, b=b))
-    assert "A and B touch on F.Cu" in said
+    assert "A and B cross or touch on F.Cu on the new board" in said
     assert "A, F.Cu: J1.1 to P1.1 passed R1.1 on its right" in said
     assert "B, F.Cu: J2.1 to P2.1 passed R1.1 on its left" in said
 
 
-def test_a_pour_in_two_and_a_via_that_is_needed_are_named(tmp_path):
+def test_a_pour_in_two_is_named_whatever_else_joins_it(tmp_path):
     cut = pour("VIN", "F.Cu", box(4, 14, 19, 16), box(20, 14, 36, 16))
-    assert compared(tmp_path, vin=cut) == ["VIN: no longer joined: V1.1 / V2.1"]
-    # A track that still joins them does not carry what the pour did.
-    mended = track("VIN", (5, 15), (5, 17), (35, 17), (35, 15))
-    assert "VIN: no longer joined by pours and vias: V1.1 / V2.1" in compared(
-        tmp_path, vin=cut, more=mended
-    )
+    apart = "VIN: no longer in one piece of the pour on F.Cu: V1.1 and V2.1"
+    assert compared(tmp_path, vin=cut) == ["VIN: no longer joined: V1.1 / V2.1", apart]
+    # By a track, or by vias and the other layer: the pour is still in two.
+    track_ = track("VIN", (5, 15), (5, 17), (35, 17), (35, 15))
+    assert between(tmp_path, {"more": track_}, {"more": track_, "vin": cut}) == [apart]
+    under = {"more": via("VIN", 12, 15) + via("VIN", 28, 15)
+             + pour("VIN", "B.Cu", box(10, 14, 30, 16)), "gnd": ""}  # fmt: skip
+    assert between(tmp_path, under, {**under, "vin": cut}) == [apart]
+    # A piece that holds no pad is nothing.
+    more = pour("VIN", "F.Cu", box(4, 14, 36, 16), box(18, 17, 22, 18))
+    assert compared(tmp_path, vin=more) == []
+
+
+def test_a_ground_track_in_its_own_pour_is_part_of_it(tmp_path):
+    ground = {"gnd": pour("GND", "F.Cu", box(8, 10, 32, 13.5)),
+              "R3": part("R3", 20, 12, ("1", 0, "E")),
+              "v1": "", "v2": "", "g1": "", "g2": ""}  # fmt: skip
+    one = {**ground, "t": track("GND", (10, 12), (15, 11), (25, 11), (30, 12))}
+    two = {**ground, "t": track("GND", (10, 12), (15, 13), (25, 13), (30, 12))}
+    assert between(tmp_path, one, two) == []
+    assert between(tmp_path, one, ground) == []
+
+
+def test_a_via_that_is_needed_and_gone_is_named(tmp_path):
     assert "GND: no longer joined: G1.1 / G2.1" in compared(tmp_path, v2="")
 
 
-def test_tracks_on_two_layers_that_end_in_one_place_need_a_via_there(tmp_path):
-    way = {"a": track("A", (5, 5), (12, 5)) + track("A", (12, 5), (28, 5), layer="B.Cu")
-           + track("A", (28, 5), (35, 5)), "x": via("A", 12, 5), "y": via("A", 28, 5)}  # fmt: skip
-    old, new = board(tmp_path, "old", **way), board(tmp_path, "new", **{**way, "y": ""})
-    said, _ = topology.differences(*topology.both(old, new))
-    assert "A: no longer joined: J1.1 / P1.1" in said
+# A signal that goes by the back between x = 12 and x = 28, and one that goes by its first via.
+SIGNAL = {
+    "S1": part("S1", 5, 2, ("1", 0, "S")),
+    "S2": part("S2", 35, 2, ("1", 0, "S")),
+    "f1": track("S", (5, 2), (12, 2)),
+    "x": via("S", 12, 2),
+    "b1": track("S", (12, 2), (28, 2), layer="B.Cu"),
+    "y": via("S", 28, 2),
+    "f2": track("S", (28, 2), (35, 2)),
+}
+
+
+def test_a_track_round_another_nets_signal_via_is_named(tmp_path):
+    over = {**SIGNAL, "S1": part("S1", 12, 8, ("1", 0, "S")), "f1": track("S", (12, 8), (12, 2)),
+            "a": track("A", (5, 5), (10, 5), (10, 1), (14, 1), (14, 5), (35, 5)),
+            "J2": "", "P2": "", "b": ""}  # fmt: skip
+    # A goes over the via's far side. Round the near side it would cross the net's own track, so
+    # the other board has that going the other way.
+    under = {**over, "S1": part("S1", 12, 8, ("1", 0, "S")), "a": track("A", (5, 5), (35, 5)),
+             "f1": track("S", (12, 2), (3, 2), (3, 8), (12, 8))}  # fmt: skip
+    said = between(tmp_path, over, under)
+    assert any(line.startswith("A, F.Cu: J1.1 to P1.1 passed the via of S at 12.00, 2.00")
+               for line in said)  # fmt: skip
+
+
+def test_a_track_round_a_via_that_only_stitches_is_the_same(tmp_path):
+    more = {"more": via("GND", 25, 4.5)}
+    round_ = track("A", (5, 5), (24, 5), (24, 3.8), (26, 3.8), (26, 5), (35, 5))
+    assert between(tmp_path, more, {**more, "a": round_}) == []
+
+
+def test_a_signal_via_may_slide_along_its_track(tmp_path):
+    slid = {**SIGNAL, "f1": track("S", (5, 2), (16, 2)), "x": via("S", 16, 2),
+            "b1": track("S", (16, 2), (28, 2), layer="B.Cu")}  # fmt: skip
+    assert between(tmp_path, SIGNAL, slid) == []
+    # Round a bend, with a pad inside the bend that a straight line would go over.
+    bend = {**SIGNAL, "R4": part("R4", 15, 2.6, ("1", 0, "E")),
+            "b1": track("S", (12, 2), (12, 4), (20, 4), (20, 2), (28, 2), layer="B.Cu"),
+            }  # fmt: skip
+    far = {**bend, "f1": track("S", (5, 2), (12, 2), (12, 4), (20, 4), (20, 2), (22, 2)),
+           "x": via("S", 22, 2), "b1": track("S", (22, 2), (28, 2), layer="B.Cu")}  # fmt: skip
+    assert between(tmp_path, bend, far) == []
+
+
+def test_a_crossing_is_named_on_either_board(tmp_path):
+    crossed = {"a": track("A", (5, 5), (15, 5), (25, 9), (35, 5))}
+    assert "A and B cross or touch on F.Cu on the old board" in between(tmp_path, crossed, {})
+    assert between(tmp_path, crossed, crossed)
 
 
 def test_a_part_that_moves_past_a_track_carries_it_or_does_not(tmp_path):
@@ -209,6 +277,17 @@ def test_a_gap_that_is_too_full_says_what_it_has_and_needs(tmp_path):
     assert topology.main(["room", str(path)]) == 1
 
 
+def test_check_says_whether_a_file_is_unread_or_unfinished(tmp_path):
+    out = tmp_path / "board.topo"
+    text = topology.dump(topology.topology(topology.load(board(tmp_path, a=""))))
+    out.write_text(text)
+    said = topology.check(out)
+    assert said[0].startswith("it reads back the same, but")
+    assert said[1:] == ["A is in 2 parts: J1.1 / P1.1"]
+    out.write_text(text + "\n")
+    assert topology.check(out)[0].startswith("it does not read back")
+
+
 def test_an_error_is_told_apart_from_a_no(tmp_path):
     path = tmp_path / "none.kicad_pcb"
     path.write_text("(kicad_pcb (layers (0 F.Cu signal)))")
@@ -228,13 +307,13 @@ def test_a_half_turn_goes_to_the_right_and_a_way_is_carried_with_it():
             r = sign * np.pi * t / plane.STEPS
             c, s = np.cos(r), np.sin(r)
             out[4:] = out[4:] @ np.array([[c, s], [-s, c]])
-            return np.round(out).astype(np.int64), np.zeros((0, 2), np.int64)
+            return np.round(out).astype(np.int64)
 
         flat = plane.Plane.over(names, start.astype(np.int64))
-        way = plane.Way((4, 3), (None, None), [])  # straight from p to w
+        way = plane.Way((4, 3), [])  # straight from p to w
         carried = plane.Carried(flat, [way], at)
         carried.run()
-        assert not carried._over(at(plane.STEPS)[0])
+        assert not carried._over(at(plane.STEPS))
         return way.word
 
     right, left = words(1), words(-1)

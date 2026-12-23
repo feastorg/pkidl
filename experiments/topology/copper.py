@@ -12,7 +12,7 @@ import json
 import math
 from collections import defaultdict
 from collections.abc import Hashable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +97,7 @@ class Strand:
     ends: tuple[Joint, Joint]
     way: tuple[XY, ...]
     width: int
+    poured: bool = False  # whether all of it is in a pour of its net
 
 
 @dataclass
@@ -114,6 +115,8 @@ class Copper:
     # a pour is ("pour", its number).
     joins: dict[str, list[Pair]] = field(default_factory=dict)
     runs: dict[str, list[Pair]] = field(default_factory=dict)  # tracks that are on a piece
+    # From each track that ends in a pour, a way on in that to each pad it is straight on to.
+    leads: list[Strand] = field(default_factory=list)
     rules: Rules | None = None
 
 
@@ -168,7 +171,7 @@ def _shape(fp: Node, pad: Node) -> BaseGeometry:
     return nm(_turned(inner.buffer(r), fp, pad))
 
 
-def _aside(name: str) -> XY:
+def aside(name: str) -> XY:
     """Up to a micrometre each way, by *name*. Any point in a pad's copper stands for it as
     well as any other, and so no three are in line, and none goes straight through another."""
     d = hashlib.sha256(name.encode()).digest()
@@ -220,7 +223,7 @@ def _corners(board: Node, layers: list[str]) -> tuple[dict[str, Corner], dict[st
             name = f"{ref}.{pad[1] or 'hole'}"
             seen[name] += 1
             name += f"~{seen[name]}" if seen[name] > 1 else ""
-            off = _aside(name)
+            off = aside(name)
             p = turned((local[0] + off[0], local[1] + off[1]), angle)
             bare = all(str(q[2]) == "np_thru_hole" for q, *_ in some)
             corners[name] = Corner(
@@ -272,7 +275,7 @@ def _outline(board: Node, layers: list[str]) -> tuple[list[Corner], BaseGeometry
         pts = [(round(x), round(y)) for x, y in shapely.simplify(_begun(ring), ROUND).coords]
         for k, (x, y) in enumerate(pts[:-1], 1):
             name = f"edge.{k}" if n == 0 else f"cutout{n}.{k}"
-            dx, dy = _aside(name)
+            dx, dy = aside(name)
             out.append(Corner(name, "", (x + dx, y + dy), {n: Point(x, y) for n in layers}))
     return out, edges
 
@@ -326,12 +329,9 @@ def _rest(board: Node, edges: BaseGeometry) -> dict[str, str]:
 
 
 def _strands(net: str, layer: str, tracks: list[tuple[LineString, int]], corners: list[Corner],
-             vias: list[tuple[int, Via]], pieces: list[Piece], liked: set[str]
-             ) -> list[Strand]:  # fmt: skip
+             vias: list[tuple[int, Via]]) -> list[Strand]:  # fmt: skip
     """The tracks of *net* on *layer* as strands, cut at each pad and via of the net they
-    touch and at each point where they branch. One that ends in a pour of its net is taken on
-    to the nearest pad which that joins and it can go straight to in the pour, one of those
-    that are *liked* before any other."""
+    touch and at each point where they branch."""
     owned: list[tuple[Joint, BaseGeometry, XY]] = [
         (("pad", c.name), c.shapes[layer], c.at) for c in corners]  # fmt: skip
     pads = unary_union([s for _, s, _ in owned])
@@ -343,8 +343,6 @@ def _strands(net: str, layer: str, tracks: list[tuple[LineString, int]], corners
     # An end that only its own round cap joins to a pad, a via or a track is led there.
     leads: list[LineString] = []
     copper = unary_union([s for _, s, _ in owned])
-    whole = unary_union([line.buffer(w / 2) for line, w in tracks])
-    runs = list(getattr(whole, "geoms", [whole]))
     for x, y in sorted(ends):
         p = Point(x, y)
         here = [(line, w) for line, w in tracks if line.distance(p) < 2]
@@ -353,17 +351,6 @@ def _strands(net: str, layer: str, tracks: list[tuple[LineString, int]], corners
             near = [copper, *(line for line, _ in tracks if line is not here[0][0])]
             reach = here[0][1] / 2 + 1
             to = next((s for s in near if not s.is_empty and s.distance(p) <= reach), None)
-            for piece in pieces if to is None else ():
-                if piece.shape.covers(p):
-                    room = piece.shape.buffer(GAP)
-                    mine = [c for c in corners if c.name in piece.pads]
-                    # A track from a pad that the pour joins ends in it for nothing.
-                    idle = any(run.intersects(c.shapes[layer]) for c in mine
-                               for run in runs if run.intersects(p))  # fmt: skip
-                    some = [c for c in mine if (c.name in liked or not idle)
-                            and room.covers(shapely.shortest_line(p, c.shapes[layer]))]  # fmt: skip
-                    some.sort(key=lambda c: (c.name not in liked, p.distance(c.shapes[layer])))
-                    to = some[0].shapes[layer] if some else None
             if to is not None:
                 leads.append(shapely.shortest_line(p, to))
     if leads:
@@ -414,9 +401,33 @@ def _strands(net: str, layer: str, tracks: list[tuple[LineString, int]], corners
     return [s for s in out if len(s.way) > 1]  # a ring that joins nothing is no strand
 
 
-def load(path: Path, like: Copper | None = None) -> Copper:
-    """The copper of the board at *path*. Where a track ends in a pour and could be taken to
-    be at one pad or another, or at none, it is at one that the tracks of *like* are at."""
+def _in_pours(c: Copper) -> None:
+    """Find which strands are all in a pour of their net, but for the gaps round its pads, and
+    the *leads* from those that end in one."""
+    room = {k: p.shape.buffer(GAP) for k, p in enumerate(c.pieces)}
+    for n, s in enumerate(c.strands):
+        pads = [c.corners[j[1]].shapes[s.layer] for j in s.ends if j[0] == "pad"]
+        ends = sorted({j for j in s.ends if j[0] == "point"})
+        for k, piece in enumerate(c.pieces):
+            if (piece.net, piece.layer) != (s.net, s.layer):
+                continue
+            if unary_union([room[k], *pads]).covers(LineString(s.way)):
+                c.strands[n] = replace(s, poured=True)
+            for j in ends:
+                p = Point(j[1:3])
+                if sum(j in t.ends for t in c.strands) > 1 or not piece.shape.covers(p):
+                    continue
+                for name in piece.pads:
+                    to = c.corners[name]
+                    if room[k].covers(line := shapely.shortest_line(p, to.shapes[s.layer])):
+                        x, y = shapely.get_coordinates(line)[-1]
+                        way = ((j[1], j[2]), (round(x), round(y)), to.at)
+                        c.leads.append(
+                            Strand(s.net, s.layer, (j, ("pad", name)), way, s.width, True)
+                        )
+
+
+def load(path: Path) -> Copper:
     board = read(path)
     said = find(board, "layers")
     layers = [str(n[1]) for n in (said or [])[1:] if str(n[1]).endswith(".Cu")]
@@ -444,19 +455,11 @@ def load(path: Path, like: Copper | None = None) -> Copper:
     for (net, layer), some in sorted(tracks.items(), key=lambda t: t[0]):
         pads = [c for c in corners.values() if c.net == net and layer in c.shapes and c.part]
         here = [(n, v) for n, v in enumerate(vias) if v.net == net and layer in v.layers]
-        liked = {j[1] for s in (like.strands if like else ()) if (s.net, s.layer) == (net, layer)
-                 for j in s.ends if j[0] == "pad"}  # fmt: skip
-        mine = [p for p in pieces if (p.net, p.layer) == (net, layer)]
-        out.strands += _strands(net, layer, some, pads, here, mine, liked)
+        out.strands += _strands(net, layer, some, pads, here)
+    _in_pours(out)
     out.joins = _joins(out)
     out.touching = _touching(out, tracks)
     return out
-
-
-def both(old: Path, new: Path) -> tuple[Copper, Copper]:
-    """The copper of two boards that are to be compared, each read in the light of the other."""
-    after = load(new, load(old))
-    return load(old, after), after
 
 
 def _joins(c: Copper) -> dict[str, list[Pair]]:
@@ -520,4 +523,4 @@ def frame(points: list[XY]) -> dict[str, XY]:
     size = max(b[2] - b[0], b[3] - b[1])
     x0, y0, x1, y1 = (round(v) for v in (b[0] - size, b[1] - size, b[2] + size, b[3] + size))
     some = {"far.1": (x0, y0), "far.2": (x1, y0), "far.3": (x1, y1), "far.4": (x0, y1)}
-    return {k: (p[0] + _aside(k)[0], p[1] + _aside(k)[1]) for k, p in some.items()}
+    return {k: (p[0] + aside(k)[0], p[1] + aside(k)[1]) for k, p in some.items()}
