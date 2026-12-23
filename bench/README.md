@@ -309,3 +309,26 @@ other way, and the library's side of it is known (#161): it routes nearly all of
 again where it cannot route round what it kept.
 
 By the rule for the calibration `solar-charger-revised` is too easy: nothing moved, and 0.14.
+
+## One revision again, by its topology
+
+Written on 2026-12-23, before it was run and before the tool for it was finished. The experiment
+in `docs/design/topology-experiment.md` has passed, on changes smaller than these. This asks
+whether what it made is any better at a change that counts.
+
+One attempt at `usb-parallel-revised`, by an arm that has the board, the page every arm is given,
+and the tool for changes in words with its guide (`experiments/topology/writing.md`). It is set
+against the `free` attempt of the calibration: 4 parts moved, and 0.22 of the track.
+
+- **By the rule above.** It has to pass the gates with nothing `thin`. It then wins with at most
+  two parts in `moved`, or with three to five and at most 0.07 of the track disturbed. With six or
+  more it loses, and so it does with four or five and 0.37 or more. What is left I judge, not
+  knowing whose board is whose.
+- **It counts, whatever it comes to.** It is run again only if the machine failed and not the
+  tool, and that is written here.
+- **Whoever works on the tool** does not see the revision until then.
+- **What follows.** If it wins, `pkidl check` is next. If it does not, nothing more is built until
+  it is known why.
+
+One attempt against one attempt shows no more than that. It decides what is built next, and is
+not the comparison of twelve pairs.
