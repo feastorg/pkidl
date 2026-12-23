@@ -66,7 +66,7 @@ ground. CON1's two lines are a full-speed USB pair.
 board = "t1/OpenMPPT_OpenMPPT"
 refill = false
 rules = { track = 0.2, clearance = 0.2, edge = 0.5 }
-currents = { panel = 6, battery = 8 }  # said here alone, in amperes
+currents = { panel = 5, battery = 6 }  # said here alone, in amperes
 power = [
   { stops = ["J103", "D101", ["Q101", "Q103"]], amps = "panel" },
   { stops = [["Q101", "Q103"], "L101"], amps = "battery" },
@@ -85,7 +85,8 @@ J101. D103 and D104 are lights a user looks at.
 Design for {panel} A from the panel to the upper transistors, {battery} A from there and from the lower
 ones through L101 and the sense resistors to the battery, and the same back by ground: {battery} A
 from J104 to the lower transistors and {panel} A to J103. The loop of the input capacitors and the
-transistors switches fast. R110 and R113 are read by U101 at 40 mV in all.
+transistors switches fast. These currents are the design's, and this benchmark's own: U101
+regulates to 40 mV across R110 and R113, which would let more through.
 """
 
 # A revision: a board that is finished, and what has to change on it. It has the rules, the
