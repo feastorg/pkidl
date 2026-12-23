@@ -280,6 +280,49 @@ changes = """
   power connectors at the left edge stay.
 """
 
+[solar-charger-revised.start]
+parts = 42
+at_a_point = 0
+tracks = 0
+vias = 0
+zones = 0
+
+[solar-charger-revised.start.says]
+label = 7
+"label.pins" = 2
+"label.text" = 5
+layout = 1
+path = 5
+place = 42
+"place.after" = 1
+"place.against" = 9
+"place.along" = 6
+"place.at_least" = 8
+"place.before" = 1
+"place.between" = 1
+"place.facing" = 35
+"place.inset" = 1
+"place.near" = 29
+"place.outward" = 3
+"place.toward" = 29
+"place.within" = 29
+pour = 8
+"pour.around" = 6
+"pour.thermal_bridge" = 1
+"pour.whole" = 1
+route = 1
+row = 2
+"row.along" = 1
+"row.beside" = 1
+"row.inset" = 1
+"row.pitch" = 1
+"row.toward" = 1
+rules = 1
+"rules.bodies_apart" = 1
+"rules.pads_apart" = 1
+"rules.rise" = 1
+stitch = 1
+
 [solar-charger-revised.parts.J101]
 value = "THERM_STAT"
 footprint = "Pin_Headers:Pin_Header_Straight_1x04"
