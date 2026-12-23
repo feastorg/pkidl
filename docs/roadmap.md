@@ -350,6 +350,10 @@ What is left to ask:
 
 No layout feature is begun before one of these says so. Milestone 3 and what is after it wait.
 
+**What comes next is `docs/design/compiler.md`**, for review: pkidl as a compiler with levels
+between what is meant and the copper, which I asked for at the start and which was left out. Its
+first step in code is one experiment, and the milestones below wait for it.
+
 ## Milestone 3: T1, copper for current
 
 OpenMPPT: `path(..., current=)` sizing copper and checking the narrowest neck on the
