@@ -285,7 +285,10 @@ The `free` arm alone, once on each revision, in the batch `calibration` at `3365
 part of the twelve pairs. Beside it is what one agent each did with pkidl, by its guide, to
 prove that the revisions can be done. Those were not attempts of the benchmark: they ran
 outside its containers, were told to stop at the first board that passes, and one agent did
-three of them. All eight boards pass every gate with nothing `thin`.
+three of them. They were given the same page an arm is (`prompt-revision.md`), which says to
+leave as it is what the changes do not touch, and were not told to try again for less
+disturbed, so a real attempt might have come out somewhat better. All eight boards pass every
+gate with nothing `thin`.
 
 | Revision | | Parts in `moved` | Track disturbed | Vias disturbed | Minutes, about |
 |---|---|---|---|---|---|
