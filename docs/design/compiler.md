@@ -1,7 +1,7 @@
 # pkidl as a compiler
 
 Written 2026-12-22, and written again the same day after five surveys and two rounds of review.
-**Status: for my review.** Nothing of it is built. Where it disagrees with the charter or the
+**Status: agreed on 2026-12-22.** Nothing of it is built. Where it disagrees with the charter or the
 roadmap, this is the newer thinking, and they are changed once it is agreed.
 
 It goes with [`source-language.md`](source-language.md), what a board is written in, and

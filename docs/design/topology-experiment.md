@@ -1,7 +1,6 @@
 # The experiment: holding a board by its topology
 
-Written 2026-12-22. It is step 2 of [`compiler.md`](compiler.md). **Status: for my review. Not
-begun.**
+Written 2026-12-22. It is step 2 of [`compiler.md`](compiler.md). **Status: agreed on 2026-12-22, and begun with part 0.**
 
 ## The question
 

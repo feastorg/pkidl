@@ -1,7 +1,7 @@
 # The source: what a board is written in
 
-Written 2026-12-22, beside [`compiler.md`](compiler.md). **Status: a proposal, for my review.**
-None of it runs. `docs/design/board-files.md` has the language as it is built today.
+Written 2026-12-22, beside [`compiler.md`](compiler.md). **Status: agreed on 2026-12-22 as the direction;
+the words are still first tries.** None of it runs. `docs/design/board-files.md` has the language as it is built today.
 
 ## What it is for
 
