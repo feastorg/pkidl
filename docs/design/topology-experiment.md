@@ -1,7 +1,7 @@
 # The experiment: holding a board by its topology
 
 Written 2026-12-22. It is step 2 of [`compiler.md`](compiler.md). **Status: agreed on 2026-12-22.
-Parts 0 and A are done, 2026-12-23. Part B is next.**
+Parts 0, A and B are done, 2026-12-23. Part C is next.**
 
 ## The question
 
@@ -16,7 +16,7 @@ board changes, disturbing little? For plain tracks JITX suggests yes. The rest n
 | It is mostly | Pour: 98 % of the copper on the front, six nets, 5 and 6 A | Track: 191 of 192 segments on the front |
 | The move | `J103`, `J104`, `D103`, `D104` and the left edge in by **1.4 mm** | `P1` and the left edge in by **4 mm** |
 | Other parts that may move | 6 | 5 |
-| Track that may differ | Set at the end of B, below | 0.22 |
+| Track that may differ | 0.325 | 0.22 |
 
 The names are the benchmark's, for the finished boards it starts from.
 
@@ -29,7 +29,8 @@ least (`fewest.py`), and the limit is one more.
 **The limit on track for `solar-charger`** cannot be 0.22, which came from the other board. It is
 worked out from B's placement, before any copper is drawn: the share that differs if only the
 segments that end on a moved pad, or lie under a moved part, are drawn again at the same length,
-and 0.04 more.
+and 0.04 more. B's placement gives 0.285, so the limit is **0.325**. The same rule would give
+0.203 on `usb-parallel`, whose 0.22 stays.
 
 Neither board has a part on the back, and every track on both is 0.2 mm wide. So the experiment
 says nothing of those.

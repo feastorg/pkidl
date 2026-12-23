@@ -242,3 +242,84 @@ set, `--set 2`, is 243 fresh cases on six boards, made before the mended reader 
 straight from one pad to its neighbour. Now it does, and 893 more boards with random detours give no false crossing. By
 the table as it now stands, both sets are right throughout: every question on all 403 cases, both ways.
 **Part A has passed.** Neither set is unseen any longer.
+
+# Part B: moving parts, on paper
+
+```sh
+uv run python experiments/topology/move.py solar-charger          # also: usb-parallel, motor-driver, usb-serial-card
+uv run python experiments/topology/check.py build/topology/plans/solar-charger
+```
+
+`moves.toml` has the moves. `--by MM` tries another distance, `--parts N` another limit, `--say` tells of each
+placement tried, and `--most` finds how far a move can go. `move.py` exits with 0 for an answer, and with 1 for none,
+and then says what stands in the way. For an answer it writes, under `build/topology/plans/`:
+
+- `plan.json`: where each part goes and why it has to, what is given up, what is sent another way and for which gap;
+- `plan.topology`: the strands, in the file of part A, with each via that is kept as a corner;
+- `paper.kicad_pcb`: for looking at only. The old tracks that are clear stay, there is no new track and no pour, and
+  the way of each strand is a thin line on a layer of notes.
+
+## How it works
+
+| File | |
+|---|---|
+| `paper.py`, `sketch.py` | The board as sheets: triangles, and the strands over them in order. A part that moves pushes the strands along; a new strand looks for the shortest way through gaps that have room |
+| `compact.py` | Least distances along one axis by the longest path, or the loop that has no answer |
+| `lay.py` | One placement: carry the strands, join what came apart, test the cuts, and send strands another way |
+| `move.py` | Which placements to try, in the order of `compiler.md`, and the plan |
+| `check.py` | The verifier. It takes the room from the topology by comparing words, and shares none of the solver's code for that |
+
+**It is not quite the method as designed.** With every part free to be pushed and its order kept, a move goes on
+from part to part, and passes the limits. So a part that has to move may be taken out and put back, turned or not, and
+its strands are decided afresh. What the least distances do is the last step: they shift those parts, the vias, and one
+more part if the limit has room for it, until each gap that is too full has what it needs.
+
+- **Placements are tried in order**: millimetres by which the loop of a capacitor grows past 1 mm, preferences given
+  up, parts, distance; then strands sent another way, and track. The first whose cuts all have room is the answer, and
+  the others that are as good are compared with it. 48 at most are tried.
+- **A pour is held open.** Its pads have to be joined by a way that no strand of another net goes over. This was not
+  in the design. Without it, `C114` on `solar-charger` lost its supply to a strand.
+- **A ground pad that goes elsewhere is given a via of its own.** Vias that only stitch are left out of the plan, and
+  put in again by rule.
+- **It does not test** how wide a pour's narrowest place is, or the return under a track. Those need copper.
+
+## The room test, from the topology alone
+
+For each of the four boards as it stands, `check.py` reads the topology with every via as a corner, throws the tracks
+away, and works out what each cut needs. It is what `room.py` has from the tracks, for all of 26 036 cuts but one
+place on `usb-serial-card`, where two lines are equally short, and three cuts on `solar-charger` that only one of the
+two sees at all.
+
+## Results, 2026-12-23
+
+`check.py` passes all four plans. Each move was solved twice, and all three files came out the same.
+
+| | `solar-charger` 1.4 mm | `usb-parallel` 4 mm | `motor-driver` 3 mm | `usb-serial-card` 0.9 mm |
+|---|---|---|---|---|
+| Other parts moved, and the limit | 6 of 6 | 5 of 5 | 2 of 3 | 3 of 3 |
+| Have to move | 5, and `R113` for its `along=` | 4, and `C4` by 0.28 mm for a gap | 2 | 2, and `CON1` for its `along=` |
+| Given up | Nothing | `U1` 8 mm from `P1` (4.21) | 5, four of them `along=` | On 5 parts |
+| Topology changed, but for parts put back | None. A via of `/STAT2` slides 0.47 mm | None by the comparison, but `+5V` is laid afresh | None | 4 strands sent another way |
+| Fullest gap at what moved, has and needs | 1.00, 1.00 | 0.90, 0.90 | 1.38, 0.60 | 0.77, 0.60 |
+| Time | 19 s | 22 s | 5 s | 67 s |
+
+| Track | `solar-charger` | `usb-parallel` |
+|---|---|---|
+| Share by the rule, and with 0.04 | 0.285, **0.325** | 0.163, 0.203 |
+| Expected: whole old segments stay where they are clear, new strands taut | 0.332 | 0.221 |
+| The least there can be, lying on old track wherever it is clear | 0.027 | 0.061 |
+
+So neither limit, 0.325 nor 0.22, is shown to be out of reach, and by the second line both are just missed.
+
+**No answer:** `usb-parallel` 8 mm has six parts that have to move, and five may. `usb-serial-card` 1.5 mm leaves
+no room for `U2`; the furthest found is 1.35 mm. It has answers at 0.9 and 1.1 mm. At 1 mm, where only three
+parts may move, I stopped it after 100 s with none: `U2` is 0.85 mm from the edge, and a strand there needs 0.90.
+
+## What is weak
+
+- **`FB1` on `usb-parallel` is the wrong way round**, and `+5V` goes between the pins of `P1`. Turned the other way it
+  costs a millimetre more of capacitor loop, and that comes first in the order.
+- **`along=` is a fraction of an edge.** When the edge gets shorter each one breaks, and the order then moves a
+  connector to mend it.
+- **The limits on pours** rest on control 2 with `R113` and `C4` where they were. Control 2 is to be run again.
+- A move with no answer can take minutes to be given up.

@@ -1,0 +1,29 @@
+[solar-charger]
+start = "build/start/solar-charger-revised"
+limits = "solar-charger"
+toward = [1, 0]
+by = 1.4
+edge = [0, 0, 86, 1000]
+
+[usb-parallel]
+start = "build/start/usb-parallel-revised"
+limits = "usb-parallel"
+toward = [1, 0]
+by = 4.0
+edge = [0, 0, 152, 1000]
+
+# Two of my own. They have no limits in limits.toml: the most is the least and one.
+
+[motor-driver]
+start = "build/start/motor-driver-revised"
+about = ["P3", "H2", "H4"]
+toward = [-1, 0]
+by = 3.0
+edge = [171, 0, 1000, 1000]
+
+[usb-serial-card]
+start = "build/bench/calibration/usb-serial-card-revised-start"
+about = ["D1", "D2", "D3"]
+toward = [0, 1]
+by = 0.9
+edge = [0, 0, 1000, 77]

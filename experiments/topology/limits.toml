@@ -8,7 +8,7 @@ currents = "solar-charger"
 ground = "GND"
 about = ["J103", "J104", "D103", "D104"]
 parts = 6          # condition 6
-track = 0.22       # condition 6; set again at the end of part B
+track = 0.325      # condition 6, from part B's placement
 bare_track = 1.0   # condition 5, millimetres
 
 [solar-charger.pours]

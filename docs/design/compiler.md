@@ -166,6 +166,11 @@ on the left edge, U1 right of J1, three tracks between U1 and R4, R4 on the righ
 needed, 40 there*. It means "not this way, with these relations", and not that no board exists.
 "Midway between" is not such an inequality, and is put right after each turn (F).
 
+Pushing alone is not enough. With every part's order kept, a push goes on from part to part across
+the board. So a part that has to move may be taken out and put back elsewhere, turned or not, and
+its strands decided afresh. The inequalities then open the gaps that are still too full. That is
+how the experiment's part B solved its moves (`experiments/topology/README.md`).
+
 ### The old board is an input
 
 **The surveys disagree here, and it matters most.** The method with a proof draws each wire as the
@@ -292,9 +297,10 @@ and written again. Sizes are guesses, in lines. The surveys have the sources.
 | Supply currents added up from the parts | Berkeley's EDG | 400 |
 | What is kept of a hand's edit | Diode's `pcb` | 400 |
 
-That is about 6,500 lines. **It is too low.** The two rows about reading a topology were put at
-1,000 lines, and took 2,100 (2026-12-23). At that rate the whole is nearer 13,000, and with tests,
-at today's 1.4 lines for each, 30,000. Keeping old copper is the least certain of these figures.
+That is about 6,500 lines. **It is much too low.** Reading a topology and moving parts were put at
+1,750 lines, and took 5,000 (2026-12-23). At that rate the whole is nearer 19,000, and with tests,
+at today's 1.4 lines for each, 45,000. Some of it is the experiment's own and would be written
+tighter a second time. Keeping old copper is still the least certain.
 
 KiCad stays the format, and the judge of its own rules. Freerouting stays as the bar to be
 measured against.
