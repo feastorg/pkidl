@@ -125,12 +125,14 @@ started from:
 
 Of the `pkidl` arm, `board.py` is run again, in the container that scores, with no network:
 
-- `language`: how many of its parts it puts at a point, how many tracks, vias and zones it
-  draws by coordinates, and in `says` each kind of statement it makes, with what is said in
-  it: `place.near`, `row`, `stitch`, `label`, `route`, and `layout` where it starts from the
-  layout of its last build. The board it builds is read and not its text
-  (`points.py`), so a pour that is a statement is no zone drawn. Where it builds none, it
-  says why it was not counted.
+- `language`: how many of its parts it puts at a point, how many it pins on an edge
+  (`against=` with `along=`, which is a point by another name and is counted by itself), how
+  many tracks, vias and zones it draws by coordinates, and in `says` each kind of statement
+  it makes, with what is said in it: `place.near`, `row`, `stitch`, `label`, `route`, and
+  `layout` where it starts from the layout of its last build. The board it builds is read and
+  not its text (`points.py`), so a pour that is a statement is no zone drawn. Where it builds
+  none, it says why it was not counted. The starting boards pin 0, 5, 6 and 7 of their 21,
+  30, 42 and 26 parts so, and put none at a point.
 - `rebuilt`: whether what it builds is the board that was handed in, by its parts, tracks,
   vias and zones. The prompt asks for that. It is built in a copy of the attempt's
   directory, so from the `layout.json` its last build left.

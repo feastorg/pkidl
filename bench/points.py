@@ -56,12 +56,16 @@ def _count(board: Board) -> dict:
     says = {s: _says(s) for s in board.statements()}
     at = {s.part.ref for s, said in says.items() if isinstance(s, Place) and "place.at" in said}
     at |= {_property(n, "Reference") for n in board.items if n[0] == "footprint"}
+    # Against an edge and said how far along it: a point of the board by another name.
+    pinned = {s.part.ref for s, said in says.items() if isinstance(s, Place)
+              and {"place.against", "place.along"} <= {*said}}  # fmt: skip
     has = Counter(str(n[0]) for n in board.items if n[0] != "zone" or find(n, "net"))
     has.subtract(board.__dict__.get("_by_library", {}))
     said_in_all = Counter(k for said in says.values() for k in said)
     if board.layout is not None:  # it starts from the layout of its last build
         said_in_all["layout"] = 1
     return {"parts": len(refs), "at_a_point": len(at & refs),
+            "pinned_on_an_edge": len(pinned & refs - at),
             **{f"{name}s": has[kind] for kind, name in DRAWN.items()},
             "says": dict(sorted(said_in_all.items()))}  # fmt: skip
 

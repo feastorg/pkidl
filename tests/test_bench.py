@@ -577,12 +577,25 @@ def test_how_a_board_file_says_its_board_is_counted(layout, tmp_path, more, want
     (tmp_path / "board.py").write_text(STAND_IN + more)
     counts, board = bench.language(tmp_path / "board.py")
     says = counts.pop("says")
-    assert counts == {"parts": 19, "at_a_point": 2, "tracks": 0, "vias": 0, "zones": 0, **want}
+    assert counts == {"parts": 19, "at_a_point": 2, "pinned_on_an_edge": 0, "tracks": 0, "vias": 0,
+                      "zones": 0, **want}  # fmt: skip
     assert (says["place"], says["place.at"], says["place.near"]) == (11, 2, 9)
     assert (says["row"], says["row.beside"], says["pour"], says["rules"]) == (1, 1, 1, 1)
     assert "route" not in says and "place.on" not in says
     assert not (tmp_path / "out").exists()  # it was run in a copy
     assert board is not None and len(find_all(board, "segment")) == want.get("tracks", 0)
+
+
+def test_a_part_said_along_its_edge_is_pinned_and_one_against_it_is_not(tmp_path):
+    bench._inputs("usb-parallel", tmp_path)
+    (tmp_path / "board.py").write_text(
+        "from pkidl import Board, Edge, mm\nboard = Board.from_inputs(__file__)\n"
+        "board.place(board['P1'], against=Edge.LEFT, along=0.5)\n"
+        "board.place(board['P2'], against=Edge.TOP)\n"
+        "board.place(board['U1'], at=(20 * mm, 20 * mm))\n" + BUILD
+    )
+    counts, _ = bench.language(tmp_path / "board.py")
+    assert (counts["pinned_on_an_edge"], counts["at_a_point"]) == (1, 1)
 
 
 @pytest.mark.parametrize(("text", "why"), [
@@ -741,6 +754,9 @@ if "/repo/bench/bench.py" in args:
     runs = next(Path(a[:-6]) for a in args if a.endswith(":/runs"))
     at = [runs / a[6:] for a in rest if a.startswith("/runs/")]
     if verb == "build":
+        if (here / "unfit").exists() and rest[0] in (here / "unfit").read_text().split():
+            print(rest[0] + " has 2 connections not made")
+            sys.exit(1)
         at[0].mkdir()
         (at[0] / "board.py").touch()
     if verb == "check":
@@ -1032,6 +1048,20 @@ def test_the_plan_is_looked_at_between_attempts(stub):
     stub.write(attempt=END)
     assert stub.run("usb-parallel", "--arms", "advice")[0] == 0
     assert sorted(k["plan"]["after"]["seven_day"] for k in stub.kept()) == [0.4, 0.97]
+
+
+def test_no_agent_starts_where_a_starting_board_does_not_pass(stub):
+    stub.write(unfit="motor-driver-revised solar-charger-revised")
+    code, asked = stub.run("revisions", "--arms", "free")
+    # Every board is tried, so that one run says all that is wrong.
+    assert code == 1 and [a.split()[0] for a in asked] == ["build"] * 4
+    log = stub.log()
+    assert "motor-driver-revised has 2 connections not made" in log
+    assert "the board motor-driver-revised and that solar-charger-revised starts from" in log
+    # The boards that passed are not built again.
+    (stub.at / "unfit").unlink()
+    code, asked = stub.run("revisions", "--arms", "free")
+    assert code == 0 and sum(a.startswith("build") for a in asked) == 2
 
 
 def test_extra_usage_has_to_be_off_or_understood(stub):

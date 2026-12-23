@@ -307,6 +307,7 @@ def one_batch(tasks: list[str]) -> None:
                     "than there are now, and is not mixed with new attempts. Start another "
                     "batch: just bench --batch <name>")  # fmt: skip
 
+    unfit = []
     for task in tasks:
         if task not in REVISIONS:
             continue
@@ -314,10 +315,15 @@ def one_batch(tasks: list[str]) -> None:
         if not mark.exists():
             shutil.rmtree(mark.parent, ignore_errors=True)  # one that was stopped half way
             say(f"laying out the board {task} starts from")
-            checker("build", task, f"/runs/{task}-start")
-            mark.write_text(laid_out(task))
+            if checker("build", task, f"/runs/{task}-start", check=False):
+                mark.write_text(laid_out(task))
+            else:  # what it said is in the log above
+                unfit.append(task)
         elif mark.read_text() != laid_out(task):
             raise mixed(f"{task}-start")
+    if unfit:
+        raise stop(f"No agent was started: the board {' and that '.join(unfit)} starts from could "
+                   "not be built, or does not pass. Why is said above, under each.")  # fmt: skip
     now: dict[tuple[str, str], str] = {}
     for path in sorted(RUNS.glob("*/attempt.json")):
         ran = json.loads(path.read_text())

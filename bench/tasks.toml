@@ -121,6 +121,7 @@ changes = """
 [usb-parallel-revised.start]
 parts = 21
 at_a_point = 0
+pinned_on_an_edge = 0
 tracks = 0
 vias = 0
 zones = 0
@@ -187,6 +188,7 @@ changes = """
 [motor-driver-revised.start]
 parts = 30
 at_a_point = 0
+pinned_on_an_edge = 5
 tracks = 0
 vias = 0
 zones = 0
@@ -250,6 +252,7 @@ changes = """
 [usb-serial-card-revised.start]
 parts = 26
 at_a_point = 0
+pinned_on_an_edge = 7
 tracks = 0
 vias = 0
 zones = 0
@@ -283,6 +286,7 @@ changes = """
 [solar-charger-revised.start]
 parts = 42
 at_a_point = 0
+pinned_on_an_edge = 6
 tracks = 0
 vias = 0
 zones = 0
