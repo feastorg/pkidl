@@ -1,6 +1,7 @@
 # The experiment: holding a board by its topology
 
-Written 2026-12-22. It is step 2 of [`compiler.md`](compiler.md). **Status: agreed on 2026-12-22, and begun with part 0.**
+Written 2026-12-22. It is step 2 of [`compiler.md`](compiler.md). **Status: agreed on 2026-12-22.
+Part 0 is done, 2026-12-23. Part A is next.**
 
 ## The question
 
@@ -13,28 +14,39 @@ board changes, disturbing little? For plain tracks JITX suggests yes. The rest n
 |---|---|---|
 | Parts | 41 | 23 |
 | It is mostly | Pour: 98 % of the copper on the front, six nets, 5 and 6 A | Track: 191 of 192 segments on the front |
-| The move | `J103`, `J104`, `D103`, `D104` and the left edge in by **2.5 mm** | `P1` and the left edge in by **4 mm** |
-| Other parts that may move | 4 | 5 |
+| The move | `J103`, `J104`, `D103`, `D104` and the left edge in by **1.4 mm** | `P1` and the left edge in by **4 mm** |
+| Other parts that may move | 6 | 5 |
+| Track that may differ | Set at the end of B, below | 0.22 |
 
-The names are the benchmark's, for the finished boards it starts from. The moves were tried on
-paper beforehand. On `solar-charger` 4 mm needs six other parts, and a placement was found for
-four at 2.5 mm. On `usb-parallel` `FB1`, `C1`, `C2` and `C5` have to move, and a fifth, `C4`, lets
-`C5` stay 3.1 mm from `U1` and not 5.9.
+The names are the benchmark's, for the finished boards it starts from.
+
+**The moves and the parts were corrected in part 0,** before anything was judged by them. The
+first figure for `solar-charger`, four parts at 2.5 mm, rested on parts laid over connectors whose
+footprints have no courtyard. With bodies kept apart five have to move at 1.4 mm and six from 1.5
+mm, where `D101` finds no place within 30 mm. `usb-parallel` needs four at 4 mm. Both are proven
+least (`fewest.py`), and the limit is one more.
+
+**The limit on track for `solar-charger`** cannot be 0.22, which came from the other board. It is
+worked out from B's placement, before any copper is drawn: the share that differs if only the
+segments that end on a moved pad, or lie under a moved part, are drawn again at the same length,
+and 0.04 more.
 
 Neither board has a part on the back, and every track on both is 0.2 mm wide. So the experiment
 says nothing of those.
 
 ## Two ways to pass without the idea
 
-Both have to be shut out, so both are run first, as **controls**.
+Both were run first, as **controls** (`experiments/topology/README.md`).
 
-1. **Slide the board.** Move everything by 4 mm but what is on the right edge. KiCad finds no
-   error, and the benchmark counts 0.015 and 0.072 of the track as disturbed, since it forgives a
-   shift that most parts share (`differences`, `bench/bench.py`). Here no shift is forgiven
-   (`shifted=False`), which gives 0.871 and 0.831.
-2. **Today's pours.** `pour(around=)` draws a hull round named pads and lets KiCad fill it. If
-   that passes C and D as well as regions do, regions are not needed, and the simpler thing is
-   used.
+1. **Slide the board**: move everything but what is on the right edge. KiCad finds no error, and
+   the benchmark counts 0.01 to 0.07 of the track as disturbed, since it forgives a shift that
+   most parts share. Here no shift is forgiven, which gives 0.76 and 0.83, and 37 and 19 parts.
+   **It is shut out.**
+2. **Today's pours**: `pour(around=)` draws an outline round named pads, and KiCad fills it. **It
+   is not shut out.** On the moved boards every current that a pour carries keeps its copper. The
+   start boards' own pours were made that way, so I tried it on boards laid out without pkidl as
+   well, and it was enough there. By the rule agreed beforehand, the simpler thing is used: a pour
+   is held by the pads and vias it joins (`compiler.md`).
 
 The benchmark does not see pours at all: with every pour on `solar-charger` deleted it says that
 nothing was disturbed. So pours are measured here by the share of each power pour's area that
@@ -45,8 +57,8 @@ differs.
 | | What | It has passed when |
 |---|---|---|
 | **0. Controls** | The two above, and the measure of pours | Their figures are written here, and the limit on pours in condition 6 is set from them |
-| **A. Read** | Read the topology of both boards. Test every gap for room and every region for its flow | See below |
-| **B. Move, on paper** | Solve the two moves. No copper is drawn | Within the limits on parts moved, with every distance in the source kept |
+| **A. Read** | Read the topology of both boards. Test every gap for room | See below |
+| **B. Move, on paper** | Solve the two moves. No copper is drawn | Within the limits on parts moved, with bodies, pads, edges and holes kept apart as the source says. Each other distance given up is listed |
 | **C. Make** | Unmoved, with the old copper withheld, make all of it from the topology | Conditions 1 to 5 |
 | **D. Change** | The moves of B, with the old board given | Conditions 1 to 6 |
 | **E. Add** | On `usb-parallel`, put in a protection chip and its capacitor, `U2` and `C6`, their topology written by hand in the readable form | Conditions 1 to 6, and the time it took to write is noted |
@@ -54,15 +66,14 @@ differs.
 **A has passed when** all of these hold:
 
 - The file reads back the same, and has no coordinates in it.
-- No gap is found too full and no region too thin. KiCad and `neck.py` pass both boards, so a
-  complaint is a fault in the reading.
-- It notices, in copies: two tracks swapped, a pour slit, and a via that carries current taken
-  out.
+- No gap is found too full. KiCad passes both boards, so a complaint is a fault in the reading.
+- It notices, in copies: two tracks swapped, a track sent round the other side of a part, a pour
+  cut in two, and a via that a pour needs taken out. A pour that is only thinned is not another
+  topology: `neck.py` finds that.
 - It does not cry wolf: the same board filled again, or with a part nudged by 0.05 mm, reads as
   the same.
 
-**A on `solar-charger` is the test of the least certain idea**, which is how a pour is held. It
-comes straight after the controls, and no code that draws is written before it and B have passed.
+No code that draws is written before A and B have passed.
 
 ## The conditions
 
@@ -75,13 +86,15 @@ comes straight after the controls, and no code that draws is written before it a
    counted.
 5. Outside the clearances of pads and vias, no signal has 1 mm more of track without ground on the
    other layer than it had.
-6. No more parts move than B allows. At most 0.22 of the track differs, with no shift forgiven,
-   and at most the share of each power pour that part 0 sets.
+6. No more parts move than B allows. No more track differs than the table allows, with no shift
+   forgiven, and no more of each power pour than `limits.toml` has: what control 2 gave, and 0.04.
 
 0.22 is what the agent with only KiCad files did on `usb-parallel-revised`, in one run and on a
-different change. It is a limit for the experiment, and says nothing yet of who would win.
+different change. It is a limit for the experiment on that board, and says nothing yet of who
+would win.
 
-**The limits are not moved after the part they judge has been run.**
+**The limits are not moved after the part they judge has been run.** On `solar-charger` the judge
+takes about six minutes, nearly all of it one ground current in `neck.py`.
 
 ## What follows
 

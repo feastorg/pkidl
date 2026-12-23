@@ -5,8 +5,10 @@ later part is held to, and the two controls. Nothing in the library uses it. Boa
 under `build/topology/`, which git ignores.
 
 - `judge.py` compares an old and a new board and says pass or fail.
-- `limits.toml` holds the limits. Those on pours are **proposed**, by the rule at the end.
+- `limits.toml` holds the limits. Those on parts and pours are from the rules below.
 - `controls.py` writes the boards that are judged here.
+- `fewest.py` finds the fewest other parts that have to move.
+- `record.py` draws hand-made pours again from a record of what they join.
 - `tests/test_topology_judge.py` tries the judge on a small board, with no KiCad.
 
 ## Commands
@@ -15,13 +17,15 @@ The start boards are `build/start/<name>-revised/before.kicad_pcb`, from `bench.
 their inputs and KiCad's report on the bare footprints, `own-drc.json`, beside them.
 
 ```sh
-uv run python experiments/topology/controls.py slide    # slid, slid-4mm, refilled
+uv run python experiments/topology/controls.py slide    # slid-1.4mm, -2.5mm, -4mm, refilled
 uv run python experiments/topology/controls.py pours    # poured, poured-moved, bare, bare-moved
 uv run python experiments/topology/controls.py broken   # broken-track, -pour, -slit, -part, -ground
 uv run python experiments/topology/controls.py check    # what of the source the moved parts break
+uv run python experiments/topology/fewest.py solar-charger 1.4
+uv run python experiments/topology/record.py            # record/<name>-none, -pads, -solid, -spokes, -novias
 ```
 
-Then, for each board `B` written (`solar-charger/slid`, say), KiCad fills, saves and checks it, and
+Then, for each board `B` written (`solar-charger/slid-1.4mm`, say), KiCad fills, saves and checks it, and
 the judge is run:
 
 ```sh
@@ -31,8 +35,9 @@ uv run python experiments/topology/judge.py build/start/solar-charger-revised/be
   build/topology/B.kicad_pcb --board solar-charger
 ```
 
-It exits with 1 if anything fails. Condition 2 takes some minutes on `solar-charger`; `--no-necks`
-leaves it out. `bare` and `bare-moved` are compared with each other, by `judge.pour_shares`.
+It exits with 1 if anything fails. Condition 2 takes six minutes on `solar-charger`,
+though each stretch has a process of its own: ground from `J104` to the lower transistors takes
+nearly all of it. `--no-necks` leaves it out. `bare` and `bare-moved` are compared with each other, by `judge.pour_shares`.
 
 ## How each figure is worked out
 
@@ -79,74 +84,111 @@ One thing broken at a time, on `solar-charger`:
 | `R115` moved by 0.1 mm | Parts moved 0 to 1; 1 clearance error |
 | Ground cut on the back under that longest track | Its bare track 1.48 to 20.51 mm |
 
+## The fewest parts that have to move
+
+Held to: no body over another by pkidl's outlines, connectors too; `pads_apart` and `bodies_apart`
+where the source says them; clearance, edge and holes. What `place(...)` and `row(...)` say may be
+given up. A part that is not clear of the connectors and lights in their new places has to move,
+whatever else does, so their number is a proven least; a placement that moves only those shows that
+it is enough. All seven are such. The placements are the best found, not proven.
+
+| Board, move | Least | Which | Given up, in the placement found |
+|---|---|---|---|
+| `solar-charger` 1, **1.4** mm | 5 | `C111`, `C114`, `C116`, `R108`, `R109` | `R113` at the middle of its edge |
+| 1.5, 2, 2.5 mm | 6 | and `D101` | that, `D101` at the top edge before `Q101`, `C108` near `D101` |
+| `usb-parallel` 2 mm | 2 | `FB1`, `C1` | `U1` 8 mm from `P1` (6.07), `C2` 3 mm from `FB1` (2.20) |
+| 3 mm | 3 | and `C2` | `U1` (5.13) |
+| **4** mm | 4 | and `C5` | `U1` (4.21) |
+
+From 1.45 mm on, `D101` has no room between `J103` and `Q101`. With six it goes 34 mm away, over by
+`L101`, which no one would build; to keep it where the current wants it, the transistors have to move
+as well. So I would take **1.4 mm** on `solar-charger`, the most that five allow, and 4 mm on
+`usb-parallel`. By the least and one more, the limits on parts are **6 and 5**.
+
 ## Control 1: the slide
 
-| | `solar-charger`, 2.5 mm | `solar-charger`, 4 mm | `usb-parallel`, 4 mm |
-|---|---|---|---|
-| KiCad errors, unconnected | 0, 0 | 0, 0 | 0, 0 |
-| Necks | pass, as before | not measured | pass |
-| Most change in bare track | 0 mm | 0 mm | 0 mm |
-| Track, shift forgiven | 0.013 | 0.015 | 0.072 |
-| **Track, no shift forgiven** | **0.822** | 0.871 | **0.831** |
-| **Other parts moved** | **37** | 37 | **19** |
-| Power pours that differ | 0.08 to 0.64 | 0.10 to 0.85 | 0.11, 0.32 |
+| | `solar-charger` 1.4 mm | 2.5 mm | 4 mm | `usb-parallel` 4 mm |
+|---|---|---|---|---|
+| KiCad errors, unconnected | 0, 0 | 0, 0 | 0, 0 | 0, 0 |
+| Necks | pass | pass | not measured | pass |
+| Most change in bare track | 0 mm | 0 mm | 0 mm | 0 mm |
+| Track, shift forgiven | 0.012 | 0.013 | 0.015 | 0.072 |
+| **Track, no shift forgiven** | **0.763** | 0.822 | 0.871 | **0.831** |
+| **Other parts moved** | **37** | 37 | 37 | **19** |
 
-It is shut out by condition 6, on track and on parts. The document's 0.015 and 0.871 are right for
-4 mm; at the 2.5 mm that was agreed for `solar-charger` they are 0.013 and 0.822.
+It is shut out by condition 6, on track and on parts. The document's 0.871 is for 4 mm on both boards.
 
 ## Control 2: today's pours
 
-**On the unmoved board the control says nothing.** The start boards were made with
-`pour(around=)`, so drawing the pours that way again gives the same zones, corner for corner, and a
-difference of 0. Every condition holds. Part C can so not tell regions from today's pours.
+**On the unmoved boards it says nothing.** They were made with `pour(around=)`, so the pours come out
+the same, corner for corner.
 
-**On the moved board** the parts are as in `MOVES` in `controls.py`. Four others move on each board:
-`R108`, `R109`, `C116` and `D101`; `FB1`, `C1`, `C2` and `C5`. Pours are drawn again by pkidl round
-the parts where they now are. Old tracks and vias stay where they clear the pads and the edge, and
-a strand that then ends on nothing is taken out. KiCad finds no error.
+**On the moved boards**, with the parts as in `MOVES` in `controls.py`, pours are drawn again round the
+parts where they now are. Old tracks and vias stay where they clear the pads and the edge, and a
+strand that then ends on nothing is taken out. KiCad finds no error.
 
-| Pour | Today's pours | With no signal's track | Slide | Proposed limit |
+| Pour | Today's pours | With no signal's track | Slide | Limit |
 |---|---|---|---|---|
-| `solar-charger` PANEL, front | 0.459 | 0.459 | 0.639 | **0.49** |
-| VIN, front | 0.024 | 0.023 | 0.312 | **0.05** |
-| SW, front | 0.000 | 0.000 | 0.332 | **0.03** |
-| SENSE, front | 0.000 | 0.000 | 0.543 | **0.03** |
-| VBAT, front | 0.134 | 0.134 | 0.333 | **0.16** |
-| GND, front | 0.120 | 0.093 | 0.288 | **0.15** |
-| GND, back | 0.059 | 0.058 | 0.076 | **0.09** |
-| `usb-parallel` GND, front | 0.100 | 0.076 | 0.319 | **0.13** |
-| GND, back | 0.054 | 0.054 | 0.108 | **0.08** |
+| `solar-charger` PANEL, front | 0.235 | 0.235 | 0.419 | **0.27** |
+| VIN, front | 0.111 | 0.110 | 0.199 | **0.15** |
+| SW, front | 0.000 | 0.000 | 0.207 | **0.04** |
+| SENSE, front | 0.000 | 0.000 | 0.349 | **0.04** |
+| VBAT, front | 0.083 | 0.083 | 0.212 | **0.12** |
+| GND, front | 0.105 | 0.073 | 0.206 | **0.15** |
+| GND, back | 0.039 | 0.038 | 0.055 | **0.08** |
+| `usb-parallel` GND, front | 0.100 | 0.076 | 0.319 | **0.14** |
+| GND, back | 0.054 | 0.054 | 0.108 | **0.09** |
 
-**Every current that a pour carries still has its copper.** On `solar-charger` all eight necks pass
-on the moved board: the closest are PANEL, 3.02 mm where 2.49 is needed (3.70 before), and VBAT,
-4.71 where 3.42 is needed (5.06 before). On `usb-parallel` ground passes, at 3.50 mm. So on what can
-be judged here, today's pours pass, and control 2 is not shut out. If regions are to be shown to be
-needed, something other than these conditions has to show it.
+**The rule:** each power pour may differ by what today's pours made it differ on the moved board, and
+0.04 more, which is the most that the tracks through a pour changed any of these figures (0.032,
+rounded up). It rests on control 2 alone. The slide is over it on every pour but one, GND on the back
+of `solar-charger`. If B moves other parts than these, control 2 is to be run again first.
 
-**What this leaves undetermined.** The strands to the parts that moved are not laid: 7 connections
-are unmade on `solar-charger` and 9 on `usb-parallel`. So it is not known what laying them cuts out
-of the pours, whether they can all be made, what the vias would be, or conditions 1 and 5 on the
-finished board, and the track share is only a lower bound (0.165 and 0.126). On `usb-parallel` the
-5 V goes by track alone, so its necks are not known either.
+**Every current that a pour carries still has its copper.** All eight necks of `solar-charger` pass on
+the moved board, the closest being PANEL, 3.26 mm where 2.49 is needed (3.70 before). On
+`usb-parallel` ground passes, at 3.50 mm. So on what can be judged here today's pours pass, and
+control 2 is not shut out.
 
-**The placements do not keep all that the source says,** and with the parts allowed none can.
-`controls.py check` lists it, by pkidl's own checks:
+**What this leaves undetermined.** The strands to the parts that moved are not laid: 8 connections are
+unmade on `solar-charger` and 9 on `usb-parallel`. So it is not known what laying them cuts out of the
+pours, whether they can all be made, or conditions 1 and 5 on the finished board, and the track share
+is only a lower bound (0.190 and 0.126). On `usb-parallel` the 5 V goes by track alone, so its
+necks are not known either.
 
-- `solar-charger`: `board.py` asks for 1 mm between pads and 0.6 mm between bodies. By pkidl's
-  outlines the connectors, 2.5 mm in, come over `C114`, `C111`, `C116` and `D101`, and the lights over
-  `R108` and `R109`. `D101` is already at 0.6 mm from `Q101`, which is in a row with `Q103`. So at
-  least eight others have to move, not four. The four used here clear in KiCad only because the
-  connectors have no courtyard: `C116` is 0.4 mm from `J104`, `D101` 0.445 mm from `J103` and
-  0.1 mm from `Q101`, and `C111` and `C114` are over the connectors' outlines.
-- `usb-parallel`: `U1` is to be at least 8 mm from `P1`, and is 4.2 mm from it once `P1` has moved.
-  `U1` is not among the parts that may move. All else that the source says holds with these four, so
-  `C4` can stay.
+## What a pour's record needs
 
-## The limit on pours that I propose
+The start boards cannot test this, since their pours are today's. Two boards laid out from nothing with
+no pkidl can: the `free` attempts at `motor-driver` (seven pours and two whole ones; 0.31 mm needed) and
+`usb-parallel` (four and two; 0.05 mm). Their outlines are drawn by hand, 5 to 23 corners, and are not hulls of
+pads. Two `free` revisions are weaker evidence: on `motor-driver-revised` the power pours were redrawn
+by hand, and on `solar-charger-revised` only VIN was, the rest being today's.
 
-**Each power pour may differ by what today's pours made it differ on the moved board, and 0.03
-more, which is the most that the tracks through a pour changed any of these figures (0.028).**
+The record is each pour's **net, layer, pads and vias**, and which net has the rest of a layer. From
+that, with parts and tracks as they are, today's rule and KiCad's fill give:
 
-It rests on control 2 alone, so no later part can move it. The slide is over it on every pour but
-one, GND on the back of `solar-charger`. It is right only for these placements: if B is allowed
-other parts, control 2 has to be run again with them before B is.
+| Board | Necks | Neck, new over old | Share of area that differs | Errors, unconnected |
+|---|---|---|---|---|
+| `motor-driver` | 5 of 5 | 0.82 to 1.14 | 0.13 to 0.33 | 2 pads with too few spokes, 0 |
+| `usb-parallel` | 3 of 3 | 0.64 to 1.00 | 0.13 to 0.48 | 0, 0 |
+| `motor-driver-revised` | 5 of 5 | 0.82 to 1.62 | 0.12 to 0.22 | 1 pad with too few spokes, 0 |
+| `solar-charger-revised` | 8 of 8 | 0.52 to 1.02 | 0.00 to 0.06 | 0, 0 |
+
+With the power pours taken out, all four of `motor-driver`'s that are not ground, and both of
+`usb-parallel`'s, have no neck at all, so it is the pours that carry them. The share leaves out
+ground, and the pours that carry no stated current.
+
+- **Nothing had to be added for a neck to pass**: not which net gives way, and not a gap.
+- **To clear the errors**, `U1.8` and `U1.16` on `motor-driver` and `P2.2` on the revision join ground
+  without a relief. KiCad names them, so that is found and not recorded.
+- **The vias are needed.** Without them `usb-parallel` has no VBUS: its pour on the back joins no pad,
+  and the one on the front no longer reaches the vias. On the other two boards with vias in a pour,
+  leaving them out changed no neck's verdict.
+
+**So the smallest record that is enough here is net, layer, pads and vias, with a drawing rule.** The
+gaps a pour goes through are not needed on any of the four. How wide the spokes are should be recorded
+too: the tightest neck, `J104` to the lower transistors, is 3.50 mm where 3.42 is needed with the
+rule's own 0.5 mm, and 5.33 with the 1.2 mm that the source asks for (`-spokes`).
+
+This is no proof for every board. The necks have much to spare on the two made from nothing, and the
+signals had been laid round the old pours, so no strand cuts a new one in two. Where one does cross, a
+gap might matter, and nothing here tests it.

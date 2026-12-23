@@ -40,15 +40,15 @@ CLEARANCE, EDGE = 0.2, 0.5  # millimetres: the rules of both boards
 # layout: how far each part goes across and down, and turns, in degrees as KiCad counts them.
 MOVES: dict[str, dict] = {
     "solar-charger": {
-        "by": 2.5, "upto": 86.0, "stay": {"J101"}, "from_x": 155.4,
-        "moves": {"J103": (2.5, 0, 0), "J104": (2.5, 0, 0), "D103": (2.5, 0, 0),
-                  "D104": (2.5, 0, 0), "R108": (2.5, 0, 0), "R109": (2.5, 0, 0),
-                  "C116": (1.0, 0, 0), "D101": (0.5, 0, 0)},
+        "by": 1.4, "slides": (1.4, 2.5, 4.0), "upto": 86.0, "stay": {"J101"}, "from_x": 155.4,
+        "moves": {"J103": (1.4, 0, 0), "J104": (1.4, 0, 0), "D103": (1.4, 0, 0),
+                  "D104": (1.4, 0, 0), "C111": (0.5, 0, 0), "C116": (0.5, 0, 0),
+                  "C114": (0, 4.25, 0), "R108": (1, 0.25, 90), "R109": (1, 0, 90)},
     },
     "usb-parallel": {
-        "by": 4.0, "upto": 152.0, "stay": {"J1", "MH1", "MH2"}, "from_x": 185.5,
-        "moves": {"P1": (4, 0, 0), "FB1": (4, 0, 0), "C1": (9.65, -14.466, -90),
-                  "C2": (3.1, -3.5, 0), "C5": (8.55, 5.45, -90)},
+        "by": 4.0, "slides": (4.0,), "upto": 152.0, "stay": {"J1", "MH1", "MH2"}, "from_x": 185.5,
+        "moves": {"P1": (4, 0, 0), "C1": (4, -9.75, 0), "C2": (5.5, -4.75, 90),
+                  "C5": (8.75, 5.5, 270), "FB1": (5.5, -3, 90)},
     },
 }  # fmt: skip
 
@@ -152,9 +152,10 @@ def _edge_in(board: Node, upto: float, by: float) -> None:
 # Control 2
 
 
-def laid_out(name: str, moved: bool) -> Board:
-    """The board of the source, its parts where the start board has them, or *moved*."""
-    m = MOVES[name]
+def laid_out(name: str, *, by: float = 0.0, moves: dict | None = None) -> Board:
+    """The board of the source, its parts where the start board has them, or with the left
+    edge in *by* so many millimetres and the parts of *moves* moved."""
+    moved, m = bool(moves), MOVES[name]
     there = OUT / name / ("inputs-moved" if moved else "inputs")
     shutil.rmtree(there, ignore_errors=True)
     shutil.copytree(start(name) / "inputs", there)
@@ -163,10 +164,10 @@ def laid_out(name: str, moved: bool) -> Board:
         for item in mech["outline"]:
             for end, at in item.items():
                 if end != "type" and at[0] <= m["upto"]:
-                    at[0] = round(at[0] + m["by"], 6)
+                    at[0] = round(at[0] + by, 6)
         (there / "mechanical.json").write_text(json.dumps(mech))
         was = json.loads((there / "layout.json").read_text())
-        for ref, (dx, dy, turn) in m["moves"].items():
+        for ref, (dx, dy, turn) in (moves or {}).items():
             seat = was["parts"][ref]
             seat["at"] = [seat["at"][0] + round(dx * 1e6), seat["at"][1] + round(dy * 1e6)]
             seat["rot"] = (seat["rot"] + turn) % 360
@@ -254,20 +255,24 @@ def without_signals(copper: list[Node], ground: str = "GND") -> list[Node]:
     return [item for item in copper if _net(item) == ground]
 
 
-def holds(board: Board) -> tuple[list[str], list[str]]:
-    """What the source says of where a part goes that does not hold where the layout has the
-    parts, and what is not as clear as its rules ask, both by ``pkidl.keep``'s own checks."""
+def keeper(board: Board) -> _Keeper:
+    """pkidl's own checks of a placement, with every part where the board's layout has it."""
     assert board.layout is not None
     was = layout.read(board.layout)
-    keeper = _Keeper(was, board.circuit, board.library, board.extent,
-                     canonical(board.statements()), board.edge(), tuple(board.fixed), board.held,
-                     follow=False)  # fmt: skip
-    keeper.poses = {ref: seat.pose for ref, seat in was.parts.items()}
-    said = [f"{ref}: {p}" for ref in keeper.poses
-            if ref not in keeper.held and (p := keeper._breaks(ref)) is not None]  # fmt: skip
-    keeper.problems = {}
-    keeper._check()
-    return said, [str(p) for p in keeper.problems]
+    k = _Keeper(was, board.circuit, board.library, board.extent, canonical(board.statements()),
+                board.edge(), tuple(board.fixed), board.held, follow=False)  # fmt: skip
+    k.poses = {ref: seat.pose for ref, seat in was.parts.items()}
+    return k
+
+
+def holds(board: Board) -> tuple[list[str], list[str]]:
+    """What the source says of where a part goes that does not hold where the layout has the
+    parts, and what is not as clear as its rules ask."""
+    k = keeper(board)
+    said = [f"{r}: {p}" for r in k.poses if r not in k.held and (p := k._breaks(r)) is not None]
+    k.problems = {}
+    k._check()
+    return said, [str(p) for p in k.problems]
 
 
 # Copies with one thing broken
@@ -315,27 +320,32 @@ def main(do: str) -> None:
     for name, m in MOVES.items():
         old = read(start(name) / "before.kicad_pcb")
         if do == "slide":
-            write(slide(old, m["by"], m["stay"], m["from_x"]), name, "slid")
-            if m["by"] != 4.0:  # as it was first tried, on both boards
-                write(slide(old, 4.0, m["stay"], m["from_x"]), name, "slid-4mm")
+            for by in m["slides"]:
+                write(slide(old, by, m["stay"], m["from_x"]), name, f"slid-{by:g}mm")
             write(old, name, "refilled")
         elif do == "pours":
             was = [*find_all(old, "segment"), *find_all(old, "via")]
-            now, _ = poured(laid_out(name, False), was)
+            now, _ = poured(laid_out(name), was)
             print("zones as the start board has them:", bench._zones(now) == bench._zones(old))
             write(now, name, "poured")
-            fits = that_fits(old, laid_out(name, True))
+            fits = that_fits(old, laid_out(name, by=m["by"], moves=m["moves"]))
             kinds = Counter(str(i[0]) for i in was), Counter(str(i[0]) for i in fits)
             print("tracks and vias of", dict(kinds[0]), "that fit:", dict(kinds[1]))
-            now, said = poured(laid_out(name, True), fits)
+            now, said = poured(laid_out(name, by=m["by"], moves=m["moves"]), fits)
             print(*said, sep="\n")
             write(now, name, "poured-moved")
             # The pours by themselves, with no signal's track through them on either board.
-            write(poured(laid_out(name, False), without_signals(was))[0], name, "bare")
-            write(poured(laid_out(name, True), without_signals(fits))[0], name, "bare-moved")
+            write(poured(laid_out(name), without_signals(was))[0], name, "bare")
+            write(
+                poured(laid_out(name, by=m["by"], moves=m["moves"]), without_signals(fits))[0],
+                name,
+                "bare-moved",
+            )
         elif do == "check":
             for moved in (False, True):
-                said, near = holds(laid_out(name, moved))
+                said, near = holds(
+                    laid_out(name, by=m["by"], moves=m["moves"]) if moved else laid_out(name)
+                )
                 print(f"\n{name}, {'moved' if moved else 'as it was'}")
                 print(*(f"  not held: {s}" for s in said), *(f"  too near: {s}" for s in near),
                       sep="\n")  # fmt: skip

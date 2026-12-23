@@ -16,6 +16,7 @@ import math
 import sys
 import tomllib
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +27,8 @@ from shapely.ops import unary_union
 from pkidl import Board
 from pkidl.fill import _layers, _net, _pad_shape
 from pkidl.measure import _pours, filled
+from pkidl.neck import Necks
+from pkidl.paths import needed
 from pkidl.sexpr import Node, find, find_all, parse
 
 HERE = Path(__file__).resolve().parent
@@ -35,6 +38,7 @@ bench = importlib.import_module("bench")  # it is a script's directory, not a pa
 
 LIMITS: dict[str, dict] = tomllib.loads((HERE / "limits.toml").read_text())
 FACES = ("F.Cu", "B.Cu")
+PROCESSES = 6  # at the most, for the necks
 EDGE = 0.01  # millimetres: KiCad draws a clearance's round corners this near, at the worst
 
 
@@ -130,6 +134,27 @@ def power_nets(task: str) -> set[str]:
             for s in way.stretches(given.circuit)[0]}  # fmt: skip
 
 
+def _neck(task: str, items: list[Node], n: int) -> tuple[str, float, float]:
+    """The *n*th stretch of the stated currents of *task*: its neck, and what it needs."""
+    given = Board.from_inputs(bench.source(task))
+    way, stretch = [(way, s) for way in bench._ways(task, given)
+                    for s in way.stretches(given.circuit)[0]][n]  # fmt: skip
+    neck = Necks(items).between(
+        stretch.net.name, *([str(pin) for pin in end] for end in stretch.ends)
+    )
+    needs = needed(way.current, bench.RISE, bench.OUNCE).mm
+    return str(stretch), 0.0 if neck is None else neck.width.mm, needs
+
+
+def necks(task: str, board: Node) -> list[tuple[str, float, float]]:
+    """As ``bench.power`` has them, each stretch in a process of its own."""
+    given = Board.from_inputs(bench.source(task))
+    count = sum(len(way.stretches(given.circuit)[0]) for way in bench._ways(task, given))
+    items = [node for node in board if isinstance(node, list)]
+    with ProcessPoolExecutor(min(count, PROCESSES)) as pool:
+        return list(pool.map(_neck, [task] * count, [items] * count, range(count)))
+
+
 def kicad(report: dict, own: dict) -> list[Row]:
     """Condition 1, by KiCad's *report* and its report on the footprints by themselves."""
     rows = []
@@ -142,17 +167,15 @@ def kicad(report: dict, own: dict) -> list[Row]:
     return rows
 
 
-def conditions(old: Node, new: Node, report: dict, own: dict, limits: dict, necks: bool = True
+def conditions(old: Node, new: Node, report: dict, own: dict, limits: dict, measure: bool = True
                ) -> list[Row]:  # fmt: skip
     """Every figure of the *new* board against the *old* one's, and against *limits*.
     *report* is KiCad's of the new board, *own* KiCad's of the footprints by themselves."""
     rows = kicad(report, own)
     task = limits["currents"]
-    if necks:
-        for r in bench.power(task, new):
-            neck, needs = r["neck_mm"] or 0.0, r["needs_mm"]
-            fine = needs is not None and neck >= needs
-            rows.append(Row(2, f"neck of {r['stretch']}, mm", neck, needs, fine))
+    if measure:
+        for stretch, neck, needs in necks(task, new):
+            rows.append(Row(2, f"neck of {stretch}, mm", neck, needs, neck >= needs))
     else:
         rows.append(Row(2, "necks", "not measured"))
 
@@ -228,7 +251,7 @@ def main(argv: list[str]) -> int:
     a = parser.parse_args(argv)
     own = json.loads((a.own or a.old.with_name("own-drc.json")).read_text())
     rows = conditions(read(a.old), read(a.new), report_on(a.new), own, LIMITS[a.board],
-                      necks=not a.no_necks)  # fmt: skip
+                      measure=not a.no_necks)  # fmt: skip
     print(table(rows))
     return 1 if any(r.ok is False for r in rows) else 0
 

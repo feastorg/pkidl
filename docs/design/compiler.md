@@ -1,8 +1,8 @@
 # pkidl as a compiler
 
 Written 2026-12-22, and written again the same day after five surveys and two rounds of review.
-**Status: agreed on 2026-12-22.** Nothing of it is built. Where it disagrees with the charter or the
-roadmap, this is the newer thinking, and they are changed once it is agreed.
+**Status: agreed on 2026-12-22.** Nothing of it is built. Where it disagrees with the charter or
+the roadmap, this is the newer thinking, and they are changed once it is agreed.
 
 It goes with [`source-language.md`](source-language.md), what a board is written in, and
 [`topology-experiment.md`](topology-experiment.md), the first thing to be tried.
@@ -73,7 +73,7 @@ there before. One source can so go to two manufacturers.
 |---|---|---|---|
 | 1 | **Design** | Parts, pins, nets. Currents, voltages, return nets, pairs, loops, which capacitor serves which pin, which nets want much copper and which want little, and the reason for each. What is fixed from outside | Where anything goes. Any manufacturer's number |
 | 2 | **Floorplan** | A tree of blocks and rows. Under it two graphs, left-right and up-down, whose edges are relations: "R4 is above R5". Each part's face and turn | Coordinates, but for what is fixed from outside |
-| 3 | **Topology** | On each layer, what is next to what, and which strands go through each gap, in order. Where a strand changes layer. Which net owns each region, and what it borders. Which copper each signal returns by | Coordinates |
+| 3 | **Topology** | On each layer, what is next to what, and which strands go through each gap, in order. Where a strand changes layer. What each pour joins, and how. Which copper each signal returns by | Coordinates |
 | 4 | **Geometry** | Every position, track, via and pour | |
 | 5 | **KiCad files** | Level 4, in KiCad's form | |
 
@@ -96,8 +96,8 @@ and have nothing for gaps in a plane (H).
 ## Level 3
 
 A layer is cut into triangles whose corners are the pads, holes and corners of the outline. For
-each side of a triangle there is **an ordered list of what goes over it: strands of track, and
-regions of pour** (T: Yu and Dai, 1997, for the strands). It holds no coordinates.
+each side of a triangle there is **an ordered list of the strands of track that go over it** (T:
+Yu and Dai, 1997). Pours are held beside that, more simply. It holds no coordinates.
 
 It has two forms.
 
@@ -129,24 +129,28 @@ What it says of each thing:
 ### Pours
 
 On `solar-charger` the front is 98 % pour by area, of six nets [measured]. There, pours are the
-layout. Nothing I found says what a pour's topology is (T). This is a proposal **[mine]**, and the
-part of the design most likely to be wrong:
+layout. Nothing I found says what a pour's topology is (T). What follows is **[mine]**, from part
+0 of the experiment.
 
-- **A region is on the sides of triangles, as a strand is.** Each side's list says which regions
-  go through that gap, in what order, and the least width of each. Which pads a region holds is
-  not enough. Three of the five power pours of `solar-charger` came out parted or too thin when
-  they were made again from that alone, by one likely rule [measured].
-- **A region is one piece, and belongs to a net.** It names its pads, and whether each is joined
-  solid or by spokes. One net, ground as a rule, owns what nobody else does.
-- **A via that carries current is topology**, and names the regions it joins. One that only
-  stitches is put in by rule.
-- **Its outline is level 4.** The old outline is kept where it still holds. Otherwise a stated
-  rule makes one from the gaps, and gives what is over to the net that wants it, as level 1 says.
-- **Current is a demand here, and is tested in level 4.** Before there are positions, a gap's room
-  is an estimate. After, two tests: the narrowest cut, with all the currents that run at the same
-  time added up; then a calculation of how the current really divides. The first is needed and is
-  not enough. On `solar-charger` the cut for 6 A of ground passes, and by a simple model one via
-  in it carries 2.4 A, over its share [measured].
+**A pour is held by its net, its layer, the pads and vias it joins, and how it joins them**:
+solid, or by spokes of a stated width. One net on each layer, ground as a rule, has what nobody
+else does. Its outline is level 4, and a rule draws it.
+
+- **That was enough on four boards out of four** [measured]. Two had been laid out from nothing
+  without pkidl, with outlines of their own. From that record alone every current still had its
+  copper, and nothing came unconnected (`experiments/topology/README.md`).
+- **The gaps a pour goes through are not held.** An earlier draft held them, since a cruder rule,
+  nearest pad wins, had parted some pours. Today's rule does not. If a board turns up that needs
+  it, a gap can be named that has to stay open, and only that gap.
+- **A track that cuts across a pour has not been tested.** It is the likeliest thing to break
+  this. What it does is found in level 4, by the current that no longer fits, and the remedy is to
+  send the track another way.
+- **A via that carries current is topology.** One that only stitches is put in by rule.
+- **Current is a demand here, and is tested in level 4.** Before there are positions, room is an
+  estimate. After, two tests: the narrowest cut, with all the currents that run at the same time
+  added up; then a calculation of how the current really divides. The first is needed and is not
+  enough. On `solar-charger` the cut for 6 A of ground passes, and by a simple model one via in it
+  carries 2.4 A, over its share [measured].
 
 ## From topology to copper
 
@@ -283,12 +287,12 @@ and written again. Sizes are guesses, in lines. The surveys have the sources.
 | Reading a board into its topology | **Ours** | 500 |
 | Drawing the copper | Gao and others; SURF for 45 degrees | 800 |
 | Keeping old copper, and comparing remedies | Chip change orders. **The way it is done is ours** | 1,200 |
-| Pours as regions, their outlines, return paths | **Ours**, on the cuts in `neck.py` | 1,200 |
+| Pours, their outlines, return paths | **Ours**. `around.py` draws the outlines today | 600 |
 | How current divides | Laplace's equation | 400 |
 | Supply currents added up from the parts | Berkeley's EDG | 400 |
 | What is kept of a hand's edit | Diode's `pcb` | 400 |
 
-That is about 7,000 lines, and with tests, at today's 1.4 lines for each, nearer 17,000. Keeping
+That is about 6,500 lines, and with tests, at today's 1.4 lines for each, nearer 16,000. Keeping
 old copper and pours are the least certain of these figures.
 
 KiCad stays the format, and the judge of its own rules. Freerouting stays as the bar to be
@@ -337,8 +341,8 @@ What would sink it even if it works, and the first sign of each:
 
 ## What is not known
 
-- **Whether regions on the sides of triangles are enough to hold a pour.** This is the likeliest
-  thing to fail.
+- **Whether a pour holds when tracks have to cross it.** Its pads, vias and a drawing rule are
+  enough where they do not.
 - **Whether the least disturbing remedy can be found** without trying very many.
 - **Whether kept copper stays tidy** after many small changes. One change will not show it.
 - **Who gets the slack.** "Stay where you are" comes first. What comes second is not settled.
