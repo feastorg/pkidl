@@ -292,8 +292,9 @@ and written again. Sizes are guesses, in lines. The surveys have the sources.
 | Supply currents added up from the parts | Berkeley's EDG | 400 |
 | What is kept of a hand's edit | Diode's `pcb` | 400 |
 
-That is about 6,500 lines, and with tests, at today's 1.4 lines for each, nearer 16,000. Keeping
-old copper and pours are the least certain of these figures.
+That is about 6,500 lines. **It is too low.** The two rows about reading a topology were put at
+1,000 lines, and took 2,100 (2026-12-23). At that rate the whole is nearer 13,000, and with tests,
+at today's 1.4 lines for each, 30,000. Keeping old copper is the least certain of these figures.
 
 KiCad stays the format, and the judge of its own rules. Freerouting stays as the bar to be
 measured against.

@@ -192,3 +192,32 @@ rule's own 0.5 mm, and 5.33 with the 1.2 mm that the source asks for (`-spokes`)
 This is no proof for every board. The necks have much to spare on the two made from nothing, and the
 signals had been laid round the old pours, so no strand cuts a new one in two. Where one does cross, a
 gap might matter, and nothing here tests it.
+
+# Part A: reading a topology
+
+```sh
+uv run python experiments/topology/topology.py read BOARD -o FILE   # also: check, show, room, same
+uv run python experiments/topology/cases.py make                    # 160 boards, one thing changed in each
+uv run python experiments/topology/cases.py run
+```
+
+`cases.py` was written from the documents alone, without sight of the reader, and the reader without
+sight of it. The answer for each case is worked out by other means than the reader's.
+
+**First run, 2026-12-23, on the reader as first written.** Each pair of boards is compared both ways.
+
+| Asked | Right | Misses | False alarms |
+|---|---|---|---|
+| The same? | 153 | 7 | 0 |
+| The same, old and new exchanged? | 147 | 13 | 0 |
+| Room in every gap? | 150 | 0 | 0 |
+| Does the file read back? | 129 | 0 | 24 |
+
+- **Five misses** are a ground pour cut in two on one layer, and joined through the other.
+- **Two** are a track that goes round the other side of another signal's via.
+- **Six more, with the boards exchanged**: five where the first board has two nets that cross, and one where a cut
+  pour is seen one way and not the other.
+- **The 24 are not faults.** Those boards have a net left in two parts, and `check` says so. What was asked
+  of it was contradictory.
+
+What counts as a difference has since been settled in the experiment's document.

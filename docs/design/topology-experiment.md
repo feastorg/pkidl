@@ -75,6 +75,26 @@ differs.
 
 No code that draws is written before A and B have passed.
 
+### What "the same topology" means
+
+Settled on 2026-12-23, when the first tests of A showed where it had been left open.
+
+| | Is it a difference? |
+|---|---|
+| A track passes a pad, a hole or **another net's signal via** on its other side | Yes |
+| It passes a via that only stitches on its other side | No |
+| A track on the back passes differently under a part that is on the front alone | No. Nothing of that part is on its layer |
+| A signal via slides along its track | Only if a track, on either layer, then passes something differently |
+| A branch point slides along its net | No, unless the pins of the net are then joined in another order |
+| A track winds round the pad it ends on | No |
+| **A pour's pads fall into other pieces on one layer**, joined through the other layer or not | Yes. A cut in the ground under a track is less than 1 mm of bare track, so nothing else would find it. Pieces that hold no pad do not count |
+| A ground track inside its own pour | No. It is part of the pour |
+| A via is lost that carries, which is one whose loss parts two pads | Yes |
+| Two nets cross on one layer, in either board | It is no topology. The answer is "different", and the crossing is named |
+
+A board with a net left in two parts can be read, and its file says so. `check` refuses it as
+unfinished, which is right.
+
 ## The conditions
 
 1. KiCad finds no error that the footprints do not have by themselves, and nothing unconnected.
