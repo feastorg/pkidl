@@ -108,7 +108,7 @@ def _names(copper: Copper, found: dict[str, Net]) -> dict[Joint, str]:
 
         for j in sorted(near, key=str):
             if j[0] == "pad" or (j[0] == "via" and j not in told) or (
-                j[0] == "pour" and j not in net.kept):  # fmt: skip
+                j[0] == "pour" and j not in net.kept and not copper.pieces[j[1]].pads):  # fmt: skip
                 continue
             kind = "pour" if j[0] == "pour" else "via" if j[0] == "via" else (
                 "branch" if sum(j in pair for pair in net.strands) > 1 else "end")  # fmt: skip
@@ -127,7 +127,7 @@ def topology(copper: Copper) -> Topology:
     for layer, (plane, number) in planes(copper, frame(corners)).items():
         out.layers.append(_layer(copper, layer, plane, number, names))
     for k, piece in enumerate(copper.pieces):
-        if ("pour", k) in found[piece.net].kept:
+        if ("pour", k) in found[piece.net].kept or piece.pads:
             points = {j for j, on, _ in found[piece.net].runs
                       if on == ("pour", k) and j[1] not in piece.pads}  # fmt: skip
             out.pours.append((names["pour", k], piece.net, piece.layer,

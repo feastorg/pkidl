@@ -1,7 +1,7 @@
 # pkidl as a compiler
 
 Written 2026-12-22, and written again the same day after five surveys and two rounds of review.
-**Status: agreed on 2026-12-22.** Nothing of it is built. Where it disagrees with the charter or
+**Status: agreed on 2026-12-22.** Only its experiment is built. Where it disagrees with the charter or
 the roadmap, this is the newer thinking, and they are changed once it is agreed.
 
 It goes with [`source-language.md`](source-language.md), what a board is written in, and
@@ -111,6 +111,11 @@ It has two forms.
 
 What it says of each thing:
 
+- **Signal vias are corners too**, once there are any, and branch points are things in a triangle.
+  Without that a file does not say on which side of a via another strand ends, and the copper came
+  out otherwise [measured].
+- **A strand's width is held for each stretch of it.** One width for the whole is not enough: a
+  track of 0.7 mm that narrows to 0.4 at a fine pin could not be made again [measured].
 - **Corners have names.** Pads of one number that touch are one corner, and others get a suffix
   from the footprint: 44 of the 151 pads on `solar-charger` share a name [measured]. Vias and
   branch points are named by their net and what they do.
@@ -290,17 +295,17 @@ and written again. Sizes are guesses, in lines. The surveys have the sources.
 | Triangulation, crossing lists, room test | Yu and Dai 1997 | 500 |
 | Moving parts with the topology kept | Maley 1986 | 250 |
 | Reading a board into its topology | **Ours** | 500 |
-| Drawing the copper | Gao and others; SURF for 45 degrees | 800 |
+| Drawing the copper | Growing (Duncan and others), then shortest paths; tangent lines for 45 degrees | 800 |
 | Keeping old copper, and comparing remedies | Chip change orders. **The way it is done is ours** | 1,200 |
 | Pours, their outlines, return paths | **Ours**. `around.py` draws the outlines today | 600 |
 | How current divides | Laplace's equation | 400 |
 | Supply currents added up from the parts | Berkeley's EDG | 400 |
 | What is kept of a hand's edit | Diode's `pcb` | 400 |
 
-That is about 6,500 lines. **It is much too low.** Reading a topology and moving parts were put at
-1,750 lines, and took 5,000 (2026-12-23). At that rate the whole is nearer 19,000, and with tests,
-at today's 1.4 lines for each, 45,000. Some of it is the experiment's own and would be written
-tighter a second time. Keeping old copper is still the least certain.
+That is about 6,500 lines. **It is much too low.** Reading a topology, moving parts and drawing
+the copper were put at 2,550 lines, and took 7,500 (2026-12-23). At that rate the whole is nearer
+19,000, and with tests, at today's 1.4 lines for each, 45,000. Some of it is the experiment's own
+and would be written tighter a second time. Keeping old copper is still the least certain.
 
 KiCad stays the format, and the judge of its own rules. Freerouting stays as the bar to be
 measured against.

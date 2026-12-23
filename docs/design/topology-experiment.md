@@ -1,7 +1,7 @@
 # The experiment: holding a board by its topology
 
 Written 2026-12-22. It is step 2 of [`compiler.md`](compiler.md). **Status: agreed on 2026-12-22.
-Parts 0, A and B are done, 2026-12-23. Part C is next.**
+Parts 0, A, B and C are done, 2026-12-23. Part D is next.**
 
 ## The question
 
@@ -75,6 +75,14 @@ differs.
   the same.
 
 No code that draws is written before A and B have passed.
+
+**What C has shown, and what not.** All the copper of both boards was made again, in under half a
+minute each, from the parts and the topology file alone. That file has more in it than A's did:
+signal vias are corners of the triangles. It has no coordinate, but it is close to a drawing. So
+this shows that a finished board can be held as a topology, and not that a person or an AI can
+write one that works: E is the first test of that. Of four other boards one came out with 150
+errors, `usb-serial-card`, where strands jammed though there was room
+(`experiments/topology/README.md`).
 
 ### What "the same topology" means
 

@@ -323,3 +323,112 @@ parts may move, I stopped it after 100 s with none: `U2` is 0.85 mm from the edg
   connector to mend it.
 - **The limits on pours** rest on control 2 with `R113` and `C4` where they were. Control 2 is to be run again.
 - A move with no answer can take minutes to be given up.
+
+# Part C: making the copper
+
+```sh
+uv run python experiments/topology/make.py strip BOARD DIR     # DIR/bare.kicad_pcb, .kicad_pro, .topology
+uv run python experiments/topology/make.py make DIR/bare.kicad_pcb DIR/bare.topology -o NEW.kicad_pcb
+```
+
+`strip` writes what the maker may have: the board with no track, via or pour, its rules, and its topology. `make`
+takes nothing else; I ran it in an empty folder with those three files, and twice, and got the same bytes. With `--any`
+the tracks are at any angle, and without it at multiples of 45 degrees. KiCad then fills and checks `NEW`, and
+`judge.py` and `topology.py same` judge it, as above. It exits with 1 if anything is wrong, and names the strand, what
+it is too near, and by how much. What can be drawn is drawn all the same.
+
+## How it works
+
+| File | |
+|---|---|
+| `given.py` | Finds a place for each via and loose end, where every triangle that it is of is the right way up, and lays each strand from side to side of the triangles |
+| `grow.py` | Thickens everything together, from nothing to its full width and clearance. Nothing moves by half of its distance to what is next to it, so nothing is passed |
+| `taut.py`, `pull.py` | Pulls each strand to its shortest path in what the others leave (a funnel through triangles), and each via and branch point to where its strands are shortest |
+| `hold.py` | Works out how the pours will fill, and holds them to the pieces that the topology has |
+| `eighths.py` | Draws each strand again at multiples of 45 degrees, in turn |
+| `make.py` | The pours, the stitching, the file |
+
+**It is not Gao's method, but the other one in the survey, growing, with the shortest paths after it.** Gao gives each
+strand its path alone, from a count of the strands that have to go between. That needs the ends fixed, and here vias
+and branch points have no place yet: where one can go depends on every strand near it.
+
+**45 degrees is one search in place of SURF's two steps.** A strand takes the cheapest path over the level, upright and
+diagonal lines that go by what stands beside it. A bend costs, and so does running along a track of the other layer.
+As in SURF the strands are first set apart by the measure for such tracks, and so as a rule it fits. They are drawn
+over and over, each freeing the next.
+
+## What the documents left open, and what I chose
+
+- **The file has each signal via, and each loose end in a pour, as a corner of the triangles**, by part B's
+  `with_vias`. A file that has a via only in a triangle does not say on which side of it another strand ends, and the
+  comparison asks. Without this, two vias by `U101` on `solar-charger` came out the other way round. There is still
+  no coordinate in it, but it says more of where a via was than part A's file does.
+- **The reader now writes every piece of pour that joins a pad**, also one that leads nowhere else. It left those out,
+  so the file did not say how `C106.2` was joined. All answers of `cases.py` on both sets are as they were.
+- **Which pads share a piece of a pour is kept by force.** Where the fill would part two that belong together, a
+  *passage* as wide as the pour's least width is kept free, and other pours give way to it. Where it would join two
+  that do not, a *bar* 0.1 mm wide, a rule area with no pour, is put across the narrowest place. `solar-charger` has
+  four. No designer would ask for them: the old pieces were apart by chance, and the table above calls that topology.
+- **Stitching is every 5 mm**, `Board.stitch`'s own figure, on every board. The two start boards had asked for 5 and
+  10, which is why `usb-parallel` has more vias.
+- **A via is as wide as the rules' default**, since the file does not say.
+
+## Results, 2026-12-23
+
+**Part C has passed on both boards, both ways.** KiCad 10.0.8.
+
+| | `solar-charger`, any angle | 45 | `usb-parallel`, any angle | 45 |
+|---|---|---|---|---|
+| 1. Errors, unconnected | 0, 0 | 0, 0 | 0, 0 | 0, 0 |
+| 2. Necks | 8 of 8 | 8 of 8 | 3 of 3 | 3 of 3 |
+| The closest, has and needs, mm | 4.90, 3.42 | 4.89, 3.42 | 0.20, 0.05 | 0.20, 0.05 |
+| 3. The same topology | yes | yes | yes | yes |
+| 4. Time | 21 s | 25 s | 13 s | 17 s |
+| 5. Most bare track added, mm | 0.46 | 0.65 | 0.00 | 0.00 |
+| Track, old and new, mm | 401, 370 | 401, 386 | 446, 402 | 446, 424 |
+| Vias, old and new | 147, 146 | 147, 146 | 43, 84 | 43, 90 |
+
+On `usb-parallel` one strand, `R7.2` to `U1.2`, has 1 mm that is at no multiple of 45 degrees. All of `solar-charger` is.
+
+**The first try, before pours were held and before the file was changed,** already passed KiCad on both boards. It
+failed condition 3 on both, for the pieces of ground, and 5 on `solar-charger`, by up to 1.9 mm.
+
+**Four boards that decide nothing:**
+
+| | `motor-driver-revised` | `usb-parallel`, no pkidl | `motor-driver`, no pkidl | `usb-serial-card` start |
+|---|---|---|---|---|
+| Errors beyond the footprints', any angle and 45 | 0, 2 | 3, 3 | 4, 5 | 152, 151 |
+| Unconnected | 0 | 0 | 0 | 0 |
+| The same topology | yes | no: 1 difference | yes | no: 2 crossings |
+| Necks | 5 of 5 | 3 of 3 | 5 of 5 | 2 of 2 |
+| Most bare track added, mm | 0.06, 0.50 | 1.15, 1.00 | 0.00 | 5.8, 6.1 |
+| Time, any angle and 45 | 65 s, 67 s | 32 s, 38 s | 65 s, 64 s | 245 s, 269 s |
+
+- **`motor-driver-revised`** at 45 degrees has two pads with too few spokes.
+- **`usb-parallel` without pkidl**: two pads with too few spokes, and two pours of one net that overlap, which join
+  `C1.2` to `P1.5~2`. The rule that draws outlines cannot tell two pads of one number apart.
+- **`motor-driver` without pkidl** has a strand that cannot be drawn, `L1.1` to `U1.4`. It was 0.7 mm wide, and 0.4 mm
+  at the pin. The file has one width for a strand, the largest, and between `U1.3` and `U1.5` that is 0.11 mm too
+  much. That is a gap in the file.
+- **`usb-serial-card` fails.** Between `U1` and the row of pins at the bottom edge several strands and vias were pressed
+  into each other and did not come free: `/TX`, `/RX`, `/S3`, `/S4`, `/~{BUSRQ}`, `/GP2` and the light `D3`'s. `/GP2` lies
+  over `U1.12` and `/~{BUSRQ}` over `U1.10`. The old board shows that there is room, so growing got stuck, by 0.14 mm at
+  the worst. With 45 degrees asked for, 60 % of its track is at another angle all the same.
+
+## What is weak
+
+- **The file is close to a drawing.** With the triangles of the parts and of the vias, few places are left for a via
+  to be in. This shows that the copper can be made again from the file, and not that it can from what an author would
+  write.
+- **None of the six boards is unseen.** I mended faults that the four others showed. None has a case of its own in the
+  code.
+- **The parts had not moved.** The triangles are of the board as it was, so each via had a place. Part D has to carry
+  them.
+- **Growing can jam**, as it did on `usb-serial-card`, and then it says what is short and not why. Nothing proves that
+  it ends well, and a jam is not told apart from a gap that is too full.
+- **Time grows fast**: about a minute for 780 mm of track, and four for 1,740.
+- **It counts on `hold.py` filling as KiCad does.** Where the two differ, the maker is content and KiCad is not. It does
+  not count a pad's spokes, either.
+- **Nothing keeps a power pour wide.** The necks passed with room to spare and were not asked for.
+- **2,376 lines, where 800 were put down** for drawing. Shortest paths and 45 degrees are 700 of them. The rest is
+  finding places, growing and holding the pours, which the estimate did not have.
