@@ -278,3 +278,31 @@ language and did not say which to use. What the attempts went round pkidl for:
 
 The boards are too small to tell the arms apart, and laying a board out once is not what
 a source file is best at. The revisions are for that, and have not been run.
+
+## The calibration, 2026-12-22
+
+The `free` arm alone, once on each revision, in the batch `calibration` at `33656ac`. It is no
+part of the twelve pairs. Beside it is what one agent each did with pkidl, by its guide, to
+prove that the revisions can be done. Those were not attempts of the benchmark: they ran
+outside its containers, were told to stop at the first board that passes, and one agent did
+three of them. All eight boards pass every gate with nothing `thin`.
+
+| Revision | | Parts in `moved` | Track disturbed | Vias disturbed | Minutes, about |
+|---|---|---|---|---|---|
+| `usb-parallel-revised` | `free` | 4 of 20 | 0.22 | 0.18 | 8 |
+| | pkidl, proof | 6 of 20 | 0.59 | 0.49 | 4 |
+| `motor-driver-revised` | `free` | 8 of 28 | 0.10 | 0.18 | 7 |
+| | pkidl, proof | 8 of 28 | 0.81 | 0.89 | 39 |
+| `usb-serial-card-revised` | `free` | 12 of 24 | 0.41 | 0.35 | 14 |
+| | pkidl, proof | 17 of 24 | 0.96 | 0.97 | 19 |
+| `solar-charger-revised` | `free` | 0 of 41 | 0.14 | 0.08 | 10 |
+| | pkidl, proof | 0 of 41 | 0.72 | 0.56 | 16 |
+
+By the second step of the rule each of the four would go to `free`. An agent that has only
+the KiCad files leaves more of a finished board alone than one that works through pkidl as it
+is at `d9e7eef`. The claim that a board is easier to change with pkidl than without is not
+borne out. Four boards, once each, are not the comparison above, but nothing in them points the
+other way, and the library's side of it is known (#161): it routes nearly all of a board
+again where it cannot route round what it kept.
+
+By the rule for the calibration `solar-charger-revised` is too easy: nothing moved, and 0.14.
