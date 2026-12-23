@@ -1,7 +1,7 @@
 # The experiment: holding a board by its topology
 
 Written 2026-12-22. It is step 2 of [`compiler.md`](compiler.md). **Status: agreed on 2026-12-22.
-Parts 0 and A to D are done, 2026-12-23. Part E is next.**
+It has passed, all parts, on 2026-12-23.**
 
 ## The question
 
@@ -115,10 +115,55 @@ and a move of nothing gives the board back byte for byte. Two things are to be k
 
 `usb-serial-card`, which decides nothing, fails again.
 
-**How E is judged**, set down before anybody wrote anything. Three writers, each by themselves, have the guide
-(`experiments/topology/writing.md`), the old board, its picture and its tracks in words. None has seen the
-program's code. E has passed if at least two of the three end with a board that meets the conditions. Every try
-is counted, and the time to the first board and to the last.
+**How E is judged**, set down before anybody wrote anything. Three writers, each by themselves,
+have the guide (`experiments/topology/writing.md`), the old board, its picture and its tracks in
+words. None has seen the program's code. E has passed if at least two of the three end with a
+board that meets the conditions. Every try is counted, and the time to the first board and to the
+last.
+
+**E has passed, by two of three.**
+
+| Writer | Versions, boards | To the first board, to the last | Track, parts moved | Copper made in | Conditions |
+|---|---|---|---|---|---|
+| A | 8, 5 | 4 min, 17 min | 0.116, 1 | 32 s | All |
+| B | 3, 2 | 4 min, 13 min | 0.084, 1 | 5 s | **Not 3**: the plan had the front ground part in two, and it stayed whole |
+| C | 7, 3 | 3 min, about 20 min | 0.124, 1 | 18 s | All |
+
+The same words gave the same board again, all three times. What was written is in
+`experiments/topology/written/`.
+
+What the writers ran into, two or all of them:
+
+- **What is left out may be laid badly.** `+5V` went round the whole board, or round `FB1`, until
+  it was said. The first boards passed the conditions and were ugly: the conditions do not see a
+  detour.
+- **`check` lets through what `put` then refuses**, minutes later.
+- **`WRONG` names the clearance, and not the cause.**
+- **It says things that are not so**: `C6.1 facing right` where it faces down, and 0.3 mm where a
+  stretch is 0.2.
+- **There are no words for lettering**, and it lands on pads.
+
+## What the whole of it has shown
+
+- A finished board of two layers can be held as a topology, pours included, in a file with no
+  coordinates.
+- Its copper can be made again from that, and changed with a sixth of the track disturbed.
+- A change can be written in words by somebody who has not seen the program, in under half an
+  hour.
+
+What it has not:
+
+- **That this beats an agent with only KiCad files.** The changes here were smaller than the
+  benchmark's. Step 5 of `compiler.md` asks that.
+- **Crowded boards.** `usb-serial-card` failed C and D, and a crowded addition of my own failed in
+  E.
+- **A board from nothing.** Every topology here was read from a finished board, and a few lines
+  added to it.
+- Mixed widths in one net, parts on the back, more than two layers, or many changes one after
+  another.
+- **That the copper is the same every time.** `make.py` once gave a slightly different
+  `usb-parallel`. Part D's repair also stops trying by the clock, so a slower machine could give
+  another board. Both go against the promise in `compiler.md`, and are to be mended first.
 
 ## The conditions
 

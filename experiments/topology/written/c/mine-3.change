@@ -1,0 +1,25 @@
+part U2, USBLC6-2SC6, Housings_SOT-23_SOT-143_TSOT-6:SOT-23-6: 1 USB_D-, 2 GND, 3 USB_D+, 4 USB_D+, 5 Net-(C2-Pad1), 6 USB_D-
+part C6, 100nF, Capacitors_SMD:C_0805_HandSoldering: 1 Net-(C2-Pad1), 2 GND
+
+# U2 stands in the lines: the plug's side is 1, 2, 3 and the chip's side is 6, 5, 4
+take out USB_D-: P1.2 to U1.16
+take out USB_D+: P1.3 to U1.15
+place U2: must between P1 and U1, near P1.2 within 5 mm, U2.2 facing left
+place C6: near U2.5 within 3 mm, above U2, C6.1 facing U2.5
+
+USB_D-: P1.2 to U2.1, front
+USB_D-: U2.1 to U2.6, front
+USB_D-: U2.6 to U1.16, front
+USB_D+: P1.3 to U2.3, front
+USB_D+: U2.3 to U2.4, front
+USB_D+: U2.4 to U1.15, front
+
+# the supply dives under D- to the pin between the lines
+Net-(C2-Pad1): C6.1 to FB1.1, front
+Net-(C2-Pad1): C2.1 to FB1.1, front, past between FB1.2 and C6.2
+
+# +5V goes over C2, so that C2 has a straight way down to the plug's 5 V
+take out +5V: +5V:branch:FB1.2+R2.1+U1.20 to FB1.2
++5V: FB1.2 to R2.1, front, past above C2
+Net-(C2-Pad1): U2.5 to C6.1, front, via right of U2.5, back, via, front
+GND: U2.2 to the pour, front, via left of U2.2
