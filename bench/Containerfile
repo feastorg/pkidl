@@ -54,3 +54,31 @@ COPY pyproject.toml README.md LICENSE /tmp/pkidl/
 COPY src /tmp/pkidl/src
 RUN uv pip install --no-deps --python /opt/venv/bin/python /tmp/pkidl && rm -rf /tmp/pkidl
 USER 1000
+
+# `free`, and the tool for changes in words. In /opt/words is what the tool runs on and no more:
+# the library is there for the tool, and `python` has it no more than in `free`.
+FROM free AS words
+USER root
+COPY src/pkidl/*.py /opt/words/pkidl/
+COPY src/pkidl/parts /opt/words/pkidl/parts
+COPY experiments/topology/change.py experiments/topology/check.py \
+      experiments/topology/compact.py experiments/topology/copper.py \
+      experiments/topology/eighths.py experiments/topology/given.py \
+      experiments/topology/grow.py experiments/topology/hold.py experiments/topology/lay.py \
+      experiments/topology/lead.py experiments/topology/letters.py \
+      experiments/topology/make.py experiments/topology/move.py experiments/topology/nets.py \
+      experiments/topology/paper.py experiments/topology/picture.py \
+      experiments/topology/plan.py experiments/topology/plane.py experiments/topology/pull.py \
+      experiments/topology/putin.py experiments/topology/readable.py \
+      experiments/topology/redraw.py experiments/topology/repair.py \
+      experiments/topology/room.py experiments/topology/same.py experiments/topology/sketch.py \
+      experiments/topology/taut.py experiments/topology/tell.py \
+      experiments/topology/topology.py experiments/topology/ways.py \
+      experiments/topology/write.py \
+      /opt/words/
+RUN printf '%s\n' '#!/bin/sh' 'export TOPOLOGY_OUT="$(mktemp -d)"' \
+      'exec /opt/venv/bin/python /opt/words/write.py "$@"' > /usr/local/bin/words \
+    && chmod 755 /usr/local/bin/words \
+    && chmod -R a+rX /opt/words && /opt/venv/bin/python -m compileall -q /opt/words
+USER 1000
+WORKDIR /work

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import runpy
 import secrets
 import shutil
@@ -48,6 +49,10 @@ from pkidl.units import degC, mm
 BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parent
 ARMS = ("free", "advice", "pkidl")  # each has what the one before it has, and one thing more
+WORDS = "words"  # an arm by itself, run only where it is named: a revision, by changes in words
+NAMED = (*ARMS, WORDS)
+TOOL = ROOT / "experiments" / "topology" / "write.py"  # what that arm has, as ``words``
+CHANGES = "changes.change"  # and the file it is to leave
 INPUTS = ("circuit.json", "mechanical.json", "footprints")
 TASKS: dict[str, dict] = tomllib.loads((BENCH / "tasks.toml").read_text())
 REVISIONS = sorted(name for name, t in TASKS.items() if "revises" in t)
@@ -242,11 +247,14 @@ def prepare(task: str, arm: str, out: Path, layout: Path | None = None) -> None:
     """Write what an agent of *arm* starts from into *out*, which must not be there. An
     arm's prompt is the one before's with more at its end: ``advice.md``, and then what
     names pkidl. The last has the guide too, and in a revision, which starts from the
-    *layout* that ``build`` made, its ``board.py`` and ``layout.json``."""
-    if arm not in ARMS:
-        raise ValueError(f"arm {arm!r} is not one of {', '.join(ARMS)}")
+    *layout* that ``build`` made, its ``board.py`` and ``layout.json``. ``words`` has what
+    ``free`` has, and its own prompt and guide."""
+    if arm not in NAMED:
+        raise ValueError(f"arm {arm!r} is not one of {', '.join(NAMED)}")
     if (task in REVISIONS) != (layout is not None):
         raise ValueError("a revision starts from a layout, and nothing else does")
+    if arm == WORDS and layout is None:
+        raise ValueError(f"{arm} changes a finished board, and {task} is none")
     out.mkdir(parents=True)
     _inputs(task, out)
     if layout is None:
@@ -270,11 +278,16 @@ def prepare(task: str, arm: str, out: Path, layout: Path | None = None) -> None:
     text = text.replace("{rules}", f"tracks at least {r['track']} mm wide, {r['clearance']} mm "
                         f"between copper of two nets, copper {r['edge']} mm from the "
                         "board's edge")  # fmt: skip
-    if arm != "free":
+    if arm in ("advice", "pkidl"):
         text += "\n" + (BENCH / "advice.md").read_text()
     if arm == "pkidl":
         text += "\n" + (BENCH / "prompt-pkidl.md").read_text()
         shutil.copy(BENCH / "pkidl-guide.md", out / "pkidl-guide.md")
+    if arm == WORDS:
+        text += "\n" + (BENCH / "prompt-words.md").read_text()
+        guide = TOOL.with_name("writing.md").read_text()
+        (out / "writing.md").write_text(guide.replace(f'"uv run python {TOOL.relative_to(ROOT)}"',
+                                                      WORDS))  # fmt: skip
     (out / "TASK.md").write_text(text)
 
 
@@ -521,6 +534,35 @@ def language(file: Path, *, run: Path | None = None, route: bool = True, limit: 
     return {**found, **({"then": why} if why else {})}, board
 
 
+def reworded(task: str, change: Path, layout: Path, limit: float = 3600) -> tuple[Node | None, str]:
+    """The board that the tool makes of *change* and of the board in *layout* that the
+    revision starts from, with beside it what an attempt has beside it and no more: that, or
+    why there is none."""
+    if not change.is_file():
+        return None, f"there is no {change.name}"
+    with tempfile.TemporaryDirectory() as tmp:
+        at, log = Path(tmp), Path(tmp) / "log"
+        for kind in ("kicad_pcb", "kicad_pro", "kicad_dru"):
+            if (one := layout / f"before.{kind}").exists():
+                shutil.copy(one, at)
+        new = at / "finished.kicad_pcb"
+        cmd = [sys.executable, TOOL, "put", at / "before.kicad_pcb", change.resolve(),
+               "--footprints", source(task) / "footprints", "-o", new]  # fmt: skip
+        env = {**os.environ, "TOPOLOGY_OUT": str(at / "out")}
+        with log.open("w") as said:  # into a file, as in ``language``
+            try:
+                done = subprocess.run(cmd, cwd=at, env=env, stdin=subprocess.DEVNULL, stdout=said,
+                                      stderr=subprocess.STDOUT, timeout=limit)  # fmt: skip
+            except subprocess.TimeoutExpired:
+                return None, f"it was stopped after {limit:g} s"
+        if done.returncode or not new.is_file():
+            lines = log.read_text(errors="replace").strip().splitlines() or [""]
+            broke = any(line.startswith("Traceback") for line in lines)
+            why = next((x for x in lines if x.startswith("WRONG")), lines[-1 if broke else 0])
+            return None, f"it ended with {done.returncode}: {why}"
+        return parse(new.read_text()), ""
+
+
 def not_language(counts: dict) -> list[str]:
     """Why a board file, by its *counts*, is no start for a revision: both arms would make
     the same change by hand."""
@@ -559,11 +601,13 @@ def drc(board: Path, *, refill: bool = True) -> dict:
 
 def check(task: str, board: Path, out: Path, *, refill: bool = True,
           layout: Path | None = None, file: Path | None = None,
-          run: Path | None = None, scorer: str = "") -> dict:  # fmt: skip
+          run: Path | None = None, words: Path | None = None,
+          scorer: str = "") -> dict:  # fmt: skip
     """Score the finished *board* into *out*, as ``score.json``: a copy of it, under the
     task's rules and no others. A revision is compared with the *layout* it started from,
     and *file*, its board file, is run again, in *run*: how it says the board is counted,
-    and what it builds is compared with the board. *scorer* is kept with the score: the
+    and what it builds is compared with the board. So is what the tool makes again of the
+    change file *words* and the board in *layout*. *scorer* is kept with the score: the
     fingerprint of what scored it."""
     out.mkdir(parents=True, exist_ok=True)
     start(task).write(out / "start.kicad_pcb")
@@ -588,8 +632,13 @@ def check(task: str, board: Path, out: Path, *, refill: bool = True,
         found = {"task": task, "passes": False, "fails": ["no board was written"]}
     if file is not None:
         found["language"], again = language(file, run=run)
+        why = "it built no board here"
+    elif words is not None:
+        assert layout is not None
+        again, why = reworded(task, words, layout)
+    if file is not None or words is not None:
         if again is None:
-            found["rebuilt"] = {"same": False, "why": "it built no board here"}
+            found["rebuilt"] = {"same": False, "why": why}
         elif "power" in found:  # a board was handed in that KiCad could read
             found["rebuilt"] = rebuilt(parse(board.read_text()), again)
     if scorer:
@@ -640,6 +689,7 @@ def main(argv: list[str]) -> int:
             p.add_argument("board", type=Path)
             p.add_argument("--file", type=Path, help="the board file, to run again")
             p.add_argument("--run", type=Path, help="where to run it: a copy goes there")
+            p.add_argument("--words", type=Path, help="the change file, to make the board again")
             p.add_argument("--scorer", default="", help="what scores, to keep with the score")
         p.add_argument("out", type=Path)
         if do == "views":
@@ -652,7 +702,10 @@ def main(argv: list[str]) -> int:
     elif a.do == "views":
         views(a.task, a.boards, a.out, a.start)
     elif a.do == "check":
-        check(a.task, a.board, a.out, layout=a.start, file=a.file, run=a.run, scorer=a.scorer)
+        if a.words and not a.start:
+            parser.error("--words is a change to the board of --start")
+        check(a.task, a.board, a.out, layout=a.start, file=a.file, run=a.run, words=a.words,
+              scorer=a.scorer)  # fmt: skip
     else:
         # KiCad does not finish filling some references: they are read as saved.
         found = check(a.task, source(a.task) / "reference.kicad_pcb", a.out,

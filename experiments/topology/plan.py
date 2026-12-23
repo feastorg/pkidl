@@ -9,8 +9,7 @@ from pathlib import Path
 
 import numpy as np
 from check import with_vias
-from copper import NM, Copper, Corner, Joint, Pair, Strand, Via, nm, xy
-from judge import bench, read
+from copper import NM, Copper, Corner, Joint, Pair, Strand, Via, middle, nm, read, xy
 from lay import Laid
 from nets import nets
 from paper import OUT, Move, Paper, _inside
@@ -157,7 +156,7 @@ def kept(old: Node, laid: Laid) -> list[Node]:
     some = []
     for item in (*find_all(old, "segment"), *find_all(old, "arc")):
         sheet, net = paper.sheets[_layers(item)[0]], _net(item)
-        line = nm(bench._line(item))
+        line = nm(middle(item))
         wide = line.buffer(float((find(item, "width") or [0, 0])[1]) * NM / 2)
         if sheet.inside.contains(wide) and not any(
             s.shape is not None and s.kind != "edge" and s.net != net

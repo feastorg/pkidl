@@ -23,9 +23,8 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import shapely
 from change import ANY, NOTHING, TRACK, Change, Edge, Leg, Pass, Relation, Way
-from copper import NM, XY, Copper, load
+from copper import NM, XY, Copper, load, read
 from given import pinned
-from judge import read
 from lay import Laid, Layer
 from lead import Goal, lead, why_not
 from make import via_of

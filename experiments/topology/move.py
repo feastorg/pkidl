@@ -22,7 +22,7 @@ import numpy as np
 from compact import FIXED, Demand, Loop, least
 from copper import NM, XY, load
 from lay import Laid, lay
-from paper import MOVES, Move, Paper, keeper
+from paper import Move, Paper, keeper
 from plan import loose, write
 from sketch import Gap
 
@@ -702,13 +702,15 @@ def refusal(s: Solver, a: Answer) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
+    from asked import MOVES, asked  # the moves of the experiment, which nothing else needs
+
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("name", help=f"one of {', '.join(MOVES)}")
     parser.add_argument("--by", type=float, help="millimetres, in place of the move's own")
     parser.add_argument("--parts", type=int, help="the most other parts, in place of the limit")
     parser.add_argument("--say", action="store_true", help="tell of each placement tried")
     a = parser.parse_args(argv)
-    move = Move.of(a.name, a.by)
+    move = asked(a.name, a.by)
     if a.parts is not None:
         move = replace(move, limit=a.parts)
     s = Solver(move)

@@ -20,6 +20,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from copper import read
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
@@ -29,7 +30,7 @@ from pkidl.fill import _layers, _net, _pad_shape
 from pkidl.measure import _pours, filled
 from pkidl.neck import Necks
 from pkidl.paths import needed
-from pkidl.sexpr import Node, find, find_all, parse
+from pkidl.sexpr import Node, find, find_all
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -52,10 +53,6 @@ class Row:
     figure: float | str
     limit: float | str | None = None
     ok: bool | None = None
-
-
-def read(path: Path) -> Node:
-    return parse(path.read_text())
 
 
 def pours(board: Node) -> dict[tuple[str, str], BaseGeometry]:

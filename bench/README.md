@@ -34,6 +34,13 @@ pilot it was not told, and wrote KiCad's coordinates in Python twice. It is fair
 says how to work and nothing of what a good board is or of this one, and it takes ways of
 working from that arm and none from the others, who may write a script of their own.
 
+A fourth arm, `words`, is not in this row and runs only where it is named, on revisions. It has
+what `free` has, no advice, and the tool of `experiments/topology/` for changes written in
+words: a command `words` in a container of its own, its guide `writing.md`, and
+`prompt-words.md`. In that container is what the tool runs on and nothing else of the
+experiment or of this directory. The arm leaves its change file, `changes.change`, and the
+finished board has to be what the tool makes of that file and `before.kicad_pcb`.
+
 ## The boards
 
 | Task | Board | Parts | Why |
@@ -137,6 +144,10 @@ Of the `pkidl` arm, `board.py` is run again, in the container that scores, with 
   vias and zones. The prompt asks for that. It is built in a copy of the attempt's
   directory, so from the `layout.json` its last build left.
 
+Of the `words` arm, the tool is run again on its change file and on the board the revision
+started from, and `rebuilt` says in the same way whether that is the board that was handed in,
+or why the tool makes none.
+
 **3. Judgement.** I am shown the boards of a task as A, B and C and put them in the order I
 would send them to fabrication, before the key or the results are opened. Two may be level.
 Of a revision I am shown the board before it and the changes as well. A model judges the
@@ -212,6 +223,7 @@ new batch. If the rule turns out wrong, a new one is for the next attempts and n
 just bench                          # every task by every arm
 just bench revisions --arms free    # some of them
 just bench --runs 3                 # three attempts at each
+just bench usb-parallel-revised --arms words --batch words
 ```
 
 It needs `podman`, Claude Code and a Claude subscription. The first time, a browser asks to
@@ -327,6 +339,9 @@ against the `free` attempt of the calibration: 4 parts moved, and 0.22 of the tr
 - **It counts, whatever it comes to.** It is run again only if the machine failed and not the
   tool, and that is written here.
 - **Whoever works on the tool** does not see the revision until then.
+  One thing came of reading it all the same. When this arm was added, on 2026-12-23, I read the
+  revision and found that the tool could not place a part by an edge of the board, or let it
+  stand over one. That is now added, for any part and any edge, by one who had not read it.
 - **What follows.** If it wins, `pkidl check` is next. If it does not, nothing more is built until
   it is known why.
 

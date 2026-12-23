@@ -15,7 +15,6 @@ from difflib import get_close_matches
 from heapq import heappop, heappush
 
 from copper import NM, Copper, Strand
-from judge import bench
 from nets import Net, nets
 from readable import FACES, face, layer_of
 from shapely.geometry import LineString
@@ -23,7 +22,7 @@ from topology import _names
 
 from pkidl.circuit import natural
 from pkidl.paths import needed
-from pkidl.units import A, degC
+from pkidl.units import A, degC, mm
 
 WAYS = ("above", "below", "left of", "right of")
 AWAY = {"above": "below", "below": "above", "left of": "right of", "right of": "left of"}
@@ -40,6 +39,7 @@ ALL = "all"
 EDGES = ("left", "right", "top", "bottom")
 STEP = {"right": (1, 0), "left": (-1, 0), "down": (0, 1), "up": (0, -1)}
 HIDDEN = "nowhere"  # a label that is not to be printed
+OUNCE, RISE = 0.035 * mm, 20 * degC  # the copper that a current's width is for, and its warmth
 TENTH = 10_000  # nanometres: to which the width that a current needs is rounded up
 Ends = tuple[str, list[str], list[str]]  # a net, and the pads at each end
 
@@ -274,8 +274,8 @@ class Change:
         if not m:
             raise ValueError("a current is 'flow P1, FB1, U1.4: 1.5 A', by way of parts or pads, "
                              "and ', 10 degrees' if it may warm its track by no more")  # fmt: skip
-        rise = float(m[4]) * degC if m[4] else bench.RISE
-        wide = needed(float(m[3]) * A, rise, bench.OUNCE).nm
+        rise = float(m[4]) * degC if m[4] else RISE
+        wide = needed(float(m[3]) * A, rise, OUNCE).nm
         self.flows.append(Flow(tuple(m[2].split(", ")), -(-wide // TENTH) * TENTH / NM,
                                bool(m[1]), n, said))  # fmt: skip
 

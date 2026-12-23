@@ -23,12 +23,11 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 import shapely
-from copper import NM, XY, Copper, Groups, aside, frame, load, turned
+from copper import NM, XY, Copper, Groups, aside, frame, load, middle, read, turned
 from eighths import NONE, Old, at_eighths, drawn
 from given import HELD, Run, Scene, Spot, grown, strip
 from grow import Growth
 from hold import BESIDE, Holder
-from judge import bench, read
 from make import goals, trimmed, via_of
 from paper import Move
 from plan import placed
@@ -140,7 +139,7 @@ class Repair:
         self.report = Report()
         self.tracks: dict[tuple[str, str], list[tuple[Node, LineString]]] = defaultdict(list)
         for s in (*find_all(self.nodes, "segment"), *find_all(self.nodes, "arc")):
-            self.tracks[_net(s), _layers(s)[0]].append((s, bench._line(s)))
+            self.tracks[_net(s), _layers(s)[0]].append((s, middle(s)))
         self._spots()
         at = {n: np.array(p) / NM for n, p in corners_at(copper, plan.said).items()}
         self.words = {layer.name: Ways(layer, at) for layer in t.layers}

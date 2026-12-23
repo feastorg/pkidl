@@ -4,6 +4,8 @@ import copy
 import importlib
 import json
 import re
+import shutil
+import subprocess
 import sys
 import time
 import warnings
@@ -1075,3 +1077,161 @@ def test_extra_usage_has_to_be_off_or_understood(stub):
 def test_nothing_starts_where_the_plan_is_not_known(stub):
     stub.write(probe=END)
     assert stub.run("usb-parallel") == (1, ["probe"])
+
+
+# The arm that writes its changes in words
+
+SMALL = ROOT / "bench" / "small"  # the board that its container is tried on
+
+
+def words_image(to: Path) -> Path:
+    """The folder that the container's tool is in, by the lines that copy it there."""
+    text = (ROOT / "bench" / "Containerfile").read_text().replace("\\\n", " ")
+    stage = text.partition("FROM free AS words\n")[2]
+    for line in re.findall(r"^COPY (.+)$", stage, re.M):
+        *froms, there = line.split()
+        out = to / Path(there).relative_to("/opt/words")
+        for path in (p for pattern in froms for p in sorted(ROOT.glob(pattern))):
+            if path.is_dir():
+                shutil.copytree(path, out, ignore=shutil.ignore_patterns("__pycache__"))
+            else:
+                out.mkdir(parents=True, exist_ok=True)
+                shutil.copy(path, out)
+    return to
+
+
+def test_the_words_container_has_what_the_tool_runs_on_and_no_more(tmp_path):
+    image = words_image(tmp_path / "words")
+    has = {p.relative_to(image).as_posix() for p in image.rglob("*") if p.is_file()}
+    needs, todo = set(), ["write"]
+    while todo:
+        needs.add(name := todo.pop())
+        # At the top of a module: what a function of it imports is for the experiment's own use.
+        text = bench.TOOL.with_name(f"{name}.py").read_text()
+        found = re.findall(r"^(?:from|import) (\w+)", text, re.M)
+        todo += [m for m in found if bench.TOOL.with_name(f"{m}.py").is_file() and m not in needs]
+    assert {p for p in has if "/" not in p} == {f"{name}.py" for name in needs}
+    assert not needs & {"judge", "bench", "cases", "asked"}
+    assert all(p.startswith("pkidl/") for p in has if "/" in p)
+    for name in needs:
+        text = (image / f"{name}.py").read_text()
+        assert not any(board in text for board in bench.TASKS), name
+
+    # It runs there on numpy and shapely alone, with nothing of this repository to be found.
+    packages = tmp_path / "packages"
+    packages.mkdir()
+    for name in ("numpy", "shapely"):
+        home = Path(str(importlib.import_module(name).__file__)).parent
+        for one in home.parent.glob(f"{name}*"):
+            (packages / one.name).symlink_to(one)
+    work = tmp_path / "work"
+    shutil.copytree(SMALL, work)
+
+    def words(*args: str) -> str:
+        env = {"PYTHONPATH": str(packages), "TOPOLOGY_OUT": str(tmp_path / "out")}
+        done = subprocess.run([sys.executable, "-S", image / "write.py", *args], cwd=work, env=env,
+                              text=True, capture_output=True)  # fmt: skip
+        assert done.returncode == 0, done.stdout + done.stderr
+        return done.stdout
+
+    assert "/IN: J1.2 to R1.1, front, 0.2 mm" in words("show", "before.kicad_pcb")
+    words("put", "before.kicad_pcb", bench.CHANGES, "--footprints", "footprints", "-o",
+          "finished.kicad_pcb")  # fmt: skip
+    made = parse((work / "finished.kicad_pcb").read_text())
+    assert bench._poses(made).keys() == {"J1", "J2", "R1", "C1"}
+
+
+def test_the_tool_reckons_a_width_as_the_benchmark_does():
+    sys.path.insert(0, str(bench.TOOL.parent))
+    change = importlib.import_module("change")
+    assert (change.OUNCE, change.RISE) == (bench.OUNCE, bench.RISE)
+
+
+def test_words_has_what_free_has_and_the_tools_guide(layout, tmp_path):
+    task = "usb-parallel-revised"
+    (layout / "layout.json").write_text("{}")
+    has = {}
+    for arm in ("free", "words"):
+        bench.prepare(task, arm, tmp_path / arm, layout)
+        has[arm] = {p.relative_to(tmp_path / arm).as_posix(): p.read_bytes()
+                    for p in (tmp_path / arm).rglob("*") if p.is_file()}  # fmt: skip
+    (layout / "layout.json").unlink()
+    assert differ(has["free"], has["words"]) == {"TASK.md", "writing.md"}
+    said = (ROOT / "bench" / "prompt-words.md").read_bytes()
+    assert has["words"]["TASK.md"] == has["free"]["TASK.md"] + b"\n" + said
+    for path, text in has["words"].items():
+        assert b"pkidl" not in path.lower().encode() + text.lower(), path
+    guide = has["words"]["writing.md"].decode()
+    assert "W=words\n" in guide and "uv run" not in guide and "experiments/" not in guide
+    with pytest.raises(ValueError, match="changes a finished board"):
+        bench.prepare("usb-parallel", "words", tmp_path / "none")
+
+
+@pytest.fixture
+def small(monkeypatch) -> Node:
+    """The board that the tool makes of the small one and the change beside it."""
+    monkeypatch.setattr(bench, "source", lambda _: SMALL)
+    made, why = bench.reworded("small", SMALL / bench.CHANGES, SMALL)
+    assert not why
+    return made
+
+
+def test_a_board_is_held_beside_what_its_change_file_makes(small, tmp_path, monkeypatch):
+    monkeypatch.setattr(bench, "start", lambda _: bench.Board())
+    monkeypatch.setattr(bench, "project", lambda *_: None)
+    monkeypatch.setattr(bench, "drc", lambda *_, **__: CLEAN)
+    monkeypatch.setattr(bench, "score", lambda *_: {"power": []})
+    monkeypatch.setattr(bench, "disturbed", lambda *_: {})
+    file = tmp_path / bench.CHANGES
+
+    def said(change, text: str | None = None) -> dict:
+        submitted = copy.deepcopy(small)
+        change(submitted)
+        (tmp_path / "finished.kicad_pcb").write_text(dumps(submitted))
+        file.unlink(missing_ok=True)
+        if text != "":
+            file.write_text(text or (SMALL / bench.CHANGES).read_text())
+        return bench.check("small", tmp_path / "finished.kicad_pcb", tmp_path / "check",
+                           layout=SMALL, words=file)["rebuilt"]  # fmt: skip
+
+    def nudged(board):
+        at(part(board, "C1"), "at")[1] = num(100)
+
+    same = {"same": True, "parts": [], "track": 0, "vias": 0, "zones": 0}
+    assert said(lambda _: None) == same
+    assert said(nudged) == {**same, "same": False, "parts": ["C1"]}
+    drawn = said(lambda board: board.remove(find(board, "segment")))
+    assert not drawn["same"] and drawn["track"] > 0
+    assert said(lambda _: None, "") == {"same": False, "why": f"there is no {bench.CHANGES}"}
+    refused = said(lambda _: None, "place Q9: near R1")
+    assert not refused["same"] and refused["why"].startswith("it ended with 1: ")
+    assert "Q9" in refused["why"]
+
+
+def test_words_runs_where_it_is_named_and_is_scored_by_its_change_file(stub):
+    def ran() -> str:
+        return (stub.at / "ran").read_text()
+
+    task = "motor-driver-revised"
+    assert stub.run(task)[0] == 0
+    assert "bench-words" not in ran() and {r["arm"] for r in stub.rows()} == set(bench.ARMS)
+    code, asked = stub.run(task, "--arms", "words", "--batch", "words")
+    assert code == 0 and asked.count("agent") == 1
+    (check,) = (a for a in asked if a.startswith("check"))
+    assert f"--start /runs/{task}-start" in check and "--file" not in check
+    assert f"--words /runs/{task}-words-1/work/{bench.CHANGES}" in check
+    assert "--target words -t board-bench-words" in ran()
+    # It is tried in its own container before an agent is started there.
+    text = ran()
+    assert text.index("words put before.kicad_pcb") < text.index("claude -p Read TASK.md")
+    assert re.search(r"bench/small:/small:ro board-bench-words bash", text)
+    ran_in = f"board-bench-words timeout {runner.LIMIT} claude"
+    assert re.search(rf"{task}-words-1/work:/work .* {ran_in}", text)
+    (row,) = (r for r in stub.rows() if r["arm"] == "words")
+    assert (row["batch"], row["model"], row["effort"]) == ("words", runner.MODEL, runner.EFFORT)
+    assert stub.run(task, "--arms", "words", "--batch", "words") == (0, [])
+
+
+def test_words_is_for_a_finished_board(stub, capsys):
+    assert stub.run("motor-driver", "--arms", "words") == (2, [])
+    assert "words changes a finished board" in capsys.readouterr().err

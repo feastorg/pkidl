@@ -21,12 +21,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import shapely
-from copper import NM, Copper, load
+from copper import NM, Copper, load, read
 from eighths import drawn, spared
 from given import HELD, Run, Scene, set_out, strip, told
 from grow import Growth
 from hold import THIN, Holder
-from judge import read
 from pull import Puller
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.base import BaseGeometry

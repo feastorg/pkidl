@@ -18,15 +18,15 @@ from pathlib import Path
 from typing import Any
 
 import shapely
-from judge import bench, read
 from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
+from pkidl.edge import _arc
 from pkidl.fill import _layers, _net, _num, _pad_shape, _relief, _turned
 from pkidl.importer import _property
 from pkidl.measure import _pours, filled
-from pkidl.sexpr import Node, find, find_all
+from pkidl.sexpr import Node, find, find_all, parse
 
 XY = tuple[int, int]
 Joint = tuple[Any, ...]  # what a strand ends at: ("pad", name), ("via", n), ("point", x, y, layer)
@@ -150,6 +150,17 @@ class Rules:
         return max(self.least, *(named or [self.classes["Default"]]))
 
 
+def read(path: Path) -> Node:
+    return parse(path.read_text())
+
+
+def middle(item: Node) -> LineString:
+    """The middle line of a track, straight or an arc, in millimetres."""
+    points = [(float(at[1]), float(at[2])) for key in ("start", "mid", "end")
+              if (at := find(item, key)) is not None]  # fmt: skip
+    return LineString(_arc(*points) if len(points) == 3 else points)
+
+
 def nm(shape: BaseGeometry) -> BaseGeometry:
     return shapely.transform(shape, lambda c: c * NM)
 
@@ -255,7 +266,7 @@ def _outline(board: Node, layers: list[str]) -> tuple[list[Corner], BaseGeometry
             if on is None or on[1] != "Edge.Cuts":
                 continue
             if kind in ("gr_line", "gr_arc"):
-                lines.append(nm(bench._line(item)))
+                lines.append(nm(middle(item)))
             elif kind == "gr_rect":
                 lines.append(box(*xy(item, "start"), *xy(item, "end")).exterior)
             elif kind == "gr_circle":
@@ -478,7 +489,7 @@ def load(path: Path) -> Copper:
                  rules=Rules.of(path))  # fmt: skip
     tracks: dict[tuple[str, str], list[tuple[LineString, int]]] = defaultdict(list)
     for t in (*find_all(board, "segment"), *find_all(board, "arc")):
-        line = LineString(shapely.get_coordinates(nm(bench._line(t))).round())
+        line = LineString(shapely.get_coordinates(nm(middle(t))).round())
         if line.length:
             tracks[_net(t), _layers(t)[0]].append((line, round(_num(t, "width") * NM)))
     for (net, layer), some in sorted(tracks.items(), key=lambda t: t[0]):

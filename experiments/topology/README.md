@@ -240,7 +240,7 @@ uv run python experiments/topology/move.py solar-charger          # also: usb-pa
 uv run python experiments/topology/check.py build/topology/plans/solar-charger
 ```
 
-`moves.toml` has the moves. `--by MM` tries another distance, `--parts N` another limit, `--say` tells of each
+`moves.toml` has the moves, which `asked.py` reads. `--by MM` tries another distance, `--parts N` another limit, `--say` tells of each
 placement tried. `move.py` exits with 0 for an answer, and with 1 for none,
 and then says what stands in the way. For an answer it writes, under `build/topology/plans/`:
 
@@ -581,7 +581,9 @@ uv run python experiments/topology/readable.py BOARD ...                        
 
 [`writing.md`](writing.md) is the guide for whoever writes a change. `put` takes the old board, which KiCad has filled, the
 change and the footprints of the new parts. It writes the board, its circuit as `NEW-circuit.json`, and what was said
-and what chosen as `NEW-chosen.txt`. This is only the tool: that somebody can write with it is the other half of the part.
+and what chosen as `NEW-chosen.txt`. It runs on pkidl, numpy and shapely, with nothing of the judge or the benchmark.
+It needs no source beside the board: without one, distances are those of the board's project. What it writes on the way goes under
+`build/topology/`, or where `TOPOLOGY_OUT` says. This is only the tool: that somebody can write with it is the other half of the part.
 
 ## Can the readable form be read back?
 

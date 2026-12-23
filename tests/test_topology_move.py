@@ -12,9 +12,9 @@ from shapely.geometry import Point
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "experiments" / "topology"))
 sys.path.insert(0, str(Path(__file__).parent))
-check, compact, copper, lay, move, paper, room, topology = (
+asked, check, compact, copper, lay, move, paper, room, topology = (
     importlib.import_module(n)
-    for n in ("check", "compact", "copper", "lay", "move", "paper", "room", "topology")
+    for n in ("asked", "check", "compact", "copper", "lay", "move", "paper", "room", "topology")
 )
 made = importlib.import_module("test_topology_read")
 
@@ -77,7 +77,7 @@ def small(tmp_path, monkeypatch):
         '(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal))'
         + "\n".join([*edge, *drawn, *(made.track(*w) for w in WAYS)]) + ")")  # fmt: skip
     (tmp_path / "start" / "before.kicad_pro").write_text("{}")
-    monkeypatch.setitem(paper.MOVES, "small", {
+    monkeypatch.setitem(asked.MOVES, "small", {
         "start": str(tmp_path / "start"), "about": ["J1"], "toward": [1, 0], "by": 3.0,
         "edge": [0, 0, 1, 100]})  # fmt: skip
     monkeypatch.setattr(importlib.import_module("plan"), "OUT", tmp_path / "out")

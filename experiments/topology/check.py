@@ -437,8 +437,10 @@ def apart(said: dict, start: Path, old: Copper, new: Copper) -> list[str]:
 
 
 def verify(where: Path) -> tuple[list[str], list[Cut]]:
+    from asked import asked  # the moves of the experiment, which nothing else needs
+
     said, new = planned(where)
-    start = Move.of(said["move"]["name"]).start
+    start = asked(said["move"]["name"]).start
     old = load(start / "before.kicad_pcb")
     text = (where / "plan.topology").read_text()
     out = places(said, old, new) + apart(said, start, old, new) + check(text)

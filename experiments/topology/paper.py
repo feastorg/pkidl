@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import runpy
 import shutil
-import tomllib
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from copper import NM, XY, Copper, Groups, Joint, aside, frame, turned
-from judge import LIMITS, ROOT
 from nets import nets
 from shapely import affinity
 from shapely.geometry import Polygon
@@ -25,9 +24,9 @@ from pkidl.keep import _Keeper
 from pkidl.placement import Pose
 from pkidl.units import Length
 
-HERE = Path(__file__).resolve().parent
-OUT = ROOT / "build" / "topology"
-MOVES: dict[str, dict] = tomllib.loads((HERE / "moves.toml").read_text())
+# Where the plans go, and all that is made on the way to a board.
+OUT = Path(os.environ.get("TOPOLOGY_OUT")
+           or Path(__file__).resolve().parents[2] / "build" / "topology")  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -53,17 +52,6 @@ class Move:
     shifts: tuple[Shift, ...] = ()
     limit: int | None = None  # the most other parts that may move; None for the least and one
     ground: str = "GND"
-
-    @classmethod
-    def of(cls, name: str, far: float | None = None) -> Move:
-        said = MOVES[name]
-        far = said["by"] if far is None else far
-        limits = LIMITS.get(said.get("limits", ""), {})
-        x, y = said["toward"]
-        one = Shift((round(far * x * NM), round(far * y * NM)),
-                    tuple(said.get("about") or limits["about"]), tuple(said["edge"]))  # fmt: skip
-        return cls(name, ROOT / said["start"], (one,), limits.get("parts"),
-                   limits.get("ground", "GND"))  # fmt: skip
 
     @property
     def about(self) -> frozenset[str]:
