@@ -15,6 +15,7 @@ from difflib import get_close_matches
 from heapq import heappop, heappush
 
 from copper import NM, Copper, Strand
+from edges import OF_EDGE
 from nets import Net, nets
 from readable import FACES, face, layer_of
 from shapely.geometry import LineString
@@ -59,16 +60,18 @@ class Pass:
 @dataclass(frozen=True)
 class Relation:
     """What is said of a place: ``near``, ``between``, one of ``WAYS``, ``facing``, ``moved`` or
-    ``turned`` *by* so much, or ``where`` it was."""
+    ``turned`` *by* so much, or ``where`` it was; ``against`` an edge, *by* so much inside it, or
+    over it if that is less than 0; ``level`` with a thing, or with the middle of that edge."""
 
     how: str
     what: tuple[str, ...]
     must: bool = False
     within: float | None = None  # millimetres
     least: float = 0.0
-    pad: str = ""  # for ``facing``: which pad of the part
+    pad: str = ""  # for ``facing``: which pad of the part, or the part for its front
     text: str = ""
     by: tuple[float, float] = (0, 0)  # millimetres, or degrees in the first
+    kept: bool = False  # not written: as the part had it whose place it takes, or as is usual
 
 
 @dataclass
@@ -295,7 +298,7 @@ class Change:
             raise ValueError("a place is 'place REF: near U1.5 within 3 mm, right of U1, ...'")
         self._at[ref] = n
         some = self.places.setdefault(ref, [])
-        for one in rest.split(","):
+        for one in re.sub(r" edge, *(?=inset |over it by )", " edge ", rest).split(","):
             try:
                 some.append(relation(one.strip()))
             except ValueError as wrong:
@@ -338,6 +341,9 @@ class Change:
             if one == "via" or one.startswith("via "):
                 where = one.removeprefix("via").strip()
                 legs[-1].via = [relation(where)] if where else []
+                if any(r.how not in (*WAYS, "near", "between") for r in legs[-1].via):
+                    self.bad(n, f"'{where}' is of a part: a via is near, between, above, below, "
+                             "left of or right of something")  # fmt: skip
                 legs.append(Leg())
             elif m := WIDTH.fullmatch(one):
                 legs[-1].width, legs[-1].must = float(m[2]), bool(m[1])
@@ -485,6 +491,10 @@ class Change:
                 area = Area(piece.net, piece.layer, tuple(stay), (), (), p.row, {*piece.pads})
                 self.areas.append(area)
             area.pads = tuple(sorted({*area.pads} - old | new, key=natural))
+            # A track to the old pad would end in the pour where that was, and it may not be there.
+            on = {("pad", n) for n in old}
+            self.gone |= {n for n, s in enumerate(c.strands)
+                          if s.layer == piece.layer and on & {*s.ends}}  # fmt: skip
 
     def _area(self, area: Area, now: dict[str, str], known: _Names, c: Copper) -> None:
         """Which pads the pour of *area* joins, and which of the pours that are there it is."""
@@ -578,13 +588,13 @@ class Change:
 
     def _relation(self, r: Relation, known: _Names, row: int, ref: str = "") -> Relation:
         for name in r.what:
-            if name in SIDES and r.how == "facing":
+            if r.how == "against" or name in SIDES and r.how == "facing":
                 continue
             if not known.find(name):
                 self.bad(row, f"there is nothing called {name}{_like(name, known.every)}")
             elif ref and r.how != "facing" and name.split(".")[0] == ref:
                 self.bad(row, f"{ref} is placed by itself")
-        if r.pad and (r.pad.split(".")[0] != ref or not known.find(r.pad)):
+        if r.pad and r.pad != ref and (r.pad.split(".")[0] != ref or not known.find(r.pad)):
             self.bad(row, f"{r.pad} is no pad of {ref}")
         return r
 
@@ -744,15 +754,29 @@ def passed(text: str) -> list[Pass]:
 def relation(text: str) -> Relation:
     """``[must] near X [within 3 mm] [at least 1 mm]``, ``between A and B``, ``left of X``,
     ``U2.1 facing up`` or ``U2.1 facing X``, ``moved 2 mm left 1 mm up``, ``turned 90``,
-    ``where it was [within 2 mm]``."""
+    ``where it was [within 2 mm]``, ``against the left edge [inset 2 mm | over it by 2 mm]``,
+    ``level with X``, ``in the middle of it``."""
     must, rest = text.startswith("must "), text.removeprefix("must ").strip()
     if m := re.fullmatch(r"near (\S+)(?: within ([\d.]+) ?mm)?(?: at least ([\d.]+) ?mm)?", rest):
         return Relation("near", (m[1],), must, float(m[2]) if m[2] else None,
                         float(m[3] or 0), "", text)  # fmt: skip
     if m := re.fullmatch(r"between (\S+) and (\S+)", rest):
         return Relation("between", (m[1], m[2]), must, text=text)
-    if m := re.fullmatch(r"(\S+) facing (\S+)", rest):
-        return Relation("facing", (m[2],), must, pad=m[1], text=text)
+    if m := re.fullmatch(r"(\S+) facing (?:the (left|right|top|bottom) edge|(\S+))", rest):
+        to = OF_EDGE[m[2]] if m[2] else m[3]
+        if "." not in m[1] and to not in SIDES:
+            raise ValueError(f"'{text}': the front of a part faces an edge, as in '{m[1]} facing "
+                             f"the left edge', or is up, down, left or right. To face {to}, say "
+                             f"which pad of {m[1]} does")  # fmt: skip
+        return Relation("facing", (to,), must, pad=m[1], text=text)
+    if m := re.fullmatch(r"against the (left|right|top|bottom) edge"
+                         r"(?: (inset|over it by) ([\d.]+) ?mm)?", rest):  # fmt: skip
+        far = float(m[3] or 0) * (-1 if m[2] == "over it by" else 1)
+        text = re.sub(r" edge (?=\w)", " edge, ", text)
+        return Relation("against", (m[1],), must, abs(far) if m[2] else None, text=text,
+                        by=(far, 0))  # fmt: skip
+    if m := re.fullmatch(r"level with (\S+)|in the middle of it", rest):
+        return Relation("level", (m[1],) if m[1] else (), must, text=text)
     if m := re.fullmatch(r"where it was(?: within ([\d.]+) ?mm)?", rest):
         return Relation("where", (), must, float(m[1]) if m[1] else None, text=text)
     if m := re.fullmatch(r"turned (90|180|270)", rest):
@@ -767,6 +791,7 @@ def relation(text: str) -> Relation:
     raise ValueError(
         f"'{text}' is no place that I know: 'near X within 3 mm', 'between X and Y', "
         "'left of', 'right of', 'above' or 'below X', 'U2.1 facing up', 'U2.1 facing X', "
-        "'moved 2 mm left 1 mm up', 'turned 90' or 'where it was', each with 'must' before "
-        "it if it is one"
+        "'moved 2 mm left 1 mm up', 'turned 90', 'where it was', 'against the left edge', with "
+        "', inset 2 mm' or ', over it by 2 mm', 'level with X' or 'R1 facing the left edge', each "
+        "with 'must' before it if it is one"
     )

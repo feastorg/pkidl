@@ -63,7 +63,8 @@ COPY src/pkidl/*.py /opt/words/pkidl/
 COPY src/pkidl/parts /opt/words/pkidl/parts
 COPY experiments/topology/change.py experiments/topology/check.py \
       experiments/topology/compact.py experiments/topology/copper.py \
-      experiments/topology/eighths.py experiments/topology/given.py \
+      experiments/topology/edges.py experiments/topology/eighths.py \
+      experiments/topology/given.py \
       experiments/topology/grow.py experiments/topology/hold.py experiments/topology/lay.py \
       experiments/topology/lead.py experiments/topology/letters.py \
       experiments/topology/make.py experiments/topology/move.py experiments/topology/nets.py \

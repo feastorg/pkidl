@@ -20,7 +20,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from change import Area, Change, Way
-from copper import NM, Copper, load
+from copper import NM, Copper, load, read
+from edges import stood
 from given import pinned
 from letters import lettered
 from move import MOST, Answer, solve, told
@@ -129,7 +130,12 @@ def planned(board: Path, file: Path, where: list[Path], name: str, most: int, sa
         raise Wrong(change.told())
     folder, old = OUT / "begun" / name, load(board)
     begin(board, change, library, folder)
-    s = Adder(folder, name, change, names, old)
+    was = stood(read(board), old, {p.ref for p in change.parts.values() if p.instead})
+    s = Adder(folder, name, change, names, old, was)
+    for row, why in s.cannot():
+        change.bad(row, why)
+    if change.wrong:
+        raise Wrong(change.told())
     answer = solve(s, say, most)
     laid = answer.laid or (answer.failed and answer.failed[1])
     assert laid is None or isinstance(laid, Told)
@@ -147,7 +153,7 @@ def planned(board: Path, file: Path, where: list[Path], name: str, most: int, sa
                  if w.row in {a.row for a in pours} for x in w.olds
                  if (o.net, o.layer, o.way) == (x.net, x.layer, x.way)}  # fmt: skip
     begin(board, now, library, folder)
-    other = Adder(folder, name, now, names, old)
+    other = Adder(folder, name, now, names, old, was)
     found = solve(other, say, most)
     if found.laid is None:
         begin(board, change, library, folder)
@@ -312,6 +318,9 @@ def why_nowhere(s: Adder, ref: str) -> str:
             return f": '{r.text}' puts it on {' and '.join(way)}"
     some = s.change.places[ref]
     out = f", where all of this holds: {'; '.join(r.text for r in musts)}"
+    for r in (r for r in musts if r.how == "against"):
+        there = s.beside(ref, r)
+        out += bool(there) * f". At the {r.what[0]} edge there are {', '.join(there)}"
     for r in musts if len(musts) > 1 else ():
         s.change.places[ref] = [x for x in some if x is not r]
         found = any(begun for begun, _ in s.all_begun(None))

@@ -613,6 +613,7 @@ noticed.
 | `change.py` | Reads a change, and holds every name to the board. It goes on after what is wrong |
 | `lead.py` | The shortest way that passes what is said, in order; and what stands in the way if there is none |
 | `putin.py` | The old board with what is new beside it, the places, and the strands of one placement |
+| `edges.py` | Which box is a part's body, how far that is over an edge, and which side is its front, if anything says so |
 | `write.py`, `picture.py` | The commands, and a drawing with the names on it |
 | `tell.py` | What is told, measured on the board that was made |
 | `letters.py` | Names and texts, by the rule of `src/pkidl/silk.py` |
@@ -690,6 +691,7 @@ net that is new, or was parted by a new part, should have the bare track of the 
 
 - Which side of another track a track keeps to. Nothing may cross, so the pads settle that, but not for a track that ends on another.
 - A name for a new via, and so nothing can be said to pass one. A connection of which nothing is said gets two vias at the most.
+- A part at an edge that looks along it, a pin and not the body level with something, or a new hole with no pad.
 - A part on the back, a pair, a way that returns beside a signal, or a zone with nothing in it.
 - An outline of another shape: an edge moves as a whole, with half of the board's outline.
 - How a pour's outline runs, or how it joins its pads.

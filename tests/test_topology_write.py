@@ -442,3 +442,142 @@ label R9: below R9
     pads = [b for fp in parts.values() for _, b in letters.silk._pad_boxes(fp)]
     for thing in (parts["R9"], parts["R8"], *judge.find_all(nodes, "gr_text")):
         assert not any(letters.silk._overlap(letters._box(thing)[1], b) for b in pads)
+
+
+# At an edge
+
+PLUG = """(footprint "PLUG" (layer "F.Cu")
+  (property "Reference" "REF**" (at 0 0) (layer "F.SilkS"))
+  (fp_rect (start -5 -2) (end 1 4) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+  (fp_rect (start -4.75 -1.75) (end 0.75 3.75) (stroke (width 0.1) (type solid)) (layer "F.Fab"))
+  (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))
+  (pad "2" smd rect (at 0 2) (size 1 1) (layers "F.Cu")))"""
+MARKED = PLUG.replace("(pad", """(fp_line (start 0.4 -1.75) (end 0.4 3.75) (layer "Dwgs.User"))
+  (fp_text user "PCB Edge" (at 0.2 1) (layer "Dwgs.User"))
+  (pad""", 1)  # fmt: skip
+SOCKET = small.part("K1", 1, 10, ("1", 0, "A")).replace(
+    "(pad", '(fp_rect (start -3 -1) (end 1 1) (layer "F.Fab")) (pad', 1
+)
+edges = importlib.import_module("edges")
+
+
+def bodied(tmp_path: Path, new, ref: str) -> tuple[float, float, float, float]:
+    """The box round the body of a part of the board that was made, in millimetres."""
+    board = judge.read(tmp_path / "new" / "new.kicad_pcb")
+    (fp,) = (
+        f for f in judge.find_all(board, "footprint") if letters._property(f, "Reference") == ref
+    )
+    lib = importlib.import_module("pkidl.footprint").library_form(fp)
+    x, y, rot, _ = new.poses[ref]
+    return tuple(v / 1e6 for v in edges._moved(  # type: ignore[return-value]
+        edges._turned(edges.body(lib)[0], rot, False).box, x, y))  # fmt: skip
+
+
+def test_which_side_is_the_front_is_known_by_a_mark_or_by_the_shape_or_not():
+    plug, marked, chip = map(sexpr.parse, (PLUG, MARKED, CHIP))
+    assert edges.front(plug, "x:PLUG")[:1] == ("left",)
+    side, _, over = edges.front(
+        marked, "x:PLUG"
+    )  # the mark is on the other side, and is what counts
+    assert side == "right" and abs(over - 0.35) < 1e-6
+    boxed = PLUG.replace("(pad", """(fp_line (start -4.75 3.75) (end 0.75 3.75) (layer "F.Fab"))
+  (fp_line (start 0.75 -1.75) (end 0.75 3.75) (layer "F.Fab"))
+  (fp_text user "pcb edge" (at 0 5) (layer "F.Fab")) (pad""", 1)  # fmt: skip
+    assert edges.front(sexpr.parse(boxed), "x:PLUG")[:1] == ("left",)  # which line is not said
+    assert edges.front(chip, "x:TWO") is None
+    turns = [edges.faces("left", rot, False) for rot in (0, 90, 180, 270)]
+    assert turns == ["left", "down", "right", "up"]
+
+
+@pytest.mark.parametrize(
+    ("said", "i", "at", "turn"),
+    [
+        ("against the left edge", 0, 0, 0),
+        ("against the right edge, inset 2 mm", 2, 38, 180),
+        ("against the top edge, over it by 1.5 mm", 1, -1.5, 270),
+        ("against the bottom edge, over it by 1.5 mm, in the middle of it", 3, 21.5, 90),
+    ],
+)
+def test_a_part_goes_against_an_edge_with_its_front_to_it(put, tmp_path, said, i, at, turn):
+    code, out, new = put(OPEN, f"""
+part J9, USB, x:TWO: 1 A, 2 Y
+part R8, 1k, x:TWO: 1 Y, 2 B
+place J9: must {said}
+""", chip=PLUG)  # fmt: skip
+    assert code == 0 and new is not None, out
+    box = bodied(tmp_path, new, "J9")
+    assert abs(box[i] - at) < 0.003 and new.poses["J9"][2] == turn, out
+    assert f"said, and so: must {said.split(', in ')[0]}" in out
+    assert "chosen: its front " in out
+    if "middle" in said:
+        assert abs((box[0] + box[2]) / 2 - 20) < 0.003
+
+
+def test_a_part_is_level_with_a_pad_and_no_nearer_the_edge_than_its_copper_may_be(put, tmp_path):
+    code, out, new = put(OPEN, """
+part T9, X, x:TWO: 1 X, 2 A
+place T9: must against the left edge, must level with X2.1
+""")  # fmt: skip
+    assert code == 0 and new is not None, out
+    x0, y0, x1, y1 = bodied(tmp_path, new, "T9")
+    assert abs((y0 + y1) / 2 - 5) < 0.003
+    assert "nothing says which side is its front" in out
+    near = min(new.corners[f"T9.{n}"].shapes["F.Cu"].bounds[0] for n in "12")
+    assert x0 >= 0 and (x0 < 0.003 or abs(near - new.rules.edge) < 3000)
+    assert near > new.rules.edge - 3000
+
+
+def test_what_cannot_be_at_an_edge_is_told_before_anything_is_tried(put):
+    code, out, new = put(OPEN, """
+part J9, USB, x:TWO: 1 A, 2 Y
+part R8, 1k, x:TWO: 1 Y, 2 B
+place J9: against the left edge, over it by 4.6 mm
+place R8: level with K1
+""", chip=PLUG)  # fmt: skip
+    assert code == 1 and new is None
+    assert "0.35 mm over the edge" in out and "mm over it at the most" in out
+    assert "say which one, as in 'against the left edge, level with K1'" in out
+    code, out, _ = put(OPEN, "part R9, 1k, x:TWO: 1 A, 2 X\nplace R9: R9 facing the left edge")
+    assert code == 1 and "nothing says which side of R9 is its front" in out
+
+
+def test_a_part_in_the_place_of_one_at_an_edge_keeps_that_edge_and_how_far_it_was_over(
+        put, tmp_path):  # fmt: skip
+    code, out, new = put(
+        OPEN | {"K1": SOCKET}, "exchange K1, USB, x:TWO: 1 A, 2 nothing", chip=PLUG
+    )
+    assert code == 0 and new is not None, out
+    box = bodied(tmp_path, new, "K1")
+    assert abs(box[0] + 2) < 0.003 and new.poses["K1"][2] == 0
+    assert "chosen: 2.00 mm over the left edge, as the old one" in out
+
+
+def test_a_part_over_an_edge_is_over_no_other_and_its_front_may_be_said_by_a_pad(put, tmp_path):
+    code, out, new = put(OPEN, """
+part T9, X, x:TWO: 1 X, 2 A
+place T9: against the right edge, inset 1 mm, T9.1 facing the right edge
+""")  # fmt: skip
+    assert code == 0 and new is not None, out
+    assert new.corners["T9.1"].at[0] > new.corners["T9.2"].at[0]
+    assert "nothing says which side" not in out
+
+
+def test_only_pads_made_for_the_edge_of_a_board_may_be_at_it(put):
+    said = (
+        "part T9, X, x:TWO: 1 X, 2 A\nplace T9: must against the left edge, inset 0 mm, turned 90"
+    )
+    code, out, _ = put(OPEN, said, chip=CHIP.replace("(size 0.8 1)", "(size 0.8 1.6)"))
+    assert code == 1 and "0.00 mm from the edge, and copper keeps 0.5 mm from it" in out
+    code, out, new = put(OPEN, said, chip=CHIP.replace("(size 0.8 1)", "(size 0.8 1.6)").replace(
+        "smd rect", "connect rect"))  # fmt: skip
+    assert code == 0 and new is not None, out
+    assert new.corners["T9.1"].shapes["F.Cu"].bounds[0] == 0
+
+
+def test_an_edge_that_moves_takes_what_comes_in_the_place_of_a_part_at_it(put, tmp_path):
+    code, out, new = put(OPEN | {"K1": SOCKET}, """
+edge left: moved 4 mm right, with K1
+exchange K1, USB, x:TWO: 1 A, 2 nothing
+""", chip=PLUG)  # fmt: skip
+    assert code == 0 and new is not None, out
+    assert new.edges.bounds[0] == 4e6 and abs(bodied(tmp_path, new, "K1")[0] - 2) < 0.003

@@ -24,6 +24,7 @@ import numpy as np
 import shapely
 from change import ANY, NOTHING, TRACK, Change, Edge, Leg, Pass, Relation, Way
 from copper import NM, XY, Copper, load, read
+from edges import FACES, OF_EDGE, SIDES, Stood, body, by_edge, faces, front, inset, made_for, needs
 from given import pinned
 from lay import Laid, Layer
 from lead import Goal, lead, why_not
@@ -43,6 +44,7 @@ from pkidl.circuit import natural
 from pkidl.fill import _layers, _net, _pad_shape, _slit
 from pkidl.footprint import Placement, footprint_path, place
 from pkidl.importer import _property
+from pkidl.intent import Edge as Rim
 from pkidl.intent import Rules, canonical
 from pkidl.keep import _Keeper
 from pkidl.layout import Layout, Seat
@@ -940,19 +942,28 @@ class Adder(Solver):
 
     reach = 4 * NM  # what makes way goes no further, if there is a place that near
 
-    def __init__(self, folder: Path, name: str, change: Change, names: Names, c: Copper) -> None:
+    def __init__(self, folder: Path, name: str, change: Change, names: Names, c: Copper,
+                 stood: dict[str, Stood] | None = None) -> None:  # fmt: skip
         self.change, self.names, self.placed = change, names, change.placed
+        self.over: dict[str, dict[str, float]] = {}  # how far a body may stand over which edges
+        self._at_edges(stood or {})
         self.new = [*change.parts]
         self.homes = homes(c)
         self.open = {n for n, net in nets(c).items() if len(net.split()) > 1}  # not finished before
         Layer.track = _track_of(folder / "before.kicad_pro")
         self.sourceless = False  # whether the board's own source could not be held to
+        for e in change.edges:  # what is new has its place by the edge, wherever that is
+            e.refs = tuple(ref for ref in e.refs if ref not in change.parts)
         move = Move(name, folder, tuple(shift_of(e, c) for e in change.edges),
                     OTHERS + len(self.placed))  # fmt: skip
         super().__init__(move)
+        if holes := [ref for ref in self.placed if ref not in self.k.poses or ref in self.k.held]:
+            raise ValueError(f"{holes[0]} is a hole of the board: it goes only with an edge, as in "
+                             f"'edge left: moved 2 mm right, with {holes[0]}'")  # fmt: skip
         self.pushed = self._pushed() if change.edges else set()
         self.must = {*self.placed} | self.pushed
         self.stuck = []
+        self._fronts(stood or {})
         for ref in {*self.homes} & {*self.k.poses} - {*self.new}:  # to the nanometre
             self.homes[ref] = self._middle(ref, self.was[ref]), self.homes[ref][1]
         self.others -= self.firm()
@@ -962,6 +973,122 @@ class Adder(Solver):
         Added.size = via_of(folder / "before.kicad_pcb")[0]
         for ref in self.new:
             self.before[ref] = None
+
+    def _at_edges(self, stood: dict[str, Stood]) -> None:
+        """Which parts go to an edge: those that are said to, and one that comes in the place of
+        another that was at one, if nothing but its turn is said."""
+        for ref, (side, far, _) in stood.items():
+            some = self.said(ref)
+            if all(r.how in ("turned", "facing", "level") for r in some):
+                text = f"{by_edge(side, far)}, as the old one"
+                some.append(Relation("against", (side,), by=(far / NM, 0), kept=True, text=text))
+            elif far < 0:
+                self.over[ref] = {side: -far}
+        for ref in self.placed:
+            if some := self.rims(ref):
+                self.over[ref] = {r.what[0]: max(-r.by[0] * NM, 0) for r in some}
+
+    def _fronts(self, stood: dict[str, Stood]) -> None:
+        """What is known of the bodies and fronts of what goes to an edge; and a wish that its
+        front is outward, or as that of the part whose place it takes, if nothing is said."""
+        k = self.k
+        nodes = {r: (k.library[p.footprint], p.footprint) for r in self.placed if r in k.poses
+                 for p in [k.circuit.part(r)]}  # fmt: skip
+        self.bodies = {r: body(fp) for r, (fp, _) in nodes.items()}
+        self.front = {r: front(*some) for r, some in nodes.items()}
+        self.free = {r: made_for(fp) for r, (fp, _) in nodes.items()}
+        edge = k.edge if k.edge is not None else shapely.box(*k.board)
+        self.rim = edge.boundary
+        shy = k._shy
+        k._shy = lambda t, x, y, ref="": shy(replace(t, copper=tuple(  # type: ignore[method-assign]
+            c for c in t.copper if c[0] not in self.free.get(ref, ()))), x, y, ref)  # fmt: skip
+        for ref in nodes:
+            some = self.rims(ref)
+            if len(some) == 1 and self.front[ref] and not any(
+                r.how in ("turned", "facing") for r in self.said(ref)):  # fmt: skip
+                way = OF_EDGE[some[0].what[0]]
+                way = (some[0].kept and stood[ref][2]) or way
+                self.said(ref).append(Relation("facing", (way,), pad=ref, kept=True, text=(
+                    f"its front {way}")))  # fmt: skip
+
+    def rims(self, ref: str) -> list[Relation]:
+        """The edges that *ref* is to be against."""
+        return [r for r in self.said(ref) if r.how == "against"]
+
+    def cannot(self) -> Iterator[tuple[int, str]]:
+        """What is said of a part at an edge and can be nowhere, with its row."""
+        for ref in self.placed:
+            row, some = self.change._at.get(ref, 0), self.rims(ref)
+            for r in self.said(ref):
+                if r.how == "facing" and r.pad == ref and self.front.get(ref) is None:
+                    first = min(self.k.nets[ref] or ["1"], key=natural)
+                    yield row, (f"nothing says which side of {ref} is its front: its footprint "
+                                "marks no edge of a board, and its body goes past its pads on no "
+                                "side alone. Say which way one of its pads is then, as in "
+                                f"'{ref}.{first} facing right', or 'turned 90'")  # fmt: skip
+                if r.how == "level" and len(some) != 1:
+                    yield row, (f"'{r.text}' is where along an edge {ref} is: say which one, as in "
+                                f"'against the left edge, {r.text}'")  # fmt: skip
+            if len({SIDES[r.what[0]][0] % 2 for r in some}) < len(some):
+                yield (
+                    row,
+                    f"{ref} cannot be against the {' and the '.join(r.what[0] for r in some)}",
+                )
+            for r in some:
+                turns = [rot for rot in (0, 90, 180, 270) if all(self._turn_is(ref, x, rot)
+                         for x in self.said(ref))] or [0, 90, 180, 270]  # fmt: skip
+                need, pad = min(self._needs(ref, r.what[0], rot) for rot in turns)
+                if r.within is None or need <= round(r.by[0] * NM) + 1:
+                    continue
+                off = r.by[0] - (need - self.k.margin) / NM
+                where = (
+                    f"{off:.2f} mm from the edge" if off >= 0 else f"{-off:.2f} mm over the edge"
+                )
+                most = f"can stand {math.floor(-need / 1e4) / 100:.2f} mm over it at the most"
+                least_ = f"has to be {math.ceil(need / 1e4) / 100:.2f} mm inside it"
+                yield row, (f"'{r.text}' puts {ref}.{pad} {where}, and copper keeps "
+                            f"{self.k.margin / NM:g} mm from it. The body of {ref} "
+                            f"{most if need < 0 else least_}")  # fmt: skip
+
+    def _turn_is(self, ref: str, r: Relation, rot: int) -> bool:
+        """Whether *ref* can be turned so for what is said of its turn alone."""
+        if r.how == "turned" or (r.how == "facing" and r.what[0] in FACES):
+            return self.off(ref, r, {ref: Pose(Length(0), Length(0), rot, False)}) < 1e-6
+        return True
+
+    def _needs(self, ref: str, side: str, rot: float, back: bool = False) -> tuple[int, str]:
+        """How far inside that edge the body of *ref* has to be for its copper, and which pad's."""
+        shape = _turned(self.k.shapes[ref], rot, back)
+        return needs(shape, _turned(self.bodies[ref][0], rot, back).box, side, self.k.margin,
+                     self.free[ref])  # fmt: skip
+
+    def body(self, ref: str, pose: Pose) -> tuple[int, int, int, int]:
+        t = _turned(self.bodies[ref][0], pose.rot, pose.back)
+        return _moved(t.box, pose.x.nm, pose.y.nm)
+
+    def _depth(self, ref: str, r: Relation, rot: float, back: bool) -> float:
+        """How far inside the edge that *r* speaks of the body is to be: as it is said, or else no
+        further than its pads need."""
+        far = round(r.by[0] * NM)
+        return far if r.within is not None else max(far, self._needs(ref, r.what[0], rot, back)[0])
+
+    def _too_far(self, ref: str, pose: Pose) -> bool:
+        """Whether the body stands further over an edge than it may."""
+        return ref in self.over and any(
+            inset(self.rim, side, self.body(ref, pose)) < -far - 2
+            for side, far in self.over[ref].items())  # fmt: skip
+
+    def _level(self, ref: str, r: Relation, poses: dict[str, Pose]) -> tuple[int, list[int]]:
+        """Along which axis *r* is, and the places there that the middle of the body may have."""
+        i = 1 - SIDES[self.rims(ref)[0].what[0]][0] % 2
+        if not r.what:
+            return i, [round(self.rim.bounds[i] + self.rim.bounds[i + 2]) // 2]
+        name = r.what[0]
+        if name in poses and name in self.bodies:
+            b = self.body(name, poses[name])
+            return i, [(b[i] + b[i + 2]) // 2]
+        some = self._box(name, poses)
+        return i, [round(b[i] + b[i + 2]) // 2 for b in some]
 
     def _pushed(self) -> set[str]:
         """The parts that are not clear of what goes with an edge, and were."""
@@ -1003,7 +1130,9 @@ class Adder(Solver):
             k.units.setdefault(r, (r,))
         # What hangs over the edge of the old board may, and what lies by another as it did.
         there = [r for r in circuit if r not in self.new and r not in k.held]
-        over = {r for r in there if not k._fits(r, k._box(r))}
+        for r, sides in self.over.items():
+            k.past[r] = dict.fromkeys(map(Rim, sides))  # type: ignore[arg-type]
+        over = {r for r in there if r not in self.over and not k._fits(r, k._box(r))}
         fits = k._fits
         k._fits = lambda ref, box: ref in over or fits(ref, box)  # type: ignore[method-assign]
         k.beside = {  # type: ignore[attr-defined]
@@ -1089,6 +1218,15 @@ class Adder(Solver):
             return max(far - (r.within or math.inf), r.least - far, 0.0)
         if r.how == "facing":
             return self._facing(ref, r, poses)
+        if r.how == "against":
+            p = poses[ref]
+            far = inset(self.rim, r.what[0], self.body(ref, p)) - self._depth(ref, r, p.rot, p.back)
+            return max(abs(far) / NM - 0.002, 0.0)
+        if r.how == "level":
+            i, some = self._level(ref, r, poses)
+            b = self.body(ref, poses[ref])
+            far = min((abs((b[i] + b[i + 2]) / 2 - v) for v in some), default=0) / NM
+            return max(far - 0.002, 0.0)
         if r.how == "turned":
             return float((poses[ref].rot - self.homes.get(ref, ((0, 0), 0))[1] - r.by[0]) % 360 > 0)
         if r.how in ("where", "moved"):
@@ -1115,6 +1253,13 @@ class Adder(Solver):
             return ["the board's edge or a hole in it"]
         return sorted((o for o in others - {ref} if not clear(self.k, ref, pose, {o})), key=natural)
 
+    def beside(self, ref: str, r: Relation) -> list[str]:
+        """What stands as near to the edge that *r* speaks of as *ref* is deep."""
+        x0, y0, x1, y1 = self.bodies[ref][0].box
+        deep = min(x1 - x0, y1 - y0) + r.by[0] * NM
+        return sorted((o for o in self.start.keys() - {*self.new, ref} if inset(
+            self.rim, r.what[0], self._box(o, self.start)[0]) < deep), key=natural)  # fmt: skip
+
     def _middle(self, ref: str, pose: Pose) -> XY:
         t = _turned(self.k.shapes[ref], pose.rot, pose.back)
         xs, ys = zip(*((x, y) for _, x, y in t.pads), strict=True)
@@ -1123,6 +1268,10 @@ class Adder(Solver):
     def _facing(self, ref: str, r: Relation, poses: dict[str, Pose]) -> float:
         """Whether of the pads of *ref* none is further to that side, or nearer to that thing, and
         some are less so: a pad is on no side of a part whose pads are all as far."""
+        if r.pad == ref:
+            known = self.front.get(ref)
+            return float(not known or faces(
+                known[0], poses[ref].rot, poses[ref].back) != r.what[0])  # fmt: skip
         ((x, y), *_), every = self._at(r.pad, poses), self._at(ref, poses)
         to = r.what[0]
         if to in ("up", "down", "left", "right"):
@@ -1155,6 +1304,8 @@ class Adder(Solver):
         return super().breaks(ref) if ref in self.k.asks else []  # nothing is said of it
 
     def holds(self, poses: dict[str, Pose]) -> bool:
+        if any(self._too_far(r, poses[r]) for r in self.over):
+            return False
         return super().holds(poses) and all(
             self.off(ref, r, poses) < 1e-6 for ref in self.placed for r in self.said(ref) if r.must
         )
@@ -1200,9 +1351,11 @@ class Adder(Solver):
         k, x0y0 = self.k, self.k.board
         exact = [self._home(ref, r) for r in self.said(ref) if r.how in ("where", "moved")]
         # If it is only said to be turned, or in the place of another, it is best where that was.
-        home = ref in self.homes and all(r.how in ("turned", "facing") for r in self.said(ref))
+        home = ref in self.homes and all(
+            r.how in ("turned", "facing", "against") for r in self.said(ref))  # fmt: skip
         exact += [self.homes[ref][0]] if home else []
-        by = [at for r in self.said(ref) if r.how != "facing" for n in r.what
+        rims = self.rims(ref)
+        by = [at for r in self.said(ref) if r.how not in ("facing", "against") for n in r.what
               for at in self._at(n, poses)]  # fmt: skip
         nets_ = {str(n) for n in k.nets[ref].values() if n is not None} - {
             *self.paper.copper.rest.values()}  # fmt: skip
@@ -1216,13 +1369,18 @@ class Adder(Solver):
         grid = [a.ravel() for a in np.meshgrid(np.arange(lo[0], hi[0], GRID),
                                                np.arange(lo[1], hi[1], GRID))]  # fmt: skip
         out = []
-        turns = {_turned(k.shapes[ref], rot, False): rot for rot in (270, 180, 90, 0)}
-        for turned, rot in sorted(turns.items(), key=lambda t: t[1]):  # one that is round has one
+        # One that is round has one turn, if its body has no edge to be at.
+        turns = {(_turned(k.shapes[ref], rot, False), rot * bool(rims)): rot
+                 for rot in (270, 180, 90, 0)}  # fmt: skip
+        for (turned, _), rot in sorted(turns.items(), key=lambda t: t[1]):
             box, middle = turned.box, self._middle(ref, Pose(Length(0), Length(0), rot, False))
-            gx = np.concatenate([[x - middle[0] for x, _ in exact], grid[0]]).astype(np.int64)
-            gy = np.concatenate([[y - middle[1] for _, y in exact], grid[1]]).astype(np.int64)
+            sure = [(x - middle[0], y - middle[1]) for x, y in exact]
+            sure += self._along(ref, rot, poses) if rims else []
+            gx, gy = (np.concatenate([[p[i] for p in sure], grid[i]]).astype(np.int64)
+                      for i in (0, 1))  # fmt: skip
             ok = (gx + box[0] >= lo[0]) & (gx + box[2] <= hi[0]) & (gy + box[1] >= lo[1]) & (
-                gy + box[3] <= hi[1]) | (np.arange(len(gx)) < len(exact))  # fmt: skip
+                gy + box[3] <= hi[1]) & (not any(r.must for r in rims)) | (
+                    np.arange(len(gx)) < len(sure))  # fmt: skip
             over: list[tuple[str, np.ndarray]] = []
             gap = np.full(len(gx), np.inf)  # how far it is from the nearest other part
             for o in poses:
@@ -1240,7 +1398,10 @@ class Adder(Solver):
                     over.append((o, hit))
             some = np.flatnonzero(ok)
             near = np.min([np.hypot(gx[some] - x, gy[some] - y) for x, y in by], axis=0)
-            for n in some[np.argsort(near, kind="stable")][:1200].tolist():
+            near[some < len(sure)] -= REACH * 100 * bool(rims)  # those at the edge are all tried
+            for n in some[np.argsort(near, kind="stable")][
+                : 1200 + len(sure) * bool(rims)
+            ].tolist():
                 pose = Pose(Length(int(gx[n])), Length(int(gy[n])), rot, False)
                 now = {**poses, ref: pose}
                 broken = [r for r in self.said(ref) if self.off(ref, r, now) > 1e-6]
@@ -1249,8 +1410,13 @@ class Adder(Solver):
                 out_ = frozenset(o for o, hit in over if hit[n])
                 cost = self.wires(ref, now) + BROKEN * len(broken) + MAKES_WAY * len(out_)
                 cost += max(0.0, SPARE - gap[n] / NM) + 4 * max(0.0, 0.5 - gap[n] / NM)
+                cost += sum(HOME * self.off(ref, r, now) for r in broken if
+                            r.how in ("against", "level"))  # fmt: skip
                 if home:
-                    cost += HOME * math.dist(self._middle(ref, pose), exact[-1]) / NM
+                    off = [*map(int, np.subtract(self._middle(ref, pose), exact[-1]))]
+                    for r in rims:  # how far it is from the edge is said, and only the rest is not
+                        off[SIDES[r.what[0]][0] % 2] = 0
+                    cost += HOME * math.hypot(*off) / NM
                 out.append((cost, pose, out_))
         out.sort(key=lambda t: (t[0], str(t[1])))
         kept: list[tuple[float, Pose, frozenset[str]]] = []
@@ -1265,10 +1431,36 @@ class Adder(Solver):
                     break
         return kept
 
+    def _along(self, ref: str, rot: int, poses: dict[str, Pose]) -> list[XY]:
+        """Where the origin of *ref* may be with its body at the edges that it is against: at what
+        it is level with, where it was, and all along."""
+        rims, b = self.rims(ref), _turned(self.bodies[ref][0], rot, False).box
+        j, ends = 1 - SIDES[rims[0].what[0]][0] % 2, [round(v) for v in self.rim.bounds]
+        if len(rims) > 1:  # in a corner there is one place
+            n = SIDES[rims[1].what[0]][0]
+            some = [ends[n] - b[n]]
+        else:
+            some = [v - (b[j] + b[j + 2]) // 2 for r in self.said(ref) if r.how == "level"
+                    for v in self._level(ref, r, poses)[1]]  # fmt: skip
+            if ref in self.homes:
+                none = Pose(Length(0), Length(0), rot, False)
+                some.append(self.homes[ref][0][j] - self._middle(ref, none)[j])
+            some += range(ends[j] - b[j], ends[j + 2] - b[j + 2] + 1, GRID)
+        out = []
+        for along in some:
+            at = [0, 0]
+            at[j] = along
+            for r in rims:
+                n, way = SIDES[r.what[0]]
+                far = inset(self.rim, r.what[0], _moved(b, *at))
+                at[n % 2] += way * (far - round(self._depth(ref, r, rot, False)))
+            out.append((at[0], at[1]))
+        return out
+
     def _clear(self, ref: str, pose: Pose, of: set[str], poses: dict[str, Pose]) -> bool:
         was, self.k.poses = self.k.poses, {**poses, ref: pose}
         try:
-            return clear(self.k, ref, pose, of)
+            return not self._too_far(ref, pose) and clear(self.k, ref, pose, of)
         finally:
             self.k.poses = was
 

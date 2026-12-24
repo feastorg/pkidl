@@ -17,6 +17,7 @@ import numpy as np
 import shapely
 from change import Change, Pass, Way
 from copper import NM, XY, Copper, Groups, load
+from edges import AT, OF_EDGE, SIDES, by_edge, faces, inset
 from given import Scene
 from hold import Holder
 from lay import Laid
@@ -176,9 +177,10 @@ class Made:
         for ref in change.placed:
             yield f"  {ref}: {'; '.join(whereabouts(s, ref, self.poses))}"
             for r in s.said(ref):
-                yield (f"    said, and so: {r.text}" if s.off(ref, r, self.poses) < 1e-6 else
+                so = "chosen" if r.kept else "said, and so"
+                yield (f"    {so}: {r.text}" if s.off(ref, r, self.poses) < 1e-6 else
                        f"    GIVEN UP: {r.text}")  # fmt: skip
-            if ref in s.homes and not s.said(ref):
+            if ref in s.homes and all(r.kept for r in s.said(ref)):
                 far = math.dist(s._middle(ref, self.poses[ref]), s.homes[ref][0]) / NM
                 yield f"    chosen: it stands {far:.1f} mm from where the old one did"
             elif not s.said(ref):
@@ -451,8 +453,33 @@ def whereabouts(s: Adder, ref: str, poses: dict) -> Iterator[str]:
         if across > 0:
             near[how] = min(near.get(how, (math.inf, "")), (off[how], o))
     yield ", ".join(f"{how} {o} ({far / NM:.1f} mm)" for how, (far, o) in sorted(near.items()))
+    yield from at_edges(s, ref, poses)
     pads = [f"{ref}.{n}" for n in s.k.nets[ref]]
     yield f"turned {poses[ref].rot}, with {_first(s, pads, poses)}"
+
+
+def at_edges(s: Adder, ref: str, poses: dict) -> Iterator[str]:
+    """How the body of a part stands to each edge that it is at or is to be against, and where its
+    front is."""
+    pose, said = poses[ref], {r.what[0]: r for r in s.rims(ref)}
+    far = {side: inset(s.rim, side, s.body(ref, pose)) for side in SIDES}
+    some = [side for side in SIDES if side in said or far[side] <= AT]
+    for side in some:
+        out = f"its body, by its {s.bodies[ref][1]}, is {by_edge(side, far[side])}"
+        if side in said and said[side].within is None and (
+            far[side] / NM > said[side].by[0] + 0.005):  # fmt: skip
+            pad = s._needs(ref, side, pose.rot, pose.back)[1]
+            out += f", for {ref}.{pad} is to be {s.k.margin / NM:g} mm from it"
+        yield out
+    if (known := s.front[ref]) and some:
+        way = faces(known[0], pose.rot, pose.back)
+        yield f"its front is {way or 'askew'}, for {known[1]}"
+        mark = known[2]
+        if mark is not None and way == OF_EDGE[some[0]] and abs(mark + far[some[0]] / NM) > 0.05:
+            how = f"over it by {mark:.2f} mm" if mark > 0 else f"inset {-mark:.2f} mm"
+            yield f"that mark is at the edge with '{how}'"
+    elif said and not any(r.how in ("turned", "facing") for r in s.said(ref)):
+        yield "nothing says which side is its front: if it has one, say how it is turned"
 
 
 def _first(s: Adder, pads: list[str], poses: dict) -> str:

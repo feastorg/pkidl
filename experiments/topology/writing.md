@@ -20,7 +20,7 @@ One statement to a line, in any order. `#` begins a comment.
 | Line | It says |
 |---|---|
 | `part R20, 1k, Resistors_SMD:R_0805: 1 /TX, 2 /TX_OUT` | A new part: its name, value and footprint, and the net of every pad. A pad that stays open is `3 nothing` |
-| `exchange D3, BAT54, SOT-23: 1 /IN, 2 nothing, 3 /OUT` | Another part in the place of one that is there. It stands as near to there as it can, unless `place` says more, and its tracks and pours are joined to its new pads |
+| `exchange D3, BAT54, SOT-23: 1 /IN, 2 nothing, 3 /OUT` | Another part in the place of one that is there. It stands as near to there as it can, unless `place` says more, at the same edge and as far over it if it was at one, and its tracks and pours are joined to its new pads |
 | `remove R7, D2` | Parts go, with the ends of tracks that only they had. What they joined stays joined |
 | `place R20: near P5.2 within 6 mm, must below P5` | Where a part goes, a new one or one that is there |
 | `edge left: moved 4 mm right, with P1 MH1 MH2` | An edge moves, with that half of the outline and the parts and holes named. What is then in the way moves too |
@@ -38,6 +38,12 @@ and Y`; `left of X`, `right of X`, `above X`, `below X`, for all of the part; `R
 mm left 1 mm up`; `turned 90`, anticlockwise; `where it was within 1 mm`. X is a part or a pad. **Distances are
 from the middle of a pad to the middle of a pad**, of the same net if there is one, and to the middle of a via.
 Up to five small parts may be moved to make way. Connectors never are.
+
+**At an edge:** `place J4: against the left edge`, and then `, inset 2 mm` or `, over it by 1.5 mm`; `in the middle of it` or
+`level with U1.7` for where along it. It is the body that is measured, by the footprint's drawing or else its courtyard. Copper
+keeps the board's distance whatever is said. `J4 facing the left edge` is its front: a line that the footprint marks as the
+board's edge, or the side where its body goes well past its pads. You are told by which. If neither says, turn it by a
+pad: `J4.1 facing right`. With no way round said, a front that is known goes outward.
 
 **`must`** before a place, a width or a `flow` means: so, or no board. Without it, it is wished for, and if it
 cannot be you are told `GIVEN UP`.
