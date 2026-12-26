@@ -111,3 +111,8 @@ opposite edges. Without it one board that passed had them at right angles, and w
 fewest parts: `usb2serial-CH340G` (20), `qrp_swr_meter` (21) and `rxadc_14` (35).
 
 **The time limit** is 15 minutes a target, four at once, as in practice.
+
+**How the three count**, set down before anything held back was made. `usb2serial` compiles for its own board. `rxadc` compiles, and KiCad finds a
+via joined to nothing and a pad with too few spokes. `qrp-swr-meter` does not compile: its meter stands on posts with parts beneath it, and
+pkidl takes a part with holes to fill both faces. That is a thing a real board has and the language cannot say, so **its targets count as failed**
+and are not left out. The figure without it is given beside.
