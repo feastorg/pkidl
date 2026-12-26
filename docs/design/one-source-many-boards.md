@@ -1,0 +1,62 @@
+# One source, many boards
+
+Written 2026-12-26, before any of it was run. **Status: agreed as the next thing to be tried.**
+
+## The question
+
+A hardware description language earns its place by being compiled: the same source, for another target,
+without being written again. `bench/README.md` has tried pkidl at small changes to a finished board,
+where it lost, twice. That is the case that suits a language least. This is the case that suits it best,
+and it has never been tried.
+
+**Does a board file that compiles for one board compile, unchanged, for others?**
+
+pkidl as it is in `src/` is what is tried. It compiles board files now, with its own placement and
+Freerouting. The compiler of `compiler.md` has not started from a source yet. What fails here is what that has to do
+better, and what does not fail need not be built.
+
+## The sources
+
+Every board file in `corpus/` and `bench/revisions/` that compiles today for its own board, with no kept layout.
+One that does not is told, and left out.
+
+## The targets
+
+By rule, the same for every source, so that none is chosen for being easy or hard:
+
+| | Target | What changes |
+|---|---|---|
+| **W** | Wider | Width by 1.25, height by 0.8. The area is the same |
+| **H** | Higher | Width by 0.8, height by 1.25 |
+| **S** | Smaller | Both by 0.95 |
+| **C** | A corner off | A square of a fifth of the shorter side is cut from the corner that holds the fewest of the board's holes, the lower right of equals |
+| **R** | A coarser maker | Track and clearance each a quarter more than the source asks |
+| **P** | Smaller passives | Each 0805 resistor and capacitor becomes 0603, and each 1206 becomes 0805 |
+
+What is fixed from outside goes with the nearest corner of the outline, or with the middle of an edge if it is nearer to that. Only
+the target changes: outline, holes, rules, footprints. **Not a line of what the source says about the board is touched.** A number in a source
+that only suits its own outline is then a fault of the source or of the language, and that is a finding.
+
+A target that no layout could meet, bodies that do not fit in the area or a hole on a hole, is named before it is compiled, with the
+reason, and left out.
+
+## What counts
+
+A target has passed when KiCad finds no error that the footprints do not have by themselves, nothing is unconnected, the circuit is the
+source's, and each stated current has its copper. The first compile counts, with no second try and no line changed.
+
+- **Four of five targets pass, or more:** the claim holds for boards like these. Then the same is asked of an agent with KiCad files alone,
+  for time and for what it gets wrong.
+- **Fewer than half:** these sources describe one board each, as a drawing does. What failed says why.
+- **Between:** what failed is sorted by its cause, and the commonest is mended first.
+
+Each failure is put down to one of: the source has a number for its own outline; placement found nothing; placement found something poor; the
+router could not finish; the copper for a current; a fault in pkidl.
+
+These are small boards of two layers, and their sources were written for pkidl by those who knew it.
+
+## When I would say it cannot be done
+
+One test does not show that. I would say it only if all of these had failed, each tried honestly and more than once: one source to many
+boards; a block used again on boards it was not made for; a board from its source alone, against an agent, on boards of a size where drawing is slow;
+and electrical mistakes, with the source and without it.
