@@ -57,6 +57,101 @@ I looked at a render of each board that passed. A person would accept 23 of the 
 
 Of the rest, `solar-charger` S and P leave the lower right empty, and `nextbusclock` H its middle.
 
+## The targets that were held back, 2026-12-26
+
+**17 of 43 passed, 40 %.** That is fewer than half. This is the figure that counts: the targets were made when the
+solver was finished, each was compiled once, and nothing was changed after.
+
+| | Passed | With the first floorplan alone | If the nine that the musts rule out count as failed |
+|---|---|---|---|
+| All | **17 of 43, 40 %** | 12, 28 % | 17 of 52, 33 % |
+| Without `qrp-swr-meter` | 17 of 38, 45 % | 12, 32 % | 17 of 47, 36 % |
+| The ten old sources | 16 of 32, 50 % | 12, 38 % | 16 of 36, 44 % |
+| The three new sources | 1 of 11, 9 % | 0 | 1 of 16, 6 % |
+| The new ones without `qrp-swr-meter` | 1 of 6, 17 % | 0 | 1 of 11, 9 % |
+
+W2 is 1.4 by 0.72, H2 is 0.72 by 1.4, S2 is 0.9 both ways, and C2 has a quarter of the shorter side off a corner. A
+number is the wishes given up. A dash is a target left out, and `musts` one that the source's musts rule out.
+
+| Source | W2 | H2 | S2 | C2 |
+|---|---|---|---|---|
+| `esp12-breakout` | no place | musts | **pass**, 3 | **pass**, 0 |
+| `nextbusclock` | **pass**, 0 | **pass**, 0 | **pass**, 0 | **pass**, 0 |
+| `BB-PWR-8009` | router, 2 | musts | musts | router, 3 |
+| `DualLM317BenchSupply` | **pass**, 15 | **pass**, 8 | no place | **pass**, 8 |
+| `SparkFun` | no place | **pass**, 5 | router, 6 | no place |
+| `fan` | **pass**, 1 | **pass**, 4 | pkidl, 0 | **pass**, 0 |
+| `motor-driver` | copper, 2 | **pass**, 2 | copper, 1 | **pass**, 0 |
+| `solar-charger` | router | copper, 2 | router | router |
+| `usb-parallel` | – | **pass**, 1 | – | no place |
+| `usb-serial-card` | no place | – | – | musts |
+
+| Source | W | H | S | C | R | P |
+|---|---|---|---|---|---|---|
+| `usb2serial` | pkidl, 1 | musts | no place | musts | **pass**, 0 | – |
+| `qrp-swr-meter` | language | language | language | language | language | – |
+| `rxadc` | musts | no place | musts | musts | router, 0 | router, 0 |
+
+No board gave up a must. The 17 that passed gave up 47 wishes in all, 31 of them on `DualLM317BenchSupply`; eight
+gave up none.
+
+### Why they failed
+
+`causes-held-back.json` has the first cause of each of the 26, with the evidence.
+
+- **Placement found nothing, 8.** Two are impossible, and I had not seen it beforehand: on `SparkFun` W2 and C2 the
+  standoffs leave 7.63 and 8.39 mm of an edge for a connector of 8.80. They count as failed. The other six are not
+  shown to be impossible. Four of those are refused for a drawn outline or a body that has to be on the board or clear
+  of a hole, where the pads have room: on `usb2serial` S the outline of the header is 0.34 mm too long for the round
+  corners. On `usb-serial-card` W2 and `DualLM317BenchSupply` S2 the search found none, and the two parts it blames do
+  fit together.
+- **The router, 8.** I looked at the boards, and at a drawing of the first floorplan of the three `solar-charger` that
+  had no board after 900 s. The placement is to blame on `SparkFun` S2, `solar-charger` W2 and S2, and partly on
+  `BB-PWR-8009` W2. On `SparkFun` S2 the transistor is 15 mm from the fuse it is to be within 8 mm of, and the 2 A
+  between them cuts the ground to pieces. `rxadc` had one floorplan in its 900 s.
+- **The language cannot say it, 5.** All of `qrp-swr-meter`: parts beneath a meter that stands on posts.
+- **Copper for a current, 3.** On `motor-driver` W2 and S2 a phase leaves the driver 0.20 mm wide where 1.5 A needs
+  0.308. On `solar-charger` H2 it is 0.2 mm for 6 A, with the coil 23 mm from where it was to be.
+- **A fault in pkidl, 2.** Copper 0.20 mm from a hole where KiCad asks 0.25: a pad by the peg hole of another part
+  (`fan` S2), and a track by a slot that is on no net (`usb2serial` W).
+- Pads and fill come first nowhere. `solar-charger` H2 and `rxadc` P have a pad with one spoke as well.
+
+### How the ones that passed look
+
+I looked at a render of all 17, and would accept 9. Not these:
+
+- **`esp12-breakout` S2.** The headers are at right angles again. The must that was added for this holds each header to
+  its edge, and P2 is at its edge standing on end. That one lies down each long edge is still in a comment only.
+- **`nextbusclock` W2.** The two digits of one number are 46 mm apart.
+- **`DualLM317BenchSupply` W2, H2 and C2.** On W2 the twelve resistors are scattered. On H2 one jack is half way down the
+  board from the other. On C2 the power switch is on the far side of the heatsink from the jacks, and a comment has it
+  by them.
+- **`fan` W2, H2 and C2.** Parts are under the heads of the mounting screws: pads of C9 and C3 are 1.94 mm from the middle of
+  a hole, and on C2 a pin of the encoder is at 2.09. The source says nothing of screws. I did not look for this on the
+  49 above.
+
+Of the 9, `motor-driver` H2 has the battery's + 2.69 mm from the middle of a hole, `nextbusclock` H2 is bare in its
+middle, and `usb2serial` R has none of its connectors' labels printed, for want of room.
+
+### How it was done
+
+- **Left out**, in `left-out-held-back.json`, written before the first compile. Six by the program, as before:
+  `usb-parallel` W2 and S2, `usb-serial-card` H2 and S2, and P of `usb2serial` and `qrp-swr-meter`, which have no part of
+  those sizes. **Nine more by the musts**, each with its sum: the headers of `rxadc` need 38.26 mm of an edge, say, and
+  S has 37.16. In practice such a target counted as failed, so both figures are above. These nine were compiled all the
+  same, and none was built.
+- The program would have left out `usb-parallel` C2 too, by a sum that is no proof. It stayed in, and failed. The first
+  set left out C of the same source by that sum.
+- **The corner.** The four are put in order by the holes in the square, and equals in the order the first set used:
+  lower right, lower left, upper right, upper left. The second is cut. That is the lower left for nine, and the
+  upper right for `usb-parallel`, which has only the two on the right.
+- `qrp-swr-meter` has hollow corners, which `retarget.py` had not met: it would have been 1.18 times as wide where 1.25
+  is asked, and could not have been cut. `held_back.py` makes these as the document says, and makes W, H, S and C of the
+  ten old sources just as `retarget.py` does.
+- **Time.** 48 min 34 s for 52 compiles, four at once on 12 cores. Seven ran to 900 s. A container that is no part of this
+  took 2 to 5 cores of the machine when I looked. Four boards of the first set compiled again just before took 36 to
+  52 s, where they had taken 36 to 97.
+
 ## How it works
 
 - **A wish is one thing one statement asks** (`wishes.py`): an edge and the inset from it, a place along it,
@@ -135,3 +230,12 @@ uv run python experiments/floorplan/trial.py judge             # results.jsonl, 
 `INPUTS` is a directory with `circuit.json`, `mechanical.json` and `footprints/`. What the footprints have wrong
 by themselves is `bare-drc.json` in `own`, `R` and `P`, made as `experiments/retarget/README.md` says, after
 `make`, which deletes what was built. `make`, `compile` and `judge` take a source and targets as well.
+
+The held-back targets are the same with `held_back.py`, which keeps its boards in `build/floorplan-held/`:
+
+```sh
+uv run python experiments/floorplan/held_back.py make          # and left-out-held-back.json
+uv run python experiments/floorplan/held_back.py compile       # 50 minutes
+uv run python experiments/floorplan/held_back.py bare          # then KiCad on each bare.kicad_pcb
+uv run python experiments/floorplan/held_back.py judge         # results-held-back.jsonl, 4 minutes
+```

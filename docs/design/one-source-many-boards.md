@@ -116,3 +116,26 @@ fewest parts: `usb2serial-CH340G` (20), `qrp_swr_meter` (21) and `rxadc_14` (35)
 via joined to nothing and a pad with too few spokes. `qrp-swr-meter` does not compile: its meter stands on posts with parts beneath it, and
 pkidl takes a part with holes to fill both faces. That is a thing a real board has and the language cannot say, so **its targets count as failed**
 and are not left out. The figure without it is given beside.
+
+### What came of it, 2026-12-26
+
+**17 of 43 passed, 40 %. That is fewer than half, so the claim does not hold yet** (`experiments/floorplan/README.md`).
+
+| | Passed |
+|---|---|
+| All | 17 of 43, 40 % |
+| The ten old sources | 16 of 32 |
+| The three new ones | **1 of 11** |
+| Of all, those that a designer would accept, by one reading of the pictures | **9 of 43** |
+
+Fifteen targets were left out beforehand. Nine of them are ruled out by what their own sources say must hold; counted as failed, as in practice, it is
+17 of 52.
+
+- **Practice flattered it.** 57 % on the boards it was built with, 40 % on others, and one in eleven on sources written by somebody else.
+- **There is no one cause.** No place found, 8; the router, 8; a thing that the language cannot say, 5; copper for a current, 3; faults in pkidl, 2.
+- **A board can pass and be of no use.** Eight of the 17 are not what a designer wants, and mostly for something that the source says in a comment or not
+  at all: headers that lie *along* an edge, two digits that belong together, screws that need room. The breadboard headers
+  went wrong again after I had marked them, for my mark held the edge and not the direction.
+- No must was given up, and nothing was changed after the targets were made.
+
+This is the first of the four things that would all have to fail, and it has failed once.
