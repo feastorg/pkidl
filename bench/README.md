@@ -347,3 +347,28 @@ against the `free` attempt of the calibration: 4 parts moved, and 0.22 of the tr
 
 One attempt against one attempt shows no more than that. It decides what is built next, and is
 not the comparison of twelve pairs.
+
+### What came of it, 2026-12-23
+
+**It lost.** The board does not pass the gates: its outline is the old one. By the rule that ends it.
+
+| `usb-parallel-revised` | Gates | Parts in `moved` | Track disturbed | Vias disturbed | Minutes | Tokens written |
+|---|---|---|---|---|---|---|
+| `free`, calibration | pass | 4 of 20 | 0.22 | 0.18 | 8 | 48,000 |
+| `words` | **the outline** | 4 of 20 | 0.25 | 0.12 | **79** | 96,000 |
+| pkidl at `d9e7eef`, proof | pass | 6 of 20 | 0.59 | 0.49 | 4 | |
+
+- **Why the gate was failed.** The tool moves an edge with that half of the outline, and here only the edge moves. That it
+  could say no other outline had been written down before the run, and I did not see that the revision asks for one.
+  The attempt said plainly that its board was not to be made, and left a second with the outline put right by hand,
+  which is not the tool's and does not count.
+- **It would not have won with the outline.** 4 parts and 0.25 is no better than 4 and 0.22, and would have gone to my judgement. The two
+  boards are much alike: the same four parts moved, to nearly the same places.
+- **It took ten times as long.** `put` hung on a `must flow`, and crashed once. In 25 of 112 calls the attempt opened the tool's
+  source to find out why.
+- **What it wrote is not what the words are for.** `must near U1.15 within 4.9 mm at least 4.55 mm`, `must moved 0.88 mm left 3.55 mm
+  up`: it knew where it wanted each part, and had to work out the words that would make the tool put it there.
+  Those are coordinates by another name.
+
+So with topology between what is meant and the copper, a change disturbs far less than it did with pkidl
+before, and no less than with an agent that has the KiCad file alone, who is much quicker. One attempt, on one small board.
