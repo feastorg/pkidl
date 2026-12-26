@@ -9,6 +9,22 @@ Step 2 of the charter, done 2026-11-11, in two halves:
   OpenSCAD, SKiDL, Amaranth and Chisel, atopile's own language, UI constraint layout,
   Terraform and Pulumi, and evidence on APIs for LLM agents.
 
+Five more, done 2026-12-26 for [`is-it-possible.md`](../design/is-it-possible.md), on whether a language for boards is
+possible and worth having:
+
+- [`board-design-problems.md`](board-design-problems.md): what goes wrong in board design, what it costs and who has
+  it (respins, search for information, late faults, lost reasons, review).
+- [`readable-sources-elsewhere.md`](readable-sources-elsewhere.md): where a readable source replaced hand work and
+  where it did not (CAD, TeX, user interfaces, cloud set-ups, music, PLCs, knitting, maps, buildings).
+- [`limits-of-compiling-boards.md`](limits-of-compiling-boards.md): whether a board can be compiled at all, with
+  measurements of the corpus boards and a trial of five general rules (`experiments/limits/`).
+- [`agents-and-boards.md`](agents-and-boards.md): what agents that design boards get right and wrong, and which form
+  of input serves them (PrimePCB, RAC, SchGen and others).
+- [`reuse-and-variants.md`](reuse-and-variants.md): what is laid out again between revisions and boards of public
+  KiCad projects, and what the tools can reuse.
+
+The summary below is of the first two, and was written before the other five.
+
 Every claim in them carries its source; claims not confirmed from a primary source are
 marked unverified. Two were re-checked against the primary source for this summary:
 KiCad's IPC API needs a running GUI in KiCad 9 and 10, with headless `kicad-cli`

@@ -64,6 +64,35 @@ assembly, without sight of a board or a result (`bench/retarget.toml`). Letterin
 has a layout that the language is known not to be able to say: it counts, and the result is told without it as well. The
 pilot is `fan-H2`.
 
+## What the first line of work found, 2026-12-26
+
+Five surveys, three essays that each argue one side, and two checks that tried to refute them (`docs/survey/`, `docs/design/arguments/`).
+
+- **I know of no reason in principle that a board cannot be compiled.** The corpus boards ask for 2 to 14 % of their wiring room. Even the essay
+  against does not say that it is impossible. It says that it is not worth having.
+- **The dear problems are not in the drawing.** They are in facts that nobody wrote down, that disagree, or that were not checked: what a part needs, what mates with what, why
+  a thing is as it is. The figures are thin, and no survey of what causes respins gives its sample.
+- **Relations beat coordinates where that was tested.** In one controlled trial by others (nine models, 98 tasks, one solver for all) coordinates passed 23 %, requirements alone
+  74 %, relations 91 %. The boards are synthetic, and nobody has repeated it.
+- **The same circuit in another shape is rare in public projects**: 1 of 188 revisions, or 15 counted loosely. Circuitry shared with another
+  board and laid out afresh is commoner, 34 of 81 related pairs. For companies nobody has counted.
+- **Nine boards that a designer would accept was too kind.** Seven of the 17 that passed could be put to the lists written since. All seven miss points, and three of
+  them were among the nine.
+
+**Where the essays meet.** All three keep the same thing: what a board is for, what it needs, with reasons, written so that a program can hold the board to it. They part over what else there
+should be. The one against says that arrangement in a source is either a crutch for a weak solver or tied to one outline. The one for gives up the whole board
+as the unit, and says that the *block* is what should be compiled. The one from a blank sheet would write a page of purpose and compile nothing.
+
+So there are three things to find out, and each could end one of them.
+
+| | Question | Trial | It ends |
+|---|---|---|---|
+| 1 | Does writing down what a board is for find faults that would otherwise be made? | First revisions of boards whose faults are known, checked with such a page and without | The page, and most of the case for any source |
+| 2 | Does a source of arrangement do better than the same needs as a list, with the same solver? | The six boards above, with a third way: the list and general rules, and no board file | The language of arrangement |
+| 3 | Is a block that is written once better than one that is copied and mended? | One converter, on three boards picked after it is frozen | The compiler |
+
+The bars for each are written here before it is run.
+
 ## When I would say no
 
 As in `one-source-many-boards.md`: when each claim in the table has been tried honestly, more than once and with its commonest fault mended in between, and none has held. Or sooner, if

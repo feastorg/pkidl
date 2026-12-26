@@ -1,0 +1,68 @@
+{"board": "esp12-breakout_ESP12Breakout", "scale": 1.0, "layers": "two", "parts": 8, "unmade": 0, "given": 0, "tried": 1, "connections": 26, "seconds": 19, "apart": 4.1, "wiring": 1.04}
+{"board": "nextbusclock_NextBusClockV1", "scale": 1.0, "layers": "two", "parts": 26, "unmade": 0, "given": 0, "tried": 3, "connections": 77, "seconds": 312, "apart": 27.6, "wiring": 0.48}
+{"board": "qrp_swr_meter_swr_meter_rev_a", "scale": 1.0, "layers": "two", "parts": 21, "failed": "no place was found for all of PA1, R5, clear of each other, on the board", "seconds": 32}
+{"board": "BB-PWR-8009_BB-PWR-8009_revA", "scale": 1.0, "layers": "two", "parts": 12, "unmade": 0, "given": 0, "tried": 2, "connections": 21, "seconds": 78, "apart": 3.0, "wiring": 0.86}
+{"board": "DualLM317BenchSupply_DualLM317BenchSupply", "scale": 1.0, "layers": "two", "parts": 45, "unmade": 0, "given": 1, "tried": 3, "connections": 88, "seconds": 348, "apart": 34.2, "wiring": 1.02}
+{"board": "OpenMPPT_OpenMPPT", "scale": 1.0, "layers": "two", "failed": "no time", "seconds": 600}
+{"board": "SparkFun_Soft_Power_Switch_Mk2_Soft_Power_Switch", "scale": 1.0, "layers": "two", "parts": 30, "unmade": 0, "given": 1, "tried": 1, "connections": 58, "seconds": 120, "apart": 9.5, "wiring": 0.81}
+{"board": "free-of-charge_BMS", "scale": 1.0, "layers": "two", "failed": "no time", "seconds": 600}
+{"board": "UProgrammer-Hardware_Programmer", "scale": 1.0, "layers": "two", "failed": "no time", "unmade": 4, "late": true, "seconds": 600}
+{"board": "bldc-gimbal-1d_gimbal-board", "scale": 1.0, "layers": "two", "parts": 30, "unmade": 0, "given": 0, "tried": 1, "connections": 84, "seconds": 443, "apart": 16.1, "wiring": 0.9}
+{"board": "fan_controller_fan_controller", "scale": 1.0, "layers": "two", "parts": 49, "unmade": 0, "given": 0, "tried": 1, "connections": 103, "seconds": 77, "apart": 16.6, "wiring": 0.96}
+{"board": "NRC2016_usb_sio", "scale": 1.0, "layers": "two", "parts": 26, "failed": "no place was found for C6, P1, U2 with all of this holding: place(C6, near=U2.8, within=8 mm): within=8 mm of U2.8 (generic.py:91); and the parts on the board, clear of each other and of what is fixed on it (generic.py:91)", "seconds": 339}
+{"board": "pcb-usb-ft245r-parallel-adapter_pcb-usb-ft245r-parallel-adapter", "scale": 1.0, "layers": "two", "parts": 23, "failed": "no place was found for all of J1, clear of each other, on the board", "seconds": 36}
+{"board": "usb2serial-CH340G_USB2TTL-CH340G", "scale": 1.0, "layers": "two", "parts": 20, "unmade": 0, "given": 1, "tried": 1, "connections": 42, "seconds": 23, "apart": 6.3, "wiring": 0.92}
+{"board": "a123-battery-integration_BCM", "scale": 1.0, "layers": "two", "failed": "no time", "unmade": 0, "late": true, "seconds": 600}
+{"board": "icehat_icehat", "scale": 1.0, "layers": "two", "failed": "no time", "unmade": 33, "late": true, "seconds": 600}
+{"board": "rxadc_14_rxadc_14", "scale": 1.0, "layers": "two", "failed": "no time", "unmade": 10, "late": true, "seconds": 600}
+{"board": "esp12-breakout_ESP12Breakout", "scale": 1.0, "layers": "planes", "parts": 8, "unmade": 0, "given": 0, "tried": 1, "connections": 19, "seconds": 6}
+{"board": "nextbusclock_NextBusClockV1", "scale": 1.0, "layers": "planes", "parts": 26, "unmade": 0, "given": 0, "tried": 1, "connections": 36, "seconds": 65}
+{"board": "qrp_swr_meter_swr_meter_rev_a", "scale": 1.0, "layers": "planes", "parts": 21, "failed": "no place was found for all of PA1, R3, R5, SW1, clear of each other, on the board", "seconds": 12}
+{"board": "BB-PWR-8009_BB-PWR-8009_revA", "scale": 1.0, "layers": "planes", "parts": 12, "unmade": 0, "given": 0, "tried": 2, "connections": 14, "seconds": 18}
+{"board": "DualLM317BenchSupply_DualLM317BenchSupply", "scale": 1.0, "layers": "planes", "parts": 45, "unmade": 0, "given": 2, "tried": 2, "connections": 58, "seconds": 89}
+{"board": "OpenMPPT_OpenMPPT", "scale": 1.0, "layers": "planes", "failed": "no time", "unmade": 1, "late": true, "seconds": 600}
+{"board": "SparkFun_Soft_Power_Switch_Mk2_Soft_Power_Switch", "scale": 1.0, "layers": "planes", "parts": 30, "unmade": 0, "given": 3, "tried": 1, "connections": 29, "seconds": 20}
+{"board": "free-of-charge_BMS", "scale": 1.0, "layers": "planes", "failed": "no time", "seconds": 600}
+{"board": "UProgrammer-Hardware_Programmer", "scale": 1.0, "layers": "planes", "parts": 73, "unmade": 0, "given": 0, "tried": 2, "connections": 93, "seconds": 392}
+{"board": "bldc-gimbal-1d_gimbal-board", "scale": 1.0, "layers": "planes", "parts": 30, "unmade": 0, "given": 0, "tried": 1, "connections": 44, "seconds": 96}
+{"board": "fan_controller_fan_controller", "scale": 1.0, "layers": "planes", "parts": 49, "unmade": 0, "given": 0, "tried": 1, "connections": 47, "seconds": 58}
+{"board": "NRC2016_usb_sio", "scale": 1.0, "layers": "planes", "parts": 26, "failed": "no place was found for all of P1, U2, clear of each other, on the board", "seconds": 219}
+{"board": "pcb-usb-ft245r-parallel-adapter_pcb-usb-ft245r-parallel-adapter", "scale": 1.0, "layers": "planes", "parts": 23, "failed": "no place was found for all of J1, clear of each other, on the board", "seconds": 26}
+{"board": "usb2serial-CH340G_USB2TTL-CH340G", "scale": 1.0, "layers": "planes", "parts": 20, "unmade": 0, "given": 1, "tried": 1, "connections": 16, "seconds": 18}
+{"board": "a123-battery-integration_BCM", "scale": 1.0, "layers": "planes", "parts": 67, "unmade": 0, "given": 0, "tried": 1, "connections": 68, "seconds": 312}
+{"board": "icehat_icehat", "scale": 1.0, "layers": "planes", "parts": 36, "unmade": 9, "given": 1, "tried": 4, "connections": 58, "seconds": 370}
+{"board": "rxadc_14_rxadc_14", "scale": 1.0, "layers": "planes", "parts": 35, "unmade": 1, "given": 0, "tried": 6, "connections": 55, "seconds": 318}
+{"board": "esp12-breakout_ESP12Breakout", "scale": 1.4, "layers": "two", "parts": 8, "unmade": 0, "given": 0, "tried": 1, "connections": 26, "seconds": 6}
+{"board": "nextbusclock_NextBusClockV1", "scale": 1.4, "layers": "two", "parts": 26, "unmade": 0, "given": 0, "tried": 1, "connections": 77, "seconds": 60}
+{"board": "qrp_swr_meter_swr_meter_rev_a", "scale": 1.4, "layers": "two", "parts": 21, "unmade": 0, "given": 0, "tried": 1, "connections": 35, "seconds": 16}
+{"board": "BB-PWR-8009_BB-PWR-8009_revA", "scale": 1.4, "layers": "two", "parts": 12, "unmade": 0, "given": 0, "tried": 1, "connections": 21, "seconds": 5}
+{"board": "DualLM317BenchSupply_DualLM317BenchSupply", "scale": 1.4, "layers": "two", "parts": 45, "unmade": 0, "given": 0, "tried": 3, "connections": 88, "seconds": 142}
+{"board": "OpenMPPT_OpenMPPT", "scale": 1.4, "layers": "two", "failed": "no time", "unmade": 0, "late": true, "seconds": 600}
+{"board": "SparkFun_Soft_Power_Switch_Mk2_Soft_Power_Switch", "scale": 1.4, "layers": "two", "parts": 30, "unmade": 0, "given": 0, "tried": 2, "connections": 58, "seconds": 60}
+{"board": "free-of-charge_BMS", "scale": 1.4, "layers": "two", "failed": "no time", "seconds": 600}
+{"board": "UProgrammer-Hardware_Programmer", "scale": 1.4, "layers": "two", "failed": "no time", "unmade": 2, "late": true, "seconds": 600}
+{"board": "bldc-gimbal-1d_gimbal-board", "scale": 1.4, "layers": "two", "parts": 30, "unmade": 0, "given": 0, "tried": 1, "connections": 84, "seconds": 250}
+{"board": "fan_controller_fan_controller", "scale": 1.4, "layers": "two", "parts": 49, "unmade": 0, "given": 0, "tried": 3, "connections": 103, "seconds": 209}
+{"board": "NRC2016_usb_sio", "scale": 1.4, "layers": "two", "parts": 26, "unmade": 0, "given": 2, "tried": 2, "connections": 81, "seconds": 117}
+{"board": "pcb-usb-ft245r-parallel-adapter_pcb-usb-ft245r-parallel-adapter", "scale": 1.4, "layers": "two", "parts": 23, "unmade": 0, "given": 2, "tried": 1, "connections": 59, "seconds": 60}
+{"board": "usb2serial-CH340G_USB2TTL-CH340G", "scale": 1.4, "layers": "two", "parts": 20, "unmade": 0, "given": 0, "tried": 1, "connections": 42, "seconds": 9}
+{"board": "a123-battery-integration_BCM", "scale": 1.4, "layers": "two", "failed": "no time", "unmade": 0, "late": true, "seconds": 600}
+{"board": "icehat_icehat", "scale": 1.4, "layers": "two", "failed": "no time", "unmade": 31, "late": true, "seconds": 600}
+{"board": "rxadc_14_rxadc_14", "scale": 1.4, "layers": "two", "failed": "no time", "unmade": 6, "late": true, "seconds": 600}
+{"board": "esp12-breakout_ESP12Breakout", "scale": 1.4, "layers": "planes", "parts": 8, "unmade": 0, "given": 0, "tried": 1, "connections": 19, "seconds": 4}
+{"board": "nextbusclock_NextBusClockV1", "scale": 1.4, "layers": "planes", "parts": 26, "unmade": 0, "given": 0, "tried": 1, "connections": 36, "seconds": 11}
+{"board": "qrp_swr_meter_swr_meter_rev_a", "scale": 1.4, "layers": "planes", "parts": 21, "unmade": 0, "given": 0, "tried": 1, "connections": 28, "seconds": 14}
+{"board": "BB-PWR-8009_BB-PWR-8009_revA", "scale": 1.4, "layers": "planes", "parts": 12, "unmade": 0, "given": 0, "tried": 1, "connections": 14, "seconds": 6}
+{"board": "DualLM317BenchSupply_DualLM317BenchSupply", "scale": 1.4, "layers": "planes", "parts": 45, "unmade": 0, "given": 0, "tried": 1, "connections": 58, "seconds": 67}
+{"board": "OpenMPPT_OpenMPPT", "scale": 1.4, "layers": "planes", "parts": 42, "unmade": 2, "given": 1, "tried": 6, "connections": 66, "seconds": 488}
+{"board": "SparkFun_Soft_Power_Switch_Mk2_Soft_Power_Switch", "scale": 1.4, "layers": "planes", "parts": 30, "unmade": 0, "given": 0, "tried": 1, "connections": 29, "seconds": 7}
+{"board": "free-of-charge_BMS", "scale": 1.4, "layers": "planes", "failed": "no time", "seconds": 600}
+{"board": "UProgrammer-Hardware_Programmer", "scale": 1.4, "layers": "planes", "parts": 73, "unmade": 0, "given": 0, "tried": 3, "connections": 93, "seconds": 242}
+{"board": "bldc-gimbal-1d_gimbal-board", "scale": 1.4, "layers": "planes", "parts": 30, "unmade": 0, "given": 0, "tried": 1, "connections": 44, "seconds": 98}
+{"board": "fan_controller_fan_controller", "scale": 1.4, "layers": "planes", "parts": 49, "unmade": 0, "given": 0, "tried": 1, "connections": 47, "seconds": 57}
+{"board": "NRC2016_usb_sio", "scale": 1.4, "layers": "planes", "parts": 26, "unmade": 0, "given": 0, "tried": 1, "connections": 58, "seconds": 44}
+{"board": "pcb-usb-ft245r-parallel-adapter_pcb-usb-ft245r-parallel-adapter", "scale": 1.4, "layers": "planes", "parts": 23, "unmade": 0, "given": 2, "tried": 1, "connections": 32, "seconds": 47}
+{"board": "usb2serial-CH340G_USB2TTL-CH340G", "scale": 1.4, "layers": "planes", "parts": 20, "unmade": 0, "given": 0, "tried": 1, "connections": 16, "seconds": 9}
+{"board": "a123-battery-integration_BCM", "scale": 1.4, "layers": "planes", "parts": 67, "unmade": 0, "given": 0, "tried": 1, "connections": 68, "seconds": 244}
+{"board": "icehat_icehat", "scale": 1.4, "layers": "planes", "parts": 36, "unmade": 7, "given": 0, "tried": 4, "connections": 58, "seconds": 213}
+{"board": "rxadc_14_rxadc_14", "scale": 1.4, "layers": "planes", "parts": 35, "unmade": 5, "given": 0, "tried": 6, "connections": 55, "seconds": 383}
