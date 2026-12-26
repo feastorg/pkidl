@@ -60,3 +60,40 @@ These are small boards of two layers, and their sources were written for pkidl b
 One test does not show that. I would say it only if all of these had failed, each tried honestly and more than once: one source to many
 boards; a block used again on boards it was not made for; a board from its source alone, against an agent, on boards of a size where drawing is slow;
 and electrical mistakes, with the source and without it.
+
+## What came of it, 2026-12-26
+
+**13 of 49 targets passed, 27 %.** By the rule above these sources describe one board each. All ten compile for their own
+(`experiments/retarget/README.md`).
+
+| Target | W | H | S | C | R | P |
+|---|---|---|---|---|---|---|
+| Passed | 2 of 9 | 1 of 9 | 1 of 9 | 1 of 9 | 4 of 9 | 4 of 4 |
+
+- **28 of the 36 that failed were refused before anything was routed.** Fifteen for a number in the source that suits one
+  outline, twelve because placement found nothing, one for a fault in pkidl. Several of those have a place: a switch only had to slide along its
+  edge, and pkidl does not try that.
+- Six were not finished by the router, one was short of copper for its current, two are faults in pkidl.
+- Another size of part, which leaves the outline alone, passed each time.
+
+So it is level 2 that is missing, as `compiler.md` has it: a floorplan that is searched and not only checked, and a source whose
+wishes may give way. It says nothing yet against the claim itself.
+
+## The second try
+
+**What is built.** A floorplan solver, in place of putting parts down one at a time: relations as graphs, a search over sides and places,
+and the strengths of `source-language.md`. What a source says of arrangement is *prefer*, its numbers too. What it needs is *must*: the
+distance of a capacitor from its pin, a current, a grid that something outside fixes, a connector's edge and that it faces out. A source may
+be gone over **once** to mark its musts, before any target is tried. Nothing else in it changes. The router stays as it is.
+
+**What it is tried on.** The 49 targets above have been seen, and are for building with. What counts is on others, made by the same
+program when the solver is finished and not before:
+
+- every source: width and height by 1.4 and 0.72, and by 0.72 and 1.4; both by 0.9; a quarter of the shorter side off the corner that holds the *second* fewest holes;
+- **three new sources**, for boards of the corpus that have none, by somebody who has the guide to the language and has not seen the solver or the targets, and
+  the six targets of each.
+
+Targets that no layout could meet are named beforehand, as before.
+
+**What counts** is as before, with the same bars, four of five and a half, and two things more. Every wish given up is counted and told. And a board
+fails that gives up a *must*, however clean it is.
