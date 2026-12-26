@@ -74,6 +74,27 @@ the other face to make room.
 Mark what the board is of no use without, and no more: a must that cannot hold is no board, and a
 wish that is given up is told.
 
+## Needs with words of their own
+
+`from kinds import at_edge, mates, close, legible, clear, room, screws, cool, anywhere`. Each says something that
+is so of a finished board or is not, whoever drew it, and is added with `board.add(...)`:
+
+| Say | Means |
+|---|---|
+| `must(at_edge(j1, opens=Edge.LEFT, within=1 * mm))` | j1 is at an edge, whichever there is room at, and the left side of its footprint as that is drawn faces out over it, no more than 1 mm in. Nothing is before it. `to=Edge.TOP` where the outside fixes which edge. `past=(2 * mm, 5 * mm)`, or one number for the most, where it stands out over the edge |
+| `must(at_edge(p1, within=5 * mm))` | with no `opens=`, its row of pins lies along the edge, the middles of the nearest no more than 5 mm in |
+| `must(mates([p1, p2], apart=22.86 * mm))` | their rows of pins are parallel and so far apart. `apart=` takes the least and the most as well, `grid=2.54 * mm` has them on one grid, `level=True` their first pins level, and `in_line=True` puts them end to end, `apart` from first pin to first pin. `next=Edge.RIGHT`: the next is on that side of the one before, as its footprint is drawn, and all are turned one way |
+| `must(close(c1.pin(1), u1.pin(4), 3 * mm))` | the gap between the two pads is no more than 3 mm |
+| `legible(j1, j2)` | there is room by them for all that their labels say, on their own face |
+| `clear([sw1], [j1, j2], 5 * mm)` | outline to outline, each of the first is 5 mm or more from each of the others |
+| `room(sw1, Edge.LEFT, 10 * mm)` | no other part is before that side of it, as its footprint is drawn. `both_sides=True` is of both faces |
+| `screws(3.2 * mm)` | no part, and no copper but ground's, is so near the middle of a mounting hole, on either face |
+| `cool(u1.pin(9), vias=5)` | so many vias in that pad, through to the other face, where its net needs a pour and no part is |
+| `anywhere(r1, r2)` | they go where their wires are shortest |
+
+The first five are wishes without `must(...)`, which takes the whole of them. The rest are never
+given up. An outline is the part's courtyard where it has one.
+
 ## Parts, pins, nets
 
 - `board["U1"]`, `board.parts("R1..R5", "C2")`, `u1.pin(3)`, `u1.pin_on("GND")`.

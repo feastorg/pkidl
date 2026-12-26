@@ -1,0 +1,30 @@
+# Breadboard supply: a buck converter that makes 3.3 V at up to 1.5 A, between two pairs of pins
+# that go into a breadboard.
+
+[[mates]]
+parts = ["P1", "P2"]
+apart = 7.62
+grid = 2.54
+why = "they go into one breadboard, on both sides of its middle"
+
+[[near]]
+pins = ["C1.1", "U1.4"]
+within = 2.5
+why = "the input current of the buck is switched there"
+
+[[near]]
+pins = ["L1.1", "U1.3"]
+within = 3
+why = "the switched node is to be short, for it radiates"
+
+[[current]]
+way = ["P1", "U1.4", "U1.3", "L1", "P2"]
+amps = 1.5
+
+[[current]]
+way = ["P2", "GND", "P1"]
+amps = 1.5
+
+[rules]
+track = 0.25
+clearance = 0.2

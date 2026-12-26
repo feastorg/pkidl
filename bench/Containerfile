@@ -1,7 +1,7 @@
 # What an attempt runs in, and what a finished board is checked in: one KiCad for both.
 # `free` has no trace of pkidl, `pkidl` is the same with the library installed, `source` that with
-# the compiler of a board's source, and `proxy` is the one way out of any, to the model's API and
-# nowhere else.
+# the compiler of a board's source, `needs` is `free` with the same compiler of a list of needs, and
+# `proxy` is the one way out of any, to the model's API and nowhere else.
 # Built by bench/run.py from the root of the repository.
 
 FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS proxy
@@ -90,8 +90,9 @@ WORKDIR /work
 FROM pkidl AS source
 USER root
 COPY bench/compiler.py experiments/floorplan/clash.py experiments/floorplan/floor.py \
-      experiments/floorplan/floorplan.py experiments/floorplan/search.py \
-      experiments/floorplan/strength.py experiments/floorplan/wishes.py \
+      experiments/floorplan/floorplan.py experiments/floorplan/kinds.py \
+      experiments/floorplan/search.py experiments/floorplan/strength.py \
+      experiments/floorplan/wishes.py \
       /opt/compile/
 RUN printf '%s\n' '#!/bin/sh' 'exec /opt/venv/bin/python /opt/compile/compiler.py "$@"' \
       > /usr/local/bin/compile \
@@ -99,5 +100,24 @@ RUN printf '%s\n' '#!/bin/sh' 'exec /opt/venv/bin/python /opt/compile/compiler.p
     && chmod -R a+rX /opt/compile && /opt/venv/bin/python -m compileall -q /opt/compile
 # So that a source runs by `python` too: it imports `must` from there.
 ENV PYTHONPATH=/opt/compile
+USER 1000
+WORKDIR /work
+
+# `free`, and the same compiler, which here takes a list of needs and no board file: the solver and
+# the router are those of `source`, file for file. The library is there for the compiler, and
+# `python` has it no more than in `free`.
+FROM free AS needs
+USER root
+COPY src/pkidl/*.py /opt/compile/pkidl/
+COPY src/pkidl/parts /opt/compile/pkidl/parts
+COPY bench/compiler.py experiments/floorplan/clash.py experiments/floorplan/floor.py \
+      experiments/floorplan/floorplan.py experiments/floorplan/kinds.py \
+      experiments/floorplan/needs.py experiments/floorplan/search.py \
+      experiments/floorplan/strength.py experiments/floorplan/wishes.py \
+      /opt/compile/
+RUN printf '%s\n' '#!/bin/sh' 'exec /opt/venv/bin/python /opt/compile/compiler.py "$@"' \
+      > /usr/local/bin/compile \
+    && chmod 755 /usr/local/bin/compile \
+    && chmod -R a+rX /opt/compile && /opt/venv/bin/python -m compileall -q /opt/compile
 USER 1000
 WORKDIR /work

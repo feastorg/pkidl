@@ -21,6 +21,7 @@ BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parent
 SOLVER = ROOT / "experiments" / "floorplan"
 GUIDE = "source-guide.md"
+LIST, LIST_GUIDE = "needs.toml", "needs-guide.md"
 
 
 @cache

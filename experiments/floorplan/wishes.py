@@ -9,22 +9,25 @@ be said, so that a search looks at exactly that place too.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
 
 import numpy as np
-from strength import firm, held_to
+from kinds import AtEdge, Close, Legible, Mates
+from strength import firm, held_to, marked
 
 from pkidl.circuit import Pin
-from pkidl.intent import Align, Edge, Inside, Place, Row, Statement
+from pkidl.intent import Align, Edge, Inside, Label, Place, Row, Statement
 from pkidl.placement import _SIDE, _lies, _Shape, _Solver, _swung, _turned
 
 MM = 1_000_000
+PRINT = 1_000_000  # nanometres: how high and how wide a letter is that is printed
 HOLDS = 2e-6  # millimetres a wish may be short and still hold: rounding, and no more
 EDGES = (Edge.LEFT, Edge.TOP, Edge.RIGHT, Edge.BOTTOM)
 TURNS = (0, 90, 180, 270)
+ROUND = (Edge.TOP, Edge.LEFT, Edge.BOTTOM, Edge.RIGHT)  # as a footprint is turned
 Get = Callable[[str], "At"]
 Short = Callable[[Get], Any]
 
@@ -107,6 +110,40 @@ def closest(a: At, b: At, mine: frozenset[str], theirs: frozenset[str]) -> Any:
     return best
 
 
+def gap(a: At, b: At, mine: frozenset[str], theirs: frozenset[str]) -> Any:
+    """How much room there is between the copper of the nearest of two parts' pads."""
+    key = ("gap", id(b), mine, theirs)
+    if key in a.memo:
+        return a.memo[key][1]
+    best = None
+    for n, p in a.body.shape.copper:
+        for m, q in b.body.shape.copper:
+            if (not mine or n in mine) and (not theirs or m in theirs):
+                x = np.maximum(np.maximum(a.x + p[0] - b.x - q[2], b.x + q[0] - a.x - p[2]), 0)
+                y = np.maximum(np.maximum(a.y + p[1] - b.y - q[3], b.y + q[1] - a.y - p[3]), 0)
+                d = x * x + y * y
+                best = d if best is None else np.minimum(best, d)
+    best = np.sqrt(0.0 if best is None else best)
+    a.memo[key] = b, best  # with *b*, as in ``closest``
+    return best
+
+
+def axis(pads: Sequence[tuple[str, int, int]], box: Sequence[int]) -> int | None:
+    """The way a part's row of pins lies as its footprint is drawn, across or down, or that of its
+    longer side: None where neither is the longer."""
+    xs, ys = [p[1] for p in pads] or [0], [p[2] for p in pads] or [0]
+    w, h = max(xs) - min(xs), max(ys) - min(ys)
+    w, h = (w, h) if w != h else (box[2] - box[0], box[3] - box[1])
+    return None if w == h else int(h > w)
+
+
+def faced(side: Edge, rot: int, back: bool) -> Edge:
+    """The edge that a side of a footprint is turned to."""
+    if back and side in (Edge.TOP, Edge.BOTTOM):  # mirrored before it is turned
+        side = Edge.BOTTOM if side is Edge.TOP else Edge.TOP
+    return ROUND[(ROUND.index(side) + rot // 90) % 4]
+
+
 def more(v: Any) -> Any:
     return np.maximum(v, 0) / MM
 
@@ -144,11 +181,23 @@ class Said:
             for s in k.asks[ref]:
                 if id(s) in k.origin:
                     self._near(s, k.origin[id(s)], k.pad[id(s)], True)
+        for s in statements:
+            if isinstance(s, AtEdge):
+                self._at_edge(s, bool(marked(s)))
+            elif isinstance(s, Mates):
+                for a, b in zip(s.parts, s.parts[1:], strict=False):
+                    self._mates(s, a.ref, b.ref, bool(marked(s)))
+            elif isinstance(s, Close):
+                self._close(s, bool(marked(s)))
         self.of: dict[str, list[Wish]] = {ref: [] for ref in self.refs}
         for w in self.wishes:
             for ref in w.refs:
                 if ref in self.of:
                     self.of[ref].append(w)
+        labels = [s for s in statements if isinstance(s, Label)]
+        for s in statements:
+            for part in s.parts if isinstance(s, Legible) else ():
+                self._legible(s, part.ref, [b for b in labels if b.part == part], bool(marked(s)))
 
     def body(self, ref: str, rot: int) -> Body:
         if (ref, rot) not in self.bodies:
@@ -184,7 +233,7 @@ class Said:
                 short=lambda get: 0.0 if get(ref).rot == rot else 1.0,
                 got=lambda get: f"turned {(get(ref).rot - rot) % 360} degrees from that",
             )
-        elif edges := k._edges(ref):
+        elif edges := k._edges(ref) if ref in k.asks else {}:
             ways = k._rots(ref)
             s = next(iter(edges.values()))
             if len(ways) < 4:
@@ -491,6 +540,268 @@ class Said:
 
             self._add(a, b, said=s, what=f"grid={s.grid}", must=True, short=short, aim=aim,
                       kind="grid", got=lambda get: "off it")  # fmt: skip
+
+    # The kinds of need that pkidl has no word for
+
+    def _at_edge(self, s: AtEdge, must: bool) -> None:
+        ref, k = s.part.ref, self.k
+        if ref in k.held:
+            return
+        back = self.back[ref]
+        if s.opens is not None and s.to is not None and must:
+            ways = tuple(r for r in self.turns[ref] if faced(s.opens, r, back) is s.to)
+            self.turns[ref] = ways or self.turns[ref]
+        lies = axis(k.shapes[ref].pads, k.shapes[ref].box)
+
+        def edges(rot: int) -> list[Edge]:
+            """The edges it may be at, turned so."""
+            if s.opens is not None:
+                way = faced(s.opens, rot, back)
+                return [way] if s.to in (None, way) else []
+            some = [s.to] if s.to is not None else [Edge.LEFT, Edge.TOP, Edge.RIGHT, Edge.BOTTOM]
+            along = None if lies is None else (lies + rot // 90) % 2
+            return [e for e in some if along is None or along == (_SIDE[e][0] + 1) % 2]
+
+        def span(at: At, edge: Edge) -> tuple[Any, Any]:
+            """Between what its origin may be, across the edge: further out, and further in."""
+            i, out = _SIDE[edge]
+            side, line = k.board[i], self.line(ref, at.body, edge, None, False)
+            if s.opens is None:
+                if s.within is None:
+                    return line, line
+                pads = [p[1 + i % 2] for p in at.body.pads] or [at.body.box[i]]
+                near = max(pads) if out > 0 else min(pads)
+                return side - near, side - out * s.within.nm - near
+            most, least = (0, 0) if s.past is None else (s.past[1].nm, s.past[0].nm)
+            far = side - at.body.box[i] + out * most
+            if s.past is not None and least:
+                return far, side - at.body.box[i] + out * least
+            within = side - at.body.box[i] - out * (s.within.nm if s.within is not None else 0)
+            return far, within if s.within is not None else min(line, within, key=lambda v: v * out)
+
+        def short(get: Get) -> Any:
+            at, best = get(ref), None
+            for edge in edges(at.rot):
+                i, out = _SIDE[edge]
+                v = at.y if i % 2 else at.x
+                far, near = span(at, edge)
+                d = more((v - far) * out) + more((near - v) * out)
+                best = d if best is None else np.minimum(best, d)
+            return 10.0 if best is None else best
+
+        def aim(_: str, at: At, __: Get) -> tuple[list, list]:
+            out: tuple[list, list] = ([], [])
+            for edge in edges(at.rot):
+                out[_SIDE[edge][0] % 2].extend(dict.fromkeys(span(at, edge)))
+            return out
+
+        what = f"opens over {s.to or 'an edge'}" if s.opens is not None else (
+            f"along {s.to or 'an edge'}")  # fmt: skip
+        self._add(ref, said=s, what=what, must=must, short=short, aim=aim, kind="edge",
+                  got=lambda get: f"{off(float(short(get)) * MM)} from it"
+                  if edges(get(ref).rot) else "turned another way")  # fmt: skip
+
+    def _mates(self, s: Mates, a: str, b: str, must: bool) -> None:
+        """What *b* is to *a*, the one before it."""
+        if a in self.k.held and b in self.k.held:
+            return
+
+        def first(at: At) -> tuple[int, int]:
+            pads = [p for p in at.body.pads if p[0]]
+            return next((p for p in pads if p[0] == "1"), pads[0])[1:]
+
+        def way(at: At) -> tuple[int, bool]:
+            """The axis its row of pins is along, and whether the first is at the near end."""
+            spans = [(min(v), max(v)) for v in zip(*(p[1:] for p in at.body.pads if p[0]),
+                                                   strict=True)]  # fmt: skip
+            i = int(spans[1][1] - spans[1][0] > spans[0][1] - spans[0][0])
+            return i, 2 * first(at)[i] <= sum(spans[i])
+
+        def turned(get: Get) -> float:
+            one, two = way(get(a)), way(get(b))
+            return float(one != two if s.next is not None or s.level else one[0] != two[0])
+
+        said = f"{a} and {b} "
+        self._add(b, a, said=s, what=said + ("turned one way" if s.next or s.level else "parallel"),
+                  must=must, short=turned, kind="turned", got=lambda get: "not so")  # fmt: skip
+        least, most = (v.nm for v in s.apart) if s.apart is not None else (0, None)
+        grid = s.grid.nm if s.grid is not None else 0
+
+        def steps(at: At) -> tuple[int, int, list[int]]:
+            """The axis from *a* to *b*, which way along it, and each distance there may be."""
+            i = way(at)[0] if s.in_line else 1 - way(at)[0]
+            sign = 0
+            if s.next is not None:
+                j, sign = _SIDE[faced(s.next, at.rot, self.back[a])]
+                if j % 2 != i:
+                    raise ValueError(f"{s}: {s.next} of {a} is not the way its next one is")
+            long = self.k.board[2 + i] - self.k.board[i]
+            top = long if most is None else min(most, long)
+            if not grid or least == most:
+                return i, sign, [least, top]
+            steps = range(-(-(least - 1000) // grid), (top + 1000) // grid + 1)
+            return i, sign, [n * grid for n in steps]
+
+        def short(get: Get) -> Any:
+            one, two = get(a), get(b)
+            (ax, ay), (bx, by) = first(one), first(two)
+            d = (two.x + bx - one.x - ax, two.y + by - one.y - ay)
+            i, sign, some = steps(one)
+            far = d[i] * sign if sign else np.abs(d[i])
+            if not some:
+                return 10.0
+            if grid and least != most:
+                total = np.minimum.reduce([np.abs(far - v) for v in some])
+            else:
+                total = np.maximum(some[0] - far, 0) + np.maximum(far - some[1], 0) * (
+                    most is not None)  # fmt: skip
+            side = d[1 - i]
+            if s.in_line or s.level:
+                total = total + np.abs(side)
+            elif grid:
+                total = total + np.abs(side - np.round(side / grid) * grid)
+            return total / MM
+
+        def aim(who: str, at: At, get: Get) -> tuple[list, list]:
+            other = get(a if who == b else b)
+            i, sign, some = steps(other if who == b else at)
+            there, mine = first(other), first(at)
+            by = 1 if who == b else -1
+            out: tuple[list, list] = ([], [])
+            for j, v in enumerate((other.x, other.y)):
+                zero = v + there[j] - mine[j]
+                if j == i:
+                    out[j].extend(zero + by * w * d for d in some for w in
+                                  ((sign,) if sign else (1, -1)))  # fmt: skip
+                elif s.in_line or s.level:
+                    out[j].append(zero)
+                elif grid:
+                    lo, hi = self.k.board[j], self.k.board[j + 2]
+                    out[j].extend(
+                        at_ for n in range(-60, 61) if lo <= (at_ := zero + n * grid) <= hi
+                    )
+            return out
+
+        def got(get: Get) -> str:
+            one, two = get(a), get(b)
+            (ax, ay), (bx, by) = first(one), first(two)
+            return (f"{b} is {off(two.x + bx - one.x - ax)} across and "
+                    f"{off(two.y + by - one.y - ay)} down from {a}")  # fmt: skip
+
+        self._add(b, a, said=s, what=said + "as far apart as that", must=must, short=short, aim=aim,
+                  got=got, kind="mates")  # fmt: skip
+        self.wishes[-1].pull = [(b, a, frozenset(), frozenset(), 0.3)]
+        if must and s.next is not None and least == most and (s.in_line or s.level):
+
+            def there(at: At, its: At) -> tuple[Any, Any]:
+                x, y = aim(b, at, lambda _: its)
+                return x[0], y[0]
+
+            self.tied.setdefault(b, (a, there))  # the two go together
+
+    def _legible(self, s: Legible, ref: str, labels: list[Label], must: bool) -> None:
+        """Room for what is printed by a part: for its pins in a strip along either side of their
+        row, or along both for a double one, and for the part itself along any side."""
+        k, back = self.k, self.back[ref]
+        if ref in k.held or not labels:
+            return
+
+        def strips(rot: int) -> list[list[tuple[int, int, int, int]]]:
+            """What may be free, of which one of each list has to be."""
+            body, out = self.body(ref, rot), []
+            x0, y0, x1, y1 = box = body.box
+            pins = {pin.number: len(text) for b in labels for pin, text in b.pins}
+            at = [(x, y, pins[n]) for n, x, y in body.pads if n in pins]
+            if at:
+                along = axis(body.pads, box) or 0
+                lines = sorted({p[1 - along] for p in at})
+                for line in {lines[0], lines[-1]}:
+                    some = [p for p in at if p[1 - along] == line]
+                    a = min(p[along] for p in some) - PRINT // 2
+                    b = max(p[along] for p in some) + PRINT // 2
+                    deep = max(p[2] for p in some) * PRINT + PRINT // 2
+                    pair = [(x0 - deep, a, x0, b), (x1, a, x1 + deep, b)] if along else (
+                        [(a, y0 - deep, b, y0), (a, y1, b, y1 + deep)])  # fmt: skip
+                    one = len(lines) == 1
+                    out.append(pair if one else pair[:1] if line == lines[0] else pair[1:])
+            for b in labels:
+                if b.text is not None:
+                    n, deep = len(b.text) * PRINT // 2, PRINT * 3 // 2
+                    x, y = (x0 + x1) // 2, (y0 + y1) // 2
+                    out.append([(x - n, y0 - deep, x + n, y0), (x - n, y1, x + n, y1 + deep)])
+                    out[-1] += [(x0 - deep, y - n, x0, y + n), (x1, y - n, x1 + deep, y + n)]
+            return out
+
+        ways = {rot: strips(rot) for rot in TURNS}
+        through = k.shapes[ref].through
+        others = [o for o in k.shapes if o != ref and o not in k.held
+                  and (k.shapes[o].through or self.back[o] == back)]  # fmt: skip
+        fixed = [box for f, box, holed in k.fixed if holed or f.back == back or through]
+        lo, hi = [k.board[i] + 500_000 for i in (0, 1)], [k.board[i] - 500_000 for i in (2, 3)]
+
+        def short(get: Get) -> Any:
+            at, still, moving = get(ref), list(fixed), []
+            for o in others:
+                try:
+                    a = get(o)
+                except KeyError:  # it has no place yet
+                    continue
+                box = (a.x + a.body.box[0], a.y + a.body.box[1], a.x + a.body.box[2],
+                       a.y + a.body.box[3])  # fmt: skip
+                (moving if isinstance(a.x, np.ndarray) else still).append(box)
+            grid = isinstance(at.x, np.ndarray)
+            there: Any = np.array(still, dtype=np.float64).reshape(-1, 4).T
+            if grid:
+                there = there[:, :, None, None]
+
+            def taken(s: tuple[int, int, int, int]) -> Any:
+                x0, y0, x1, y1 = at.x + s[0], at.y + s[1], at.x + s[2], at.y + s[3]
+                past = (np.maximum(lo[0] - x0, 0) + np.maximum(lo[1] - y0, 0)
+                        + np.maximum(x1 - hi[0], 0) + np.maximum(y1 - hi[1], 0))  # fmt: skip
+
+                def over(b: Any) -> Any:
+                    across = np.minimum(x1 - b[0], b[2] - x0)
+                    return np.maximum(np.minimum(across, np.minimum(y1 - b[1], b[3] - y0)), 0)
+
+                return past + over(there).sum(axis=0) + sum(over(b) for b in moving)
+
+            total: Any = 0.0
+            for some in ways[at.rot]:
+                total = total + np.minimum.reduce([taken(s) for s in some])
+            return total / MM
+
+        self._add(ref, said=s, what=f"room for what is printed by {ref}", must=must, short=short,
+                  kind="name",
+                  got=lambda get: f"{off(float(short(get)) * MM)} of it is taken")  # fmt: skip
+        for o in (ref, *others):
+            if o in self.of:
+                self.of[o].append(self.wishes[-1])
+
+    def _close(self, s: Close, must: bool) -> None:
+        one, other = ((e.part.ref, frozenset((e.number,))) if isinstance(e, Pin)
+                      else (e.ref, frozenset()) for e in (s.one, s.other))  # fmt: skip
+        if one[0] in self.k.held:
+            one, other = other, one
+        (ref, mine), (by, pin) = one, other
+        if ref in self.k.held:
+            return
+        limit = s.within.nm
+
+        def far(get: Get) -> Any:
+            return gap(get(ref), get(by), mine, pin)
+
+        def aim(who: str, at: At, get: Get) -> tuple[list, list]:
+            o = get(by if who == ref else ref)
+            names = (mine, pin) if who == ref else (pin, mine)
+            pads = [[(x, y) for n, x, y in p.body.pads if not some or n in some][:4]
+                    for p, some in zip((at, o), names, strict=True)]  # fmt: skip
+            return ([o.x + q[0] - p[0] for p in pads[0] for q in pads[1]],
+                    [o.y + q[1] - p[1] for p in pads[0] for q in pads[1]])  # fmt: skip
+
+        self._add(ref, by, said=s, what=f"within {s.within}", must=must, aim=aim, kind="near",
+                  short=lambda get: more(far(get) - limit),
+                  got=lambda get: f"{off(float(far(get)))} from {s.other}")  # fmt: skip
+        self.wishes[-1].pull = [(ref, by, mine, pin, 1.0 if mine and pin else 0.5)]
 
     def _row(self, s: Row) -> None:
         k, hard = self.k, firm(self.circuit, s)

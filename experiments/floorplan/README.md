@@ -199,6 +199,40 @@ differs. `solar-charger`, `usb-parallel` and `SparkFun` needed none, and are not
 The headers of `esp12-breakout` are not held to their edges, since they plug down and not out. That is a
 choice of mine that S turns on.
 
+## Kinds of need, and a list of them
+
+`kinds.py` has kinds of need that pkidl's statements have no word for: a part opens over an edge, or its row of pins lies along one,
+whichever edge there is room at; parts mate with one thing, so are parallel or in line, at a distance, on a grid; two pads are within a
+gap; parts are clear of each other; room is kept before a side; screws have room; vias take heat through a pad; names have room.
+A source says them with `board.add(...)`, the first few marked with `must()`, and none of the committed sources does.
+
+`needs.py` reads a list of such needs, `needs.toml`, and says it to the same solver as musts, with general rules that are the same for
+every board as wishes. It is for the third arm of the trial in `docs/design/is-it-possible.md`, and `bench/needs-guide.md` tells of the
+form. The lists of `lists/` are of boards that are no task of that trial.
+
+Each on its own outline on 2026-12-26, beside its committed source. KiCad was not there while they were routed, and checked them after. No
+footprint has an error by itself. "Plans" are the floorplans that were given to the router.
+
+| Board | | KiCad's errors | Not connected | Track, mm | Vias | Plans |
+|---|---|---|---|---|---|---|
+| `nextbusclock` | source | 0 | 0 | 1,110 | 2 | 1 |
+| | list | 0 | 0 | 832 | 89 | 1 |
+| `BB-PWR-8009` | source | 0 | 0 | 54 | 6 | 1 |
+| | list | 1, a pad with one spoke | 0 | 65 | 6 | 17 |
+| `usb-parallel` | source | 0 | 0 | 446 | 43 | 1 |
+| | list | 0 | 0 | 476 | 53 | 1 |
+| `usb-serial-card` | source | 0 | 0 | 1,739 | 114 | 1 |
+| | list | 0 | 0 | 1,640 | 105 | 2 |
+| `rxadc` | source | 2 | 13, stopped after 1,000 s | 558 | 76 | 1 |
+| | list | 0 | 7 | 674 | 40 | 4 |
+
+- So the lists come out about level on whether the board works: three clean of five, where the sources have four. I wrote them after reading the
+  sources, once each, and changed none for what came of it. That is no trial.
+- Most of the vias of `nextbusclock` stitch ground, which its source pours on one face alone.
+- They do not look as tidy. The list of `nextbusclock` lets the digits be 25 mm apart, and a chip stands between them: it did not say what it meant.
+- `DualLM317BenchSupply` has no list. Its regulators are screwed to a heatsink that is fixed on the board, each at a point of it, and a list has
+  no word for a point.
+- Room for names makes a search about twice as long where there are many.
 ## What is weak
 
 - **It does not know what the router can do.** That is most of what fails. Room between parts is an estimate from

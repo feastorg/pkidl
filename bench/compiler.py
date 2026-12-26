@@ -1,5 +1,8 @@
 """``compile``: a finished board made of a board file, and what became of what the file says.
 
+A board file is a source, ``board.py``, or a list of needs, ``needs.toml``, which
+``experiments/floorplan/needs.py`` says to the same solver. A container has one of the two.
+
     compile board.py -o finished.kicad_pcb             places, routes, fills and checks the board
     compile board.py --places                          only finds the places, in a minute or so
     compile board.py --places -o places.kicad_pcb      and draws them, with no track
@@ -34,6 +37,9 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 SOLVER = HERE if (HERE / "floorplan.py").is_file() else HERE.parent / "experiments" / "floorplan"
+# In a container what is beside this file says which of the two it takes.
+TAKES = (".py", ".toml") if SOLVER != HERE else (
+    ".toml",) if (HERE / "needs.py").is_file() else (".py",)  # fmt: skip
 LIMIT = 900  # seconds
 INPUTS = ("circuit.json", "mechanical.json", "footprints")
 SHOWN = 12  # of KiCad's findings of one kind
@@ -42,6 +48,10 @@ NONE = 9999  # connections left by a floorplan no run of the router came to an e
 
 class Enough(Exception):
     """The board that is made again is there."""
+
+
+class Unread(Exception):
+    """The list of needs cannot be read, and why."""
 
 
 # In a process of its own, which can be stopped with the router it runs
@@ -79,8 +89,18 @@ def work(file: Path, out: Path, again: int | None, places: bool) -> None:
         if said["best"] == again:
             raise Enough
 
+    def read() -> Any:
+        if file.suffix != ".toml":
+            return runpy.run_path(str(file)).get("board")
+        import needs
+
+        try:
+            return needs.board(file)
+        except needs.Wrong as e:
+            raise Unread(str(e)) from None
+
     try:
-        board = runpy.run_path(str(file)).get("board")
+        board = read()
         if board is None:
             said["raised"] = f"{file.name} has no `board`: that is the name it is looked for by"
         elif places:
@@ -96,6 +116,8 @@ def work(file: Path, out: Path, again: int | None, places: bool) -> None:
             build(board, out, told=keep)
     except Enough:
         pass
+    except Unread as e:
+        said["unread"] = str(e)
     except BuildError as e:
         said["problems"] = list(e.problems)
     except Exception as e:
@@ -118,7 +140,7 @@ def run(file: Path, inputs: Path, out: Path, *, again: int | None = None, places
         shutil.copytree(inputs / "footprints", d / "footprints")
         for name in INPUTS[:2]:
             shutil.copy(inputs / name, d)
-        for one in file.parent.glob("*.py"):
+        for one in {file} if file.suffix == ".toml" else file.parent.glob("*.py"):
             shutil.copy(one, d)
         cmd = [sys.executable, __file__, "--work", d / file.name, made, str(again or 0),
                str(int(places))]  # fmt: skip
@@ -176,6 +198,8 @@ def checked(board: Path) -> dict | None:
 
 def told(said: dict[str, Any], limit: float) -> list[str]:
     """What came of it, but for what KiCad says, a line each."""
+    if "unread" in said:
+        return ["NO BOARD: the list of needs cannot be read.", f"  {said['unread']}"]
     if "raised" in said:
         return ["NO BOARD: the board file did not run to its end.", said["raised"].rstrip()]
     if said.get("problems"):
@@ -242,7 +266,7 @@ def main(argv: list[str]) -> int:
         work(Path(argv[1]), Path(argv[2]), int(argv[3]) or None, argv[4] == "1")
         return 0
     parser = argparse.ArgumentParser(prog="compile", description="A finished board of a board file")
-    parser.add_argument("file", type=Path, metavar="board.py")
+    parser.add_argument("file", type=Path, metavar="board.py" if ".py" in TAKES else "needs.toml")
     parser.add_argument("-o", dest="out", type=Path, metavar="finished.kicad_pcb")
     parser.add_argument("--places", action="store_true", help="only find the places")
     parser.add_argument("--again", type=Path, metavar="finished.compiled.json",
@@ -253,6 +277,8 @@ def main(argv: list[str]) -> int:
     if a.out is not None and a.out.suffix != ".kicad_pcb":
         parser.error(f"-o {a.out}: a board's name ends in .kicad_pcb")
     file = a.file.resolve()
+    if file.suffix not in TAKES:
+        parser.error(f"{file.name}: what is compiled here ends in {' or '.join(TAKES)}")
     if missing := [n for n in (file.name, *INPUTS) if not (file.parent / n).exists()]:
         parser.error(f"not in {file.parent}: {', '.join(missing)}")
     again = json.loads(a.again.read_text())["best"] if a.again else None

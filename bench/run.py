@@ -9,7 +9,7 @@ it was when run again. ``bench/README.md`` says what it is for.
     just bench revisions --arms free      some of the tasks, some of the arms
     just bench --runs 3                   three attempts at each
     just bench revisions --arms words     an arm that runs only where it is named
-    just bench retarget --arms source,free --batch retarget     boards for other targets
+    just bench retarget --arms source,needs,free --batch retarget     boards for other targets
 
 What is on disk says what is done. An attempt that came to an end has ``attempt.json``, and
 one that was scored ``check/score.json``: one that ended is never run again, whatever became
@@ -44,9 +44,11 @@ from bench import (
     BOARDS,
     BUILT,
     CHANGES,
+    COMPILED,
     INPUTS,
     LAYOUTS,
     NAMED,
+    NEEDS,
     RETARGETS,
     REVISIONS,
     ROOT,
@@ -66,9 +68,11 @@ BILLED = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 # The first two are all there is where nothing is named. A pilot is run by its own name.
 GROUPS = {"boards": BOARDS, "revisions": REVISIONS,
           "retarget": [t for t in RETARGETS if not TASKS[t].get("pilot")]}  # fmt: skip
-OWN = ("pkidl", WORDS, SOURCE)  # the arms with a container of their own; the rest have free's
+# The arms with a container of their own; the rest have free's.
+OWN = ("pkidl", WORDS, SOURCE, NEEDS)
 SOLVER = [ROOT / "experiments" / "floorplan" / f"{name}.py"
-          for name in ("clash", "floor", "floorplan", "search", "strength", "wishes")]  # fmt: skip
+          for name in ("clash", "floor", "floorplan", "kinds", "search", "strength",
+                       "wishes")]  # fmt: skip
 ME = ["--userns", "keep-id:uid=1000,gid=1000"]
 KINDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
          "output_tokens")  # fmt: skip
@@ -149,13 +153,15 @@ def try_out(arm: str) -> None:
         kicad-cli pcb drc --refill-zones --save-board --exit-code-violations --severity-error \\
             --format json -o new-drc.json new.kicad_pcb
         kicad-cli pcb render --side top -o top.png new.kicad_pcb"""
-    if arm == SOURCE:  # with another, which is the one in the arm's guide
+    if arm in COMPILED:  # with another, which is the one in the arm's guide, and not by the other's
         options = ["-v", f"{BENCH / 'small-source'}:/small:ro"]
-        has += """
+        mine, (other,) = COMPILED[arm], [f for a, f in COMPILED.items() if a != arm]
+        has += f"""
         mkdir /tmp/small && cd /tmp/small && cp -r /small/. .
-        compile board.py --places
-        compile board.py -o finished.kicad_pcb
-        compile board.py -o again.kicad_pcb --again finished.compiled.json
+        ! compile {other} --places || exit 1
+        compile {mine} --places
+        compile {mine} -o finished.kicad_pcb
+        compile {mine} -o again.kicad_pcb --again finished.compiled.json
         kicad-cli pcb render --side top -o top.png finished.kicad_pcb"""
     say(f"trying the {arm} container")
     podman(
@@ -456,8 +462,8 @@ def score(task: str, arm: str, trial: int) -> bool:
             more += ["--file", f"/runs/{name}/work/board.py", "--run", "/work"]
         if arm == WORDS:
             more += ["--words", f"/runs/{name}/work/{CHANGES}"]
-        if arm == SOURCE:
-            more += ["--by", f"/runs/{name}/work/board.py"]
+        if arm in COMPILED:
+            more += ["--by", f"/runs/{name}/work/{COMPILED[arm]}"]
         if not checker("check", task, f"/runs/{name}/work/finished.kicad_pcb",
                        f"/runs/{name}/check", "--scorer", by, *more, check=False):  # fmt: skip
             say(f"{name} ended and could not be scored. It is kept: run this again to score it.")
@@ -563,7 +569,7 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--arms", default=",".join(ARMS),
                         help=f"%(default)s, or some of them, or {WORDS}, on revisions; "
-                        f"{SOURCE} and free, on retarget")  # fmt: skip
+                        f"{SOURCE}, {NEEDS} and free, on retarget")  # fmt: skip
     parser.add_argument("--runs", type=int, default=1, help="attempts at each")
     parser.add_argument("--extra-usage-understood", action="store_true",
                         help="run though the account may go on to billed usage")  # fmt: skip
@@ -580,11 +586,12 @@ def main(argv: list[str]) -> int:
     if WORDS in arms and (new := [t for t in tasks if t not in REVISIONS]):
         parser.error(f"{WORDS} changes a finished board, and these are none: {', '.join(new)}")
     targeted = [t for t in tasks if t in RETARGETS]
-    if (SOURCE in arms and not targeted) or (
-            targeted and (targeted != tasks or {*arms} - {SOURCE, "free"})):  # fmt: skip
+    if ({*arms} & {*COMPILED} and not targeted) or (
+            targeted and (targeted != tasks or {*arms} - {*COMPILED, "free"})):  # fmt: skip
         parser.error(
-            f"a board for another target is made by {SOURCE} and free alone, and {SOURCE} "
-            f"makes no other: name such boards by themselves, with --arms {SOURCE},free"
+            f"a board for another target is made by {SOURCE}, {NEEDS} and free alone, and "
+            "the first two make no other: name such boards by themselves, with "
+            f"--arms {SOURCE},{NEEDS},free"
         )
     if missing := [t for t in REVISIONS if not (LAYOUTS / t / "board.py").is_file()]:
         # All of them, whatever is asked for: none is written once an arm has been seen.
@@ -597,7 +604,7 @@ def main(argv: list[str]) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
         say("building the containers")
-        named = [arm for arm in (WORDS, SOURCE)
+        named = [arm for arm in (WORDS, *COMPILED)
                  if arm in arms or any(RUNS.glob(f"*-{arm}-*/attempt.json"))]  # fmt: skip
         for target in ("proxy", "free", "pkidl", *named):
             podman("build", "-q", "--target", target, "-t", f"board-bench-{target}",

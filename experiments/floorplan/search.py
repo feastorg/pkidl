@@ -61,7 +61,7 @@ class Search:
         self.by: dict[str, list[str]] = {}
         placed_by: dict[str, str] = {}
         for w in said.wishes:
-            if w.kind in ("near", "beside"):
+            if w.kind in ("near", "beside", "mates"):
                 for ref in w.refs[:-1]:
                     if w.refs[-1] in said.turns:
                         placed_by.setdefault(ref, w.refs[-1])

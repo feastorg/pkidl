@@ -64,6 +64,22 @@ assembly, without sight of a board or a result (`bench/retarget.toml`). Letterin
 has a layout that the language is known not to be able to say: it counts, and the result is told without it as well. The
 pilot is `fan-H2`.
 
+**A third arm, for question 2 below.** Added on 2026-12-26, before any attempt. `needs` has the same page and inputs, no board file and no old board, and
+`source`'s solver, router, compile command and limits. It writes a list of needs, each true or false of a finished board whoever drew it. The list goes to the
+solver as musts, and general rules that are the same for every board go as wishes. There is no way in it to say an arrangement for its own sake. The board it hands in has
+to be what its list compiles to (`bench/README.md`).
+
+Each pair of arms is judged by itself, by the three steps above, and one of the two is better with five of the six or more: `source` with `needs`, `needs` with
+`free`, `source` with `free`.
+
+| What comes of it | What it means |
+|---|---|
+| `source` is better than `needs` | A language of arrangement earns its place |
+| `source` is the same as `needs`, or worse | Arrangement goes, and the needs stay |
+| Neither is better than `free` | Compiling whole boards earns nothing on boards of this size, whichever of the two is ahead |
+
+`source` starts from a file that was written for the old board, and `needs` from nothing: that is how each would be used, and it favours `source`.
+
 ## What the first line of work found, 2026-12-26
 
 Five surveys, three essays that each argue one side, and two checks that tried to refute them (`docs/survey/`, `docs/design/arguments/`).

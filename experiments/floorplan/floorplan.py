@@ -13,28 +13,34 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import math
 import runpy
 import shutil
 import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from itertools import product
 from pathlib import Path
 from typing import Any
 
 from clash import least
 from floor import Floor, Spots, prepared
+from kinds import DRILL, VIA, Cool, holed
 from search import STEPS, Search
+from wishes import MM, faced
 
 from pkidl import Board
 from pkidl.build import BuildError, Built
-from pkidl.intent import Pour, canonical, conflicts
+from pkidl.intent import Edge, Keepout, Place, Pour, canonical, conflicts
 from pkidl.keep import afresh
-from pkidl.placement import Pose, Problem, Solution
+from pkidl.placement import Box, Kept, Pose, Problem, Solution, _shape, _swung
 from pkidl.route import Freerouting
 from pkidl.routing import Job, Run
+from pkidl.sexpr import find, find_all
 from pkidl.units import Length
 
+XY = tuple[float, float]
 MOST, LEAST, PADS = 16, 2, 500  # floorplans that are routed: so many, for a board of so many pads
 OPENED = 3  # runs that are waited for on a board with a layer kept whole, and one on any other
 
@@ -89,6 +95,9 @@ class Planner:
             self.none = Plan(self.own, ())
             return
         self.floor = Floor(k, self.said)
+        if short := [p for s in self.floor.kinds if isinstance(s, Cool)
+                     for p in [_unheated(board, s)] if p is not None]:  # fmt: skip
+            self.none, self.floor = Plan(Solution({}, (), tuple(short), ()), ()), None
 
     def holds(self) -> Plan | None:
         """pkidl's own floorplan, where everything said holds in it."""
@@ -97,6 +106,10 @@ class Planner:
         if not all(self.floor.alone(ref, (p.x.nm, p.y.nm, int(p.rot)))
                    for ref, p in self.own.poses.items() if ref not in self.board.held):  # fmt: skip
             return None  # a pad is nearer a hole than KiCad has it
+        if self.floor.kinds and self.floor.cost(
+            {ref: (p.x.nm, p.y.nm, int(p.rot)) for ref, p in self.own.poses.items()
+             if ref not in self.board.held})[0]:  # fmt: skip
+            return None  # what pkidl's solver does not read
         return Plan(self.own, (), held=len(self.floor.said.wishes))
 
     def like(self, plan: Plan) -> None:
@@ -148,10 +161,13 @@ class NoRoom(Exception):
 class Glance:
     """pkidl's router, given up where none of its first *runs* makes every connection."""
 
-    def __init__(self, runs: int | None) -> None:
+    def __init__(self, runs: int | None, shut: list[tuple[str, list[XY]]]) -> None:
         self.router, self.runs, self.left = Freerouting(), runs, []
+        self.shut = shut  # areas for no track, which a pour may be in
 
     def route(self, job: Job, outdir: Path, name: str, stage: str = "") -> Run:
+        if self.shut:
+            job = replace(job, keepouts=[*job.keepouts, *self.shut])
         run = self.router.route(job, outdir, name, stage)
         self.left.append(run.unrouted or 0)
         if self.runs is not None and len(self.left) >= self.runs and min(self.left) > 0:
@@ -196,11 +212,12 @@ def build(board: Board, outdir: Path, name: str = "built", steps: int = STEPS,
 
     def go(plan: Plan, runs: int | None, at: int) -> bool:
         nonlocal best
-        glance, d = Glance(runs), outdir / f"try-{at}"
+        vias, shut = _copper(board, planner, plan)
+        glance, d = Glance(runs, shut), outdir / f"try-{at}"
         places = replace(plan.solution, problems=(*plan.solution.problems, *board._unpoured()))
         object.__setattr__(board, "solve", lambda: places)
         try:
-            built = board.build(d, name, router=glance)
+            built = (_with(board, vias) if vias else board).build(d, name, router=glance)
         except BuildError as e:  # a pour that cannot be drawn round these places, say
             refused.append(e)
             return False
@@ -246,6 +263,106 @@ def build(board: Board, outdir: Path, name: str = "built", steps: int = STEPS,
     return best[1], best[2], tried
 
 
+def _pads(board: Board, s: Cool) -> tuple[Box, list[XY], int]:
+    """The largest pad of what is to be cooled, in its footprint, the holes that are in it as it
+    is, and how many vias more it is to have."""
+    ref, number = s.pin.part.ref, s.pin.number
+    shape = _shape(board.library[board[ref].footprint])
+    pad = max((c for n, c in shape.copper if n == number),
+              key=lambda c: (c[2] - c[0]) * (c[3] - c[1]))  # fmt: skip
+    holes = []
+    for node in find_all(board.library[board[ref].footprint], "pad"):
+        at = find(node, "at")
+        if str(node[1]) == number and str(node[2]) == "thru_hole" and at is not None:
+            x, y = round(float(at[1]) * MM), round(float(at[2]) * MM)
+            if pad[0] <= x <= pad[2] and pad[1] <= y <= pad[3]:
+                holes.append((x, y))
+    return pad, holes, max(s.vias - len(holes), 0)
+
+
+def _through(board: Board, s: Cool) -> list[XY]:
+    """Where in its footprint a pad has the vias that take its heat: as many as it has room for."""
+    pad, holes, more = _pads(board, s)
+    if not more:
+        return []
+    room, step = [pad[i + 2] - pad[i] - round(VIA * MM) for i in (0, 1)], round((VIA + 0.25) * MM)
+    if min(room) < 0:
+        return []
+    most = [r // step + 1 for r in room]
+    found: list[XY] = []
+    for across, down in sorted(product(range(1, most[0] + 1), range(1, most[1] + 1)),
+                               key=lambda n: (n[0] * n[1], abs(n[0] - n[1]))):  # fmt: skip
+        lines = [[(pad[i] + pad[i + 2]) // 2 + round((j - (n - 1) / 2) * room[i] / max(n - 1, 1))
+                  for j in range(n)] for i, n in enumerate((across, down))]  # fmt: skip
+        some = [(x, y) for x in lines[0] for y in lines[1]
+                if all(math.dist((x, y), h) >= step for h in holes)]  # fmt: skip
+        if len(some) > len(found):
+            found = some
+        if len(found) >= more:
+            break
+    return found
+
+
+def _unheated(board: Board, s: Cool) -> Problem | None:
+    more, room = _pads(board, s)[2], len(_through(board, s))
+    if room >= more:
+        return None
+    return Problem((s.pin.part.ref,), f"{s}: the pad has room for {room} vias of {VIA:g} mm more, "
+                   f"and {more} are wanted", (s,))  # fmt: skip
+
+
+def _copper(board: Board, planner: Planner, plan: Plan
+            ) -> tuple[list[tuple[XY, str]], list[tuple[str, list[XY]]]]:  # fmt: skip
+    """The vias that take heat through the board, with their nets, and where no track may be for
+    them, or for the head of a screw whose hole is on a net."""
+    vias: list[tuple[XY, str]] = []
+    shut: list[tuple[str, list[XY]]] = []
+    floor = planner.floor
+    if floor is None or not plan.ok:
+        return vias, shut
+    for s in (s for s in floor.kinds if isinstance(s, Cool)):
+        pose, net = plan.solution.poses[s.pin.part.ref], s.pin.net
+        assert net is not None
+        at = [_swung(*xy, pose.rot, pose.back) for xy in _through(board, s)]
+        at = [((x + pose.x.nm) / MM, (y + pose.y.nm) / MM) for x, y in at]
+        vias += [(xy, net.name) for xy in at]
+        if at:
+            xs, ys, r = [x for x, _ in at], [y for _, y in at], VIA / 2
+            shut.append(("F.Cu" if pose.back else "B.Cu",
+                         _ring(min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r)))  # fmt: skip
+    held = {(f.x.nm, f.y.nm) for ref, f in board.held.items() if not _tracked(board, floor, ref)}
+    for x, y in floor.heads:
+        if (x, y) in held:
+            shut += [(layer, _ring(*(v / MM for v in _head(floor, x, y))))
+                     for layer in ("F.Cu", "B.Cu")]  # fmt: skip
+    return vias, shut
+
+
+def _tracked(board: Board, floor: Floor, ref: str) -> bool:
+    """Whether a hole that is on a net needs a track to it."""
+    return any(pin.net is not None and len(pin.net.pins()) > 1 and pin.net.name not in floor.poured
+               for pin in board[ref].pins())  # fmt: skip
+
+
+def _head(floor: Floor, x: int, y: int) -> Box:
+    """The box round what is kept clear for the head of a screw, as far as there is board."""
+    b, r = floor.k.board, floor.head
+    return max(x - r, b[0]), max(y - r, b[1]), min(x + r, b[2]), min(y + r, b[3])
+
+
+def _ring(x0: float, y0: float, x1: float, y1: float) -> list[XY]:
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def _with(board: Board, vias: list[tuple[XY, str]]) -> Board:
+    """*board* with these vias on it."""
+    made = replace(board, items=list(board.items), _uuids=set(board._uuids))
+    object.__setattr__(made, "solve", board.solve)
+    for at, net in vias:
+        made.via(at, VIA, DRILL, net)
+    return made
+
+
 def _solution(floor: Floor, spots: dict, given: list[Given]) -> Solution:
     """The places as pkidl has a solution, with its own check of them as the judge."""
     k = floor.k
@@ -258,7 +375,24 @@ def _solution(floor: Floor, spots: dict, given: list[Given]) -> Solution:
     k.areas = {ref: areas for ref, areas in k.areas.items() if ref not in out}
     for g in given:
         k._chose(f"given up: {g}")
-    return k._solved()
+    asks = dict(k.asks)
+    for ref in floor.over:  # which way round it is, as pkidl asks of what is past an edge
+        rot, part = spots[ref][2], floor.said.circuit.part(ref)
+        floor.turned(ref, rot)
+        k.asks[ref] = [*asks[ref], Place(part, facing=faced(Edge.TOP, rot, floor.said.back[ref]))]
+    found = k._solved()
+    k.asks = asks
+    if not floor.heads:
+        return found
+    on = {(f.x.nm, f.y.nm) for f in k.held.values()}  # which its own copper has to come to
+    kept = []
+    for f in holed(k.things):
+        if (f.x.nm, f.y.nm) not in on:
+            x0, y0, x1, y1 = (Length(v) for v in _head(floor, f.x.nm, f.y.nm))
+            kept.append(
+                Kept(Keepout(f, copper=True, both_sides=True), (x0, y0, x1, y1), True, True)
+            )
+    return replace(found, keepouts=(*found.keepouts, *kept))
 
 
 def load(source: Path, inputs: Path) -> Board:

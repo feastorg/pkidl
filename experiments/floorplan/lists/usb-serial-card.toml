@@ -1,0 +1,46 @@
+# Serial card for a Z80 bus: it stands in the bus by P1 and P2, and has USB at CON1.
+
+[[edge]]
+parts = "P1"
+opens = "left"
+at = "bottom"
+past = [6.5, 7.2]
+why = "its pins go into the backplane, which is below"
+
+[[mates]]
+parts = ["P1", "P2"]
+apart = 3.09
+grid = 2.54
+why = "the backplane has a second row behind the first"
+
+[[near]]
+pins = ["P2.1", "P1.2"]
+within = 1.5
+why = "pin 1 of the second row is behind pin 2 of the first"
+
+[[edge]]
+parts = "CON1"
+at = "right"
+within = 6
+why = "the USB cable leaves the rack at that side"
+
+[[current]]
+way = ["P1", "VCC", ["U1", "U2"]]
+amps = 0.25
+
+[[current]]
+way = [["U1", "U2"], "GND", "P1"]
+amps = 0.25
+
+[rules]
+track = 0.2
+clearance = 0.2
+
+[names]
+P4 = "ADDRESS"
+JP1 = "OSC-BUS"
+D1 = "TX"
+D2 = "RX"
+D3 = "READY"
+"CON1.1" = "D+"
+"CON1.2" = "D-"

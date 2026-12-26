@@ -201,7 +201,9 @@ def test_the_marked_sources_differ_from_the_corpus_by_marks_alone() -> None:
             return None if node.module == "strength" else node
 
     root = Path(__file__).parents[1]
-    sources = sorted((root / "experiments" / "floorplan" / "sources").glob("*.py"))
+    new = {"usb2serial", "qrp-swr-meter", "rxadc"}  # written here, for boards that had none
+    folder = root / "experiments" / "floorplan" / "sources"
+    sources = sorted(f for f in folder.glob("*.py") if f.stem not in new)
     assert len(sources) == 10
     for file in sources:
         found = [*root.glob(f"corpus/*/{file.stem}_*/board.py"),

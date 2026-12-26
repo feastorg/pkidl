@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from kinds import AtEdge, Close, Kind, Legible, Mates
+
 from pkidl.circuit import Circuit, Part, Pin
 from pkidl.intent import Place, Row, Statement
 
@@ -25,7 +27,12 @@ _SAID = {
 
 def must[S: Statement](said: S, *what: str, to: Part | None = None) -> S:
     """Mark *said*, or only *what* of it, as never to be given up, and give it back."""
+    if isinstance(said, AtEdge | Mates | Close | Legible) and not what and to is None:
+        object.__setattr__(said, _MARK, frozenset(("all",)))
+        return said
     names = _SAID.get(type(said))
+    if names is None and isinstance(said, Kind):
+        raise TypeError(f"must(): {said} is must already, or is so as a whole")
     if names is None:
         raise TypeError(f"must() takes a place() or a row(), not {said}: the rest is must already")
     if wrong := [w for w in what if w not in names]:

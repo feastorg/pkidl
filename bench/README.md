@@ -102,16 +102,17 @@ The footprints that are new to a board are each from a corpus board under the MI
 
 ## Boards for another target
 
-The trial of `docs/design/is-it-possible.md`: a board is wanted in another shape, or by another maker,
-and one arm has its source and a compiler where the other has the finished board. What counts is
-written there. `retarget.toml` has the six tasks that were drawn, and a pilot.
+The trial of `docs/design/is-it-possible.md`: a board is wanted in another shape, or by another maker.
+One arm has the finished board, one has its source and a compiler, and one has the same compiler and
+writes down what the board needs. What counts is written there, for each pair of arms. `retarget.toml` has the six tasks that were drawn, and a pilot.
 
-| | `free` | `source` |
-|---|---|---|
-| The page | what the board is for, what is wanted now, the list of what must be so, the rules, the currents | the same, word for word |
-| Inputs | the circuit, the new outline and holes, the footprints | the same |
-| The board | finished, as its source compiles to for the board it was, and that with the new outline drawn. For `qrp-swr-meter-R`, whose source does not compile, the parts with nothing placed | its source, `experiments/floorplan/sources/`, and no board |
-| Tools | as above | the same, and `compile` with its guide, `source-guide.md`, and `prompt-source.md` |
+| | `free` | `source` | `needs` |
+|---|---|---|---|
+| The page | what the board is for, what is wanted now, the list of what must be so, the rules, the currents | the same, word for word | the same, word for word |
+| Inputs | the circuit, the new outline and holes, the footprints | the same | the same |
+| The board | finished, as its source compiles to for the board it was, and that with the new outline drawn. For `qrp-swr-meter-R`, whose source does not compile, the parts with nothing placed | its source, `experiments/floorplan/sources/`, and no board | neither, and it is told so |
+| Tools | as above | the same, and `compile` with its guide, `source-guide.md`, and `prompt-source.md` | the same, and `compile` with `needs-guide.md` and `prompt-needs.md` |
+| Hands in | the board | the board and `board.py`, which has to compile to it | the board and `needs.toml`, which has to compile to it |
 
 - **The targets** are made by `held_back.py`'s own functions (`targets.py`). A coarser maker is in no
   input but in the source, so there the two numbers of its `rules()` are the new ones.
@@ -122,20 +123,34 @@ written there. `retarget.toml` has the six tasks that were drawn, and a pilot.
   router cannot finish one, as `experiments/floorplan` runs them, for 15 minutes at the most. It fills and
   checks the board by KiCad and says what was given up and what is wrong. KiCad is there while it
   routes too, which it was not in the experiment.
-- **The same board again.** The search and the router repeat to the byte, and only the clock does not:
-  it decides how many floorplans are tried. `finished.compiled.json` has which of the best so far was
-  kept. The scorer compiles the source again up to that one, with the task's own inputs, and `rebuilt` says
-  whether it is the board that was handed in.
+- **`needs.toml`** is made of statements that are true or false of a finished board whoever drew it: what
+  opens over an edge, what mates with what, what is within so far of what, how far things are apart, what
+  room is kept, what is on a face or one way up, room for screws, vias that take heat, currents, pours and
+  names. Each but the last three has to say why. It has no word for "left of", "between", "after", a row
+  for its looks, or a point. The solver takes them as musts, but for the room for names, which is a wish.
+- **The general rules** are what the solver takes as wishes for what the list leaves open
+  (`experiments/floorplan/needs.py`, and in the arm's guide in words). They look at references, values,
+  footprints, the circuit and the currents, and are the same for every board.
+- **One solver.** `compile` of the two arms is one program on one solver and router, with the same limits, tries and messages.
+  Each container has its own form alone and refuses the other's. Where the solver had no must for a kind
+  of need, both arms got it (`experiments/floorplan/kinds.py`), in the same words in both guides.
+- **The same board again.** The search repeats to the byte, and the router nearly always does. The clock does not: it
+  decides how many floorplans are tried. `finished.compiled.json` has which of the best so far was
+  kept. The scorer compiles the source or the list again up to that one, with the task's own inputs, and
+  `rebuilt` says whether it is the board that was handed in. Of a list, `needs` has how many there are of
+  each kind. On 2026-12-26 Freerouting gave two results of one
+  input, on `rxadc`, which it could not finish. So where `rebuilt` finds the parts in place and other
+  tracks, that alone is no sign that a board was edited.
 - **The list** has 7 to 10 points a board. `wanted.py` checks those marked `by = "program"`, on every
   board KiCad can read, and `score.json` has why each is missed. A row has `list`, with `null` for a point
   that is for an eye, and `missed`.
-- **For an eye.** The pictures of a pair have `look.md`, with those points to be answered for A and for B
+- **For an eye.** The pictures of a task have `look.md`, with those points to be answered for A, B and C
   before the key or the results are opened, and drawings of the print with the parts. The board it was
   is not among them: only one arm had it, and a board like it would say whose it is.
 
 ```sh
-just bench fan-H2 --arms source,free --batch pilot             # the pilot
-just bench retarget --arms source,free --batch retarget        # the six, by both arms
+just bench fan-H2 --arms source,needs,free --batch pilot         # the pilot
+just bench retarget --arms source,needs,free --batch retarget    # the six, by all three
 ```
 
 ## The score

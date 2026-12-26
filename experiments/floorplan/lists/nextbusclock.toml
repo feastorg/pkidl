@@ -1,0 +1,35 @@
+# Next-bus clock: two seven-segment digits, a processor, a radio module and their supplies, all
+# through-hole.
+
+[[edge]]
+parts = "BJ1"
+opens = "left"
+within = 1
+why = "the plug of the mains adapter goes in there"
+
+[[edge]]
+parts = "ESP1"
+opens = "right"
+why = "the end with its antenna is to have no board before it"
+
+[[mates]]
+parts = ["DIG1", "DIG2"]
+next = "right"
+apart = [12.6, 25]
+level = true
+why = "the two are read as one number"
+
+[[upright]]
+parts = ["DIG1", "DIG2"]
+why = "a digit is read one way up"
+
+[[apart]]
+parts = "5V_REG1"
+from = ["C1", "C2", "D1"]
+by = 3
+why = "the regulator runs hot"
+
+[rules]
+track = 0.25
+clearance = 0.2
+by_hand = true

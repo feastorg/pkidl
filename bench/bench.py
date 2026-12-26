@@ -13,6 +13,7 @@ own rules and writes ``score.json``.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import math
 import os
@@ -53,8 +54,10 @@ BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parent
 ARMS = ("free", "advice", "pkidl")  # each has what the one before it has, and one thing more
 WORDS = "words"  # an arm by itself, run only where it is named: a revision, by changes in words
-SOURCE = "source"  # and a board for another target, by its source: the other arm there is "free"
-NAMED = (*ARMS, WORDS, SOURCE)
+SOURCE = "source"  # and a board for another target, by its source
+NEEDS = "needs"  # or by a list of its needs and no source: the third arm there is "free"
+NAMED = (*ARMS, WORDS, SOURCE, NEEDS)
+COMPILED = {SOURCE: "board.py", NEEDS: targets.LIST}  # what each of the two hands in with its board
 TOOL = ROOT / "experiments" / "topology" / "write.py"  # what that arm has, as ``words``
 CHANGES = "changes.change"  # and the file it is to leave
 INPUTS = ("circuit.json", "mechanical.json", "footprints")
@@ -310,7 +313,8 @@ def _page(task: str, head: str) -> str:
 
 def _retarget(task: str, arm: str, out: Path, layout: Path | None) -> None:
     """What an arm starts from that is to make a board for another target: ``free`` from the
-    finished board, where there is one, and ``source`` from the board's source and its guide."""
+    finished board, where there is one, ``source`` from the board's source and its guide, and
+    ``needs`` from its own guide alone."""
     _inputs(task, out)
     text = _page(task, "prompt-retarget.md")
     if arm == SOURCE:
@@ -319,13 +323,17 @@ def _retarget(task: str, arm: str, out: Path, layout: Path | None) -> None:
         (out / "board.py").write_text(targets.board_file(t["source"], t["target"]))
         shutil.copy(BENCH / targets.GUIDE, out)
         _unsigned(out)
+    elif arm == NEEDS:
+        here = "needs"
+        shutil.copy(BENCH / targets.LIST_GUIDE, out)
+        _unsigned(out)
     else:
         here = "unplaced" if layout is None else "finished"
         _starts(task, out, layout)
     text = text.replace("{here}", (BENCH / f"prompt-retarget-{here}.md").read_text().strip())
     text += "\n" + (BENCH / "prompt-tools.md").read_text()
-    if arm == SOURCE:
-        text += "\n" + (BENCH / "prompt-source.md").read_text()
+    if arm in COMPILED:
+        text += "\n" + (BENCH / f"prompt-{arm}.md").read_text()
     (out / "TASK.md").write_text(text)
 
 
@@ -334,13 +342,14 @@ def prepare(task: str, arm: str, out: Path, layout: Path | None = None) -> None:
     arm's prompt is the one before's with more at its end: ``advice.md``, and then what
     names pkidl. The last has the guide too, and in a revision, which starts from the
     *layout* that ``build`` made, its ``board.py`` and ``layout.json``. ``words`` has what
-    ``free`` has, and its own prompt and guide. For another target there are two arms, and one
-    page that both have (``_retarget``)."""
+    ``free`` has, and its own prompt and guide. For another target there are three arms, and one
+    page that all have (``_retarget``)."""
     if arm not in NAMED:
         raise ValueError(f"arm {arm!r} is not one of {', '.join(NAMED)}")
-    if (arm == SOURCE and task not in RETARGETS) or (
-            task in RETARGETS and arm not in ("free", SOURCE)):  # fmt: skip
-        raise ValueError(f"{arm} does not do {task}: another target is for free and {SOURCE}")
+    if (arm in COMPILED and task not in RETARGETS) or (
+            task in RETARGETS and arm not in ("free", *COMPILED)):  # fmt: skip
+        raise ValueError(f"{arm} does not do {task}: another target is for free, {SOURCE} and "
+                         f"{NEEDS}")  # fmt: skip
     if (task in BUILT) != (layout is not None):
         raise ValueError(f"{task} starts from a layout: {task in BUILT}")
     if arm == WORDS and layout is None:
@@ -641,7 +650,8 @@ def reworded(task: str, change: Path, layout: Path, limit: float = 3600) -> tupl
 
 
 def recompiled(task: str, file: Path) -> tuple[Node | None, str]:
-    """The board that the compiler makes again of the source *file*, with the inputs of *task* as
+    """The board that the compiler makes again of *file*, a source or a list of needs, with the
+    inputs of *task* as
     they were given: that, or why there is none. Which of its boards was handed in is in the file
     that the compiler wrote beside it."""
     if not file.is_file():
@@ -658,6 +668,20 @@ def recompiled(task: str, file: Path) -> tuple[Node | None, str]:
         if not made.is_file():
             return None, " ".join(line.strip() for line in compiler.told(said, limit))[:2000]
         return parse(made.read_text()), ""
+
+
+def counted(file: Path, inputs: Path) -> dict:
+    """How many needs of each kind the list *file* has, by *inputs*, or why that is not known."""
+    if not file.is_file():
+        return {"not_counted": f"there is no {file.name}"}
+    sys.path.insert(0, str(targets.SOLVER))
+    try:
+        needs = importlib.import_module("needs")
+    finally:
+        sys.path.remove(str(targets.SOLVER))
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copytree(inputs, tmp, dirs_exist_ok=True)
+        return needs.counted(Path(shutil.copy(file, tmp)))
 
 
 def not_language(counts: dict) -> list[str]:
@@ -741,7 +765,10 @@ def check(task: str, board: Path, out: Path, *, refill: bool = True,
         assert layout is not None
         again, why = reworded(task, words, layout)
     elif by is not None:
-        found["language"], _ = language(by, said=True)
+        if by.suffix == ".toml":
+            found["needs"] = counted(by, source(task))
+        else:
+            found["language"], _ = language(by, said=True)
         again, why = recompiled(task, by)
     if file is not None or words is not None or by is not None:
         if again is None:
@@ -817,7 +844,7 @@ def main(argv: list[str]) -> int:
             p.add_argument("--file", type=Path, help="the board file, to run again")
             p.add_argument("--run", type=Path, help="where to run it: a copy goes there")
             p.add_argument("--words", type=Path, help="the change file, to make the board again")
-            p.add_argument("--by", type=Path, help="the source, to compile again")
+            p.add_argument("--by", type=Path, help="the source or list, to compile again")
             p.add_argument("--scorer", default="", help="what scores, to keep with the score")
         p.add_argument("out", type=Path)
         if do == "views":

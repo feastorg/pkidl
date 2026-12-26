@@ -14,6 +14,7 @@ from search import Found, Search
 from wishes import Wish
 
 from pkidl.circuit import natural
+from pkidl.intent import Statement
 
 STEPS = 500  # places looked for each time something is left out
 
@@ -22,10 +23,12 @@ STEPS = 500  # places looked for each time something is left out
 class Clash:
     musts: tuple[Wish, ...]
     refs: tuple[str, ...]
+    also: tuple[Statement, ...] = ()  # what is no wish and never given up
 
     def __str__(self) -> str:
         said = [f"{w.asked()}" + (f" ({w.said.source})" if w.said.source else "")
                 for w in self.musts]  # fmt: skip
+        said += [f"{s} ({s.source})" for s in self.also]
         parts = ", ".join(self.refs)
         if not said:
             return f"no place was found for all of {parts}, clear of each other, on the board"
@@ -80,7 +83,7 @@ def least(floor: Floor, found: Found) -> Clash:
         refs = sorted({*refs, *(r for r in more if r in floor.refs)}, key=natural)
     else:
         refs = sorted(floor.refs, key=natural)
-        return Clash(tuple(broken), tuple(sorted(core, key=natural)))
+        return Clash(tuple(broken), tuple(sorted(core, key=natural)), tuple(floor.about(refs)))
     for r in sorted(refs, key=lambda r: (floor.size[r], natural(r))):
         less = [q for q in refs if q != r]
         some = [w for w in musts if r not in w.refs]
@@ -90,4 +93,4 @@ def least(floor: Floor, found: Found) -> Clash:
         some = [m for m in musts if m is not w]
         if fails(floor, refs, some):
             musts = some
-    return Clash(tuple(musts), tuple(refs))
+    return Clash(tuple(musts), tuple(refs), tuple(floor.about(refs)))

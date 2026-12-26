@@ -1,0 +1,51 @@
+# Receiver ADC: a radio signal in at an SMA jack, a 14-bit converter at 80 MHz, and its bits out to
+# a host by two headers.
+
+[[mates]]
+parts = ["P102", "P101"]
+next = "top"
+in_line = true
+apart = 22.86
+why = "the host has a pair of sockets, so far apart and in that order"
+
+[[edge]]
+parts = ["P102", "P101"]
+at = "right"
+why = "the host is there"
+
+[[edge]]
+parts = "J101"
+opens = "left"
+at = "left"
+why = "a coaxial cable is screwed on to it"
+
+[[near]]
+pins = ["R101.2", "T101.4"]
+within = 4
+why = "it ends the line, and does so where the line ends"
+
+[[near]]
+pins = ["C107.1", "U103.5"]
+within = 4
+why = "it takes the kick of the converter's sampling"
+
+[[current]]
+way = ["P102", "Net-(P102-Pad11)", "P103", "+5V", "U101"]
+amps = 0.18
+
+[[current]]
+way = ["U101.4", "FB101", "+3.3VADC", "U103", "GND", "P102"]
+amps = 0.13
+
+[[current]]
+way = ["U101.4", "+3V3", "U102", "GND", "P102"]
+amps = 0.05
+
+[rules]
+track = 0.15
+clearance = 0.15
+
+[names]
+"P103.1" = "HOST"
+"P103.2" = "5V"
+"P103.3" = "GND"

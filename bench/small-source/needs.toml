@@ -1,0 +1,46 @@
+# Lamp switch: a supply at one end, a lamp at the other, and a transistor between them that a
+# signal turns on.
+
+[[edge]]
+parts = "J1"
+at = "left"
+why = "the supply's cable comes from that side of the case"
+
+[[edge]]
+parts = "J2"
+at = "right"
+why = "the lamp's cable leaves on the other side, away from the supply's"
+
+[[edge]]
+parts = "J3"
+within = 5
+why = "a cable goes to it, and where from does not matter"
+
+[[near]]
+pins = ["C1.1", "J1.1"]
+within = 5
+why = "it holds the supply up where the cable comes in"
+
+[[apart]]
+parts = "Q1"
+from = ["J1", "J2", "J3"]
+by = 0.5
+why = "it gets warm, and the plugs are of plastic"
+
+[[current]]
+way = ["J1", "VIN", "J2", "LAMP", "Q1"]
+amps = 1
+
+[[current]]
+way = ["Q1", "GND", "J1"]
+amps = 1
+
+[rules]
+track = 0.25
+clearance = 0.2
+
+[names]
+"J1.1" = "+"
+"J1.2" = "-"
+J2 = "LAMP"
+D1 = "ON"

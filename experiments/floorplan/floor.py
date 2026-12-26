@@ -19,13 +19,16 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
+import kinds
 import numpy as np
+from kinds import FRONT, AtEdge, Clear, Cool, Kind, Room, Screws
 from shapely import intersects_xy, prepare
-from wishes import HOLDS, MM, At, Body, Said, Wish, closest
+from strength import marked
+from wishes import HOLDS, MM, At, Body, Said, Wish, closest, faced
 
 from pkidl import Board
 from pkidl.circuit import Pin
-from pkidl.intent import Path, Place, Pour, Statement
+from pkidl.intent import Edge, Path, Place, Pour, Statement
 from pkidl.placement import Box, _moved, _off, _overlap, _Solver, _swung, _turned
 from pkidl.routing import Job
 
@@ -111,11 +114,63 @@ class Floor:
         self.keeps: dict[str, list[tuple[Box, bool]]] = {}
         for s, area in k.keeps:
             self.keeps.setdefault(s.area.part.ref, []).append((area, s.both_sides))  # type: ignore[union-attr]
+        self._needed(statements)
         self._pair: dict[tuple, np.ndarray] = {}
         self._solid: dict[tuple, bool] = {}
         self._alone: dict[tuple, bool] = {}
         self._fixed: dict[tuple[str, int], np.ndarray] = {}
         self.weights: dict[frozenset[str], float] = {}
+
+    def _needed(self, statements: Sequence[Statement]) -> None:
+        """What is said in the kinds of ``kinds.py`` that is never given up."""
+        k = self.k
+        self.kinds = [s for s in statements if isinstance(s, Kind)]
+        self.far: dict[frozenset[str], int] = {}  # how far apart two outlines are kept
+        self.over: dict[str, AtEdge] = {}  # what may be past the edge it opens over
+        self.heads: list[tuple[int, int]] = []  # the middles of the holes for screws
+        self.head = 0  # and how far parts and copper are kept from those
+        for s in self.kinds:
+            if isinstance(s, Clear):
+                for a in s.parts:
+                    for b in s.others:
+                        if a != b:
+                            pair = frozenset((a.ref, b.ref))
+                            self.far[pair] = max(self.far.get(pair, 0), s.by.nm)
+            elif isinstance(s, Room):
+                self._keep(s.part.ref, before(k.shapes[s.part.ref].box, s.side, s.deep.nm),
+                           s.both_sides)  # fmt: skip
+            elif isinstance(s, AtEdge) and s.opens is not None:
+                ref = s.part.ref
+                if marked(s):
+                    self._keep(ref, before(k.shapes[ref].box, s.opens, FRONT.nm), False)
+                if s.past is not None and ref not in k.held:
+                    self.over[ref] = s
+            elif isinstance(s, Cool):
+                for number, c in k.shapes[s.pin.part.ref].copper:
+                    if number == s.pin.number:
+                        self._keep(s.pin.part.ref, c, True)
+            elif isinstance(s, Screws):
+                self.head = max(self.head, s.clear.nm)
+        if self.head:
+            self.heads = [(f.x.nm, f.y.nm) for f in kinds.holed(self.k.things)]
+
+    def _keep(self, ref: str, area: Box, both: bool) -> None:
+        self.keeps.setdefault(ref, []).append((area, both))
+
+    def about(self, refs: Sequence[str]) -> list[Statement]:
+        """What is never given up and is about *refs*, and is no wish."""
+        some, found = set(refs), []
+        for s in self.kinds:
+            here = len(some & {p.ref for p in s.mentions()})
+            if (isinstance(s, Screws) and self.heads) or (isinstance(s, Room) and here) or (
+                    isinstance(s, Clear) and here > 1):  # fmt: skip
+                found.append(s)
+        return found
+
+    def turned(self, ref: str, rot: int) -> None:
+        """Have pkidl's checks let a part that opens over an edge past the one it is turned to."""
+        if (s := self.over.get(ref)) is not None and s.opens is not None:
+            self.k.past[ref] = {faced(s.opens, rot, self.said.back[ref]): s}  # type: ignore[dict-item]
 
     @property
     def said_pulls(self) -> list[tuple]:
@@ -185,6 +240,8 @@ class Floor:
             for area, both in self._areas(o, so[2]):
                 if self._kept(o, p, both) and _overlap(_moved(area, *so[:2]), box):
                     return True
+        if self.far and _off(boxa, boxb) < self.far.get(frozenset((a, b)), 0):
+            return True
         if not self.shares(a, b):
             return False
         if not held:
@@ -251,6 +308,9 @@ class Floor:
         for area, both in self._areas(a, ra):
             if self._kept(a, b, both):
                 put(area, B, 0, HARD)
+        for x, y in rounded(self.far.get(frozenset((a, b)), 0)):
+            rows.append((B[0] - A[2] - x, B[1] - A[3] - y, B[2] - A[0] + x,
+                         B[3] - A[1] + y, HARD))  # fmt: skip
         held = a in k.held or b in k.held
         if self.shares(a, b):
             gap = 0 if k._pitched(a, b) else k.bodies_apart
@@ -302,11 +362,14 @@ class Floor:
             k, x, y = self.k, spot[0], spot[1]
             body, back = self.body(ref, spot[2]), self.said.back[ref]
             box = _moved(body.box, x, y)
+            self.turned(ref, spot[2])
             self._alone[key] = (
                 k._fits(ref, box) and k._over(box, back, body.through, ref) is None
                 and not k._close(box, back, body.through, ref)
                 and k._shy(body.shape, x, y, ref) is None
-                and self._off_holes(ref, body, x, y))  # fmt: skip
+                and self._off_holes(ref, body, x, y)
+                and all(_off(box, (hx, hy, hx, hy)) >= self.head for hx, hy in self.heads)
+            )  # fmt: skip
         return self._alone[key]
 
     def _off_holes(self, ref: str, body: Body, x: int, y: int) -> bool:
@@ -335,12 +398,17 @@ class Floor:
                     b, room = body.hold, HOLE
                     rows.append((p[0] - b[2] - room, p[1] - b[3] - room, p[2] - b[0] + room,
                                  p[3] - b[1] + room))  # fmt: skip
+            for hx, hy in self.heads:
+                b = body.box
+                rows += [(hx - b[2] - x, hy - b[3] - y, hx - b[0] + x, hy - b[1] + y)
+                         for x, y in rounded(self.head)]  # fmt: skip
             self._fixed[key] = np.array(rows, dtype=np.float64).reshape(-1, 4)
         return self._fixed[key]
 
     def reach(self, ref: str, rot: int) -> tuple[float, float, float, float]:
         """Between what its origin may be for the part to be on the box round the board."""
         k, body = self.k, self.body(ref, rot)
+        self.turned(ref, rot)
         past = {("left", "top", "right", "bottom").index(e.value) for e in k.past.get(ref, ())}
         b, h, m, on = body.box, body.hold, k.margin, k.board
         span = [-1e15, -1e15, 1e15, 1e15]
@@ -587,6 +655,7 @@ class Floor:
             return
         for ref, (x, y, rot) in rel.items():
             body, m = self.body(ref, rot), k.margin
+            self.turned(ref, rot)
             past = {("left", "top", "right", "bottom").index(e.value) for e in k.past.get(ref, ())}
             boxes = [body.box] if not past else []
             if body.copper:
@@ -612,6 +681,23 @@ class Floor:
                             on &= self.roomy[np.clip(v, 0, self.roomy.shape[0] - 1),
                                              np.clip(u, 0, self.roomy.shape[1] - 1)]  # fmt: skip
                     cost[j[~on], i[~on]] = np.inf
+
+
+def before(box: Box, side: Edge, deep: int) -> Box:
+    """What is before a side of a box, as wide as it is."""
+    x0, y0, x1, y1 = box
+    return {
+        Edge.LEFT: (x0 - deep, y0, x0, y1),
+        Edge.RIGHT: (x1, y0, x1 + deep, y1),
+        Edge.TOP: (x0, y0 - deep, x1, y0),
+        Edge.BOTTOM: (x0, y1, x1, y1 + deep),
+    }[side]
+
+
+def rounded(by: int) -> list[tuple[int, int]]:
+    """How far to grow a box each way, for boxes that are no nearer to it than *by* anywhere: by a
+    corner the distance is round."""
+    return [(by, 0), (0, by), (math.isqrt(by * by // 2),) * 2] if by else []
 
 
 def painted(boxes: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
@@ -660,5 +746,11 @@ def crossings(lines: np.ndarray, of: np.ndarray) -> int:
 def prepared(board: Board, statements: Sequence[Statement]) -> _Solver:
     """pkidl's solver of a board, for its shapes, rules and checks and not for its search."""
     assert board.extent is not None
-    return _Solver(board.circuit, board.library, board.extent, list(statements), board.edge(),
-                   tuple(board.fixed), board.held)  # fmt: skip
+    k = _Solver(board.circuit, board.library, board.extent, list(statements), board.edge(),
+                tuple(board.fixed), board.held)  # fmt: skip
+    for s in statements:  # a part that only such a statement speaks of has a place too
+        for part in s.mentions() if isinstance(s, Kind) else ():
+            if part.ref not in k.held:
+                k.asks.setdefault(part.ref, [])
+                k.said.setdefault(part.ref, [s])
+    return k
