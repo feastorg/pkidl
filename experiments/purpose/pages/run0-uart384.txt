@@ -1,0 +1,66 @@
+USB-STICK DEVELOPMENT BOARD FOR iCE40LP384
+([m] = from memory, not looked up)
+
+PURPOSE
+Plugs into a PC to try small FPGA designs: serial port,
+2 LEDs, button, 8 GPIOs, 32 MHz. Boots from its own flash,
+programmed by a cable underneath.
+
+SUPPLY
+- USB 5 V; 4.0-5.25 V at the bridge regulator.
+- CP2102 regulator makes 3.3 V (3.0-3.6) for everything,
+  about 100 mA, header included.
+- 1.2 V LDO feeds the core (1.14-1.26 V).
+- VPP_2V5: 2.30-3.46 V for flash boot, max 3.00 V to burn
+  NVCM; a diode drop from 3.3 V serves both.
+- USB only: all works. Programmer only, if it feeds 3.3 V:
+  flash writable, USB not back-fed. Both: 3.3 V sources must
+  not fight; programmer should only sense. No battery.
+- LP384: core above 0.7 V when I/O supplies are above ground.
+  Ramps 0.40-10 V/ms if unsequenced.
+
+CONNECTORS
+USB-A plug, made of board copper:
+- 1 VBUS, 2 D-, 3 D+, 4 GND. Contacts up, tip away from you:
+  VBUS on the left [m]. Outer contacts longer, mate first [m].
+- Tongue 12 mm wide; about 2.0-2.4 mm thick to grip [m]:
+  1.6 mm board needs packing.
+- No parts in the inserted length, either face.
+- D+/D- short, paired, ESD clamp near the plug.
+TC2050-NL, bottom, bare pads:
+- Carries SPI (SCK, SS, both data), CRESET_B, CDONE, 3.3 V,
+  GND; UART as extra. 3.3 V levels.
+- Pad order must match the programmer's 10-way ribbon, seen
+  from the bottom. Clear room for plug, fingers, clip.
+2x6 header, 2.54 mm: 3.3 V pair, GPIO1-8, GND pair.
+- 3.3 V, not 5 V tolerant. Labels must match pins.
+
+MAIN PARTS
+- FPGA: every supply pin fed and decoupled; grounds joined.
+  CRESET_B pulled up 10k. SS high at reset release to
+  boot from flash. Clock on a global-buffer pin.
+- Flash: 256 Kbit; LP384 image is 7417 bytes. Must answer
+  0x0B read and 0xAB wake; ready 70 us after power. FPGA SDO
+  to flash SI, flash SO to FPGA SDI. WP and HOLD high.
+  XMHN is TSSOP-8, SSHN is SOIC-8: land must suit the order.
+- Programming: hold CRESET_B low so the FPGA releases SPI.
+- CP2102: REGIN 0.1 uF + 1 uF; 4.7 uF at VDD when feeding
+  others; VBUS sense on USB 5 V; RST pull-up. TXD, RTS,
+  DTR are its outputs; RXD, CTS, DSR, DCD, RI its inputs.
+- Oscillator: enabled, decoupled. LDO: enabled, 1 uF in, out.
+- LEDs or button sharing SPI pins must not disturb boot or
+  programming; a pressed button must not short an output.
+
+REACH
+Button from the edge while plugged in; LEDs visible; header
+clear of the PC and neighbouring plugs; TC2050 reachable.
+
+LEFT OUT ON PURPOSE
+Programming over USB.
+
+TO ASK
+- Which programmer, its pin order, does it supply 3.3 V?
+- CP2102 or CP2102N? (N's VBUS pin wants a divider [m].)
+- Which flash package?
+- Finished tongue thickness; case?
+- Header current? USB suspend limit to be met?

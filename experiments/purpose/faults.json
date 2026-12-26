@@ -1,0 +1,605 @@
+[
+ {
+  "id": "amigahid-1",
+  "what": "Signal lcont2 h is wired to pin 30, which is the RUN (reset) input of the Pico and not a GPIO",
+  "where": "U1 pin 30, net /lcont2 h",
+  "source": "https://github.com/borb/amigahid-pico/issues/17",
+  "mended_by": "h on pin 31, v on pin 32",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "amigahid-2",
+  "what": "Ground via under the Pico where its bare test points lie",
+  "where": "via at 144.145, 56.515 (GND) under U1",
+  "source": "https://github.com/borb/amigahid-pico/issues/18",
+  "mended_by": "via moved to 145.796, 56.642 and made smaller",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "bed-lift-1",
+  "what": "Pins 2 and 3 of both lift actuator connectors are swapped, so the hall sensors get their supply reversed",
+  "where": "J8, J9 pins 2 (/VHALL) and 3 (GND)",
+  "source": "https://github.com/j9brown/bed-lift/blob/HEAD/hardware/v0.2/design-and-errata.md#errata",
+  "mended_by": "J10/J11 pin 2 = GND, pin 3 = sensor supply",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "bed-lift-2",
+  "what": "nSCS of the four DRV8434S is tied to GND, but the part needs a high-to-low edge to begin an SPI transfer",
+  "where": "U7-U10 pin 18, net GND",
+  "source": "https://github.com/j9brown/bed-lift/blob/HEAD/hardware/v0.2/design-and-errata.md#errata",
+  "mended_by": "a chip-select line from the MCU",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "bed-lift-3",
+  "what": "STEP is tied to GND and stepping is meant to be done over SPI; stall detection needs evenly timed steps",
+  "where": "U7-U10 pin 23, net GND",
+  "source": "https://github.com/j9brown/bed-lift/blob/HEAD/hardware/v0.2/design-and-errata.md#errata",
+  "mended_by": "STEP driven by a hardware timer",
+  "needed_to_see_it": 4,
+  "confidence": "high"
+ },
+ {
+  "id": "bed-lift-4",
+  "what": "VREF of the stepper drivers is joined to DVDD (5 V) although 3.3 V is recommended",
+  "where": "U7-U10 pins 15 and 17, nets /spanN/DVDD",
+  "source": "https://github.com/j9brown/bed-lift/blob/HEAD/hardware/v0.2/design-and-errata.md#errata",
+  "mended_by": "VREF from +3.3V",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "bed-lift-5",
+  "what": "Hall sensors get 3.3 V through the buffer U4; the actuator asks for 5 V",
+  "where": "U4 (74LVC1G17), net /VHALL, J8, J9",
+  "source": "https://github.com/j9brown/bed-lift/blob/HEAD/hardware/v0.2/design-and-errata.md#errata",
+  "mended_by": "5 V regulator for the sensors",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "bed-lift-6",
+  "what": "LIFT1_IN2 sits on PA15, which cannot be driven by the same timer as the other motor inputs",
+  "where": "U3 pin 26 (PA15) and pin 27 (PB3, LIFT_FAULT)",
+  "source": "https://github.com/j9brown/bed-lift/blob/HEAD/hardware/v0.2/design-and-errata.md#errata",
+  "mended_by": "inputs assigned to PWM-capable pins",
+  "needed_to_see_it": 3,
+  "confidence": "medium"
+ },
+ {
+  "id": "digits-carrier-1",
+  "what": "Switching node of the 3 A buck converter routed 0.25 mm wide",
+  "where": "net Net-(D1-K): U1 pin 2, D1, L1",
+  "source": "https://github.com/justinlindh/digits/blob/HEAD/hardware/pcb/v1/ERRATA.md",
+  "mended_by": "own net SW_NODE",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "digits-carrier-2",
+  "what": "Pi header is on the back and also turned by 180 degrees, so odd and even columns are swapped for a Pi mounted beneath",
+  "where": "J1 (B.Cu, 180)",
+  "source": "https://github.com/justinlindh/digits/blob/HEAD/hardware/pcb/v1/ERRATA.md",
+  "mended_by": "header moved to the front, not turned",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "digits-carrier-3",
+  "what": "Microphone return is a separate net never joined to ground",
+  "where": "net /MIC_GND: C3, J8 pin 4, J9 pin 3",
+  "source": "https://github.com/justinlindh/digits/blob/HEAD/hardware/pcb/v1/ERRATA.md",
+  "mended_by": "those pins on GND",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "digits-carrier-4",
+  "what": "Bell terminal is connected to nothing",
+  "where": "J7, nets /BELL_1, /BELL_2",
+  "source": "https://github.com/justinlindh/digits/blob/HEAD/hardware/pcb/v1/ERRATA.md",
+  "mended_by": "v2 has the bridge on board and drives J7",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "echoplayer-1",
+  "what": "ID pin of the USB PHY tied to GND, which means host",
+  "where": "U8 (USB3320C) pin 23",
+  "source": "https://github.com/amachronic/echoplayer/issues/9",
+  "mended_by": "ID to 3V3",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "echoplayer-2",
+  "what": "Contacts of both 3.5 mm jacks are assigned wrongly in the footprint",
+  "where": "J4, J5, footprint Jack_3.5mm_HCTL_HC-PJ-320A-4P-D",
+  "source": "https://github.com/amachronic/echoplayer/issues/12",
+  "mended_by": "pads T, R1, R2 renamed",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "echoplayer-3",
+  "what": "ESD diodes on the SD card lines have 200-300 pF",
+  "where": "D1-D3 (CESD3V3AP), D4",
+  "source": "https://github.com/amachronic/echoplayer/issues/27",
+  "mended_by": "diodes removed",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "echoplayer-4",
+  "what": "Boost LED driver feeds four LEDs in parallel: input leaks through coil and diode, so they never go dark",
+  "where": "U10 (SY7200A), L3, D16, J6 pins 29-33",
+  "source": "https://github.com/amachronic/echoplayer/commit/2764f8e",
+  "mended_by": "AP2502 current sinks",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "echoplayer-5",
+  "what": "Backlight current set for one LED (about 20 mA) and shared by four",
+  "where": "R24 (10 ohm), U10",
+  "source": "https://github.com/amachronic/echoplayer/blob/d038b21/README.md",
+  "mended_by": "AP2502, one channel per LED",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "fc980c-1",
+  "what": "Debug data line SWDIO goes to PA15 instead of PA13",
+  "where": "U2 pins 34 and 38, J1 pin 3, net SWDIO",
+  "source": "https://github.com/wlhlm/fc980c-controller/blob/HEAD/README.md",
+  "mended_by": "SWDIO on pin 34",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "fc980c-2",
+  "what": "KEY_STATE from the keyboard board has no pull-up to 5 V",
+  "where": "J3 pin 14, U2 pin 28, net KEY_STATE",
+  "source": "https://github.com/wlhlm/fc980c-controller/blob/HEAD/README.md",
+  "mended_by": "R4 10k to +5V",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "kartcam-tire-1",
+  "what": "Enable pull-up never reaches the supply: R3 runs from EN to JP2, and JP2 only to GND",
+  "where": "R3, JP2, C6, U1 pin 8, nets /CHIP_EN, Net-(U1-EN{slash}CHIP_PU)",
+  "source": "https://github.com/wadetb/kartcam_tire/blob/HEAD/REV_E_ERRATA.md",
+  "mended_by": "plan: R3 to VDD, JP2 on EN",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "kartcam-tire-2",
+  "what": "Programming connector does not match the TC2030-USB cable (cable: 3 = D-, 4 = D+, 5 = GND)",
+  "where": "J2 pins 2, 3, 4, 5",
+  "source": "https://github.com/wadetb/kartcam_tire/blob/HEAD/REV_E_ERRATA.md",
+  "mended_by": "plan: pins renumbered",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "kartcam-tire-3",
+  "what": "Qwiic connector is wired straight to the cell rail and cannot be switched off",
+  "where": "J1 pin 2, VDD",
+  "source": "https://github.com/wadetb/kartcam_tire/blob/HEAD/REV_E_ERRATA.md",
+  "mended_by": "plan: P-MOSFET switched rail",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "kartcam-tire-4",
+  "what": "No pull-up on the flash chip select; the MCU lets it float in deep sleep",
+  "where": "U4 pin 1, /FLASH_CS",
+  "source": "https://github.com/wadetb/kartcam_tire/blob/HEAD/REV_E_ERRATA.md",
+  "mended_by": "plan: 10k to VDD",
+  "needed_to_see_it": 2,
+  "confidence": "medium"
+ },
+ {
+  "id": "kartcam-tire-5",
+  "what": "No ESD protection on the external I2C connector, although planned",
+  "where": "J1 pins 3, 4",
+  "source": "https://github.com/wadetb/kartcam_tire/blob/HEAD/REV_E_ERRATA.md",
+  "mended_by": "plan: TVS on SDA and SCL",
+  "needed_to_see_it": 3,
+  "confidence": "medium"
+ },
+ {
+  "id": "micromotor-1",
+  "what": "Enable (nSLEEP) of the motor driver is pulled up to its own regulator output, which is off until it is enabled",
+  "where": "U2 pin 24, R1, net VDD (= U2 pin 17 AVDD)",
+  "source": "https://github.com/techy-robot/Mighty-Micro-Motors/blob/HEAD/Design%20Errata.md",
+  "mended_by": "divider R1/R9 from /MOTORPWR",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "micromotor-2",
+  "what": "Low-side inputs left open although the driver is used in 3-PWM mode",
+  "where": "U2 pins 18, 19, 20 (INLA, INLB, INLC); pin 23 MODE",
+  "source": "https://github.com/techy-robot/Mighty-Micro-Motors/blob/HEAD/Design%20Errata.md",
+  "mended_by": "all three tied to VDD",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "micromotor-3",
+  "what": "Chosen MOSFETs come in a PowerPAK 1212 case but the footprint is 6x5 mm (SO-8 size)",
+  "where": "Q1 (SQS142ENW), Q3 (SiSS61DN), also Q2, Q4",
+  "source": "https://github.com/techy-robot/Mighty-Micro-Motors/commit/f2471eab10ce7c932bcc07bac4c89c711445ac51",
+  "mended_by": "SiR404DP and Si7157DP",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "micromotor-4",
+  "what": "Second (green) status LED relies on the charger CHG pin driving high; it cannot",
+  "where": "D2, R9, net /PSU/~{CHG}, U4 (BQ25060) pin 8",
+  "source": "https://github.com/techy-robot/Mighty-Micro-Motors/blob/HEAD/Design%20Errata.md",
+  "mended_by": "D2 and its resistor removed",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "module17-1",
+  "what": "Extra 1.5k pull-up on USB D+ although the STM32F4 has its own",
+  "where": "R23, Net-(R23-Pad1), R29, USB_DP",
+  "source": "https://github.com/M17-Project/Module_17/blob/HEAD/docs/revisions.md",
+  "mended_by": "R23 no longer on D+",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "module17-2",
+  "what": "Load capacitors of the 8 MHz crystal too large",
+  "where": "C3, C6 (22p), Y1",
+  "source": "https://github.com/M17-Project/Module_17/blob/HEAD/docs/revisions.md",
+  "mended_by": "18p",
+  "needed_to_see_it": 4,
+  "confidence": "high"
+ },
+ {
+  "id": "module17-3",
+  "what": "Button SW4 goes only to BOOT0, which the firmware cannot read",
+  "where": "SW4, R13, U1 pin 94 (~{BOOT0}); pin 95 (PB8) open",
+  "source": "https://github.com/M17-Project/Module_17/blob/HEAD/docs/revisions.md",
+  "mended_by": "net joined to BOOT0 and PB8",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "module17-4",
+  "what": "2.5 mm speaker-mic jack is a mono type; its sleeve contact meets the ring of the plug, so there is no ground",
+  "where": "J4 (MJ12503A), nets GND, SPEAKER",
+  "source": "https://github.com/M17-Project/Module_17/blob/HEAD/docs/revisions.md",
+  "mended_by": "stereo jack with ring and sleeve joined",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "n2k-wind-1",
+  "what": "Power pins of the Schmitt inverter are swapped: GND pin on +3.3V, VCC pin on GND",
+  "where": "U1 (74AHC1G14) pins 3 and 5",
+  "source": "https://github.com/titio72/n2k_wind/blob/HEAD/site/docs/build-board.md",
+  "mended_by": "335f6ea exchanges the nets",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "n2k-wind-2",
+  "what": "Status LED reversed: cathode to the resistor and MCU, anode to GND",
+  "where": "D1, R4, U3 pin 11",
+  "source": "https://github.com/titio72/n2k_wind/blob/HEAD/site/docs/build-board.md",
+  "mended_by": "v2.0 has the cathode on GND",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "netscore-main-1",
+  "what": "Supply and backup pins of the clock chip are crossed: VCC on the coin cell, VBAT on 3.3 V",
+  "where": "RTC (DS3231MZ) pins 2 and 6, nets /RTC_BAT_+, LDO",
+  "source": "https://github.com/arcticlula/Netscore/blob/HEAD/hardware/docs/rework.md",
+  "mended_by": "v3.0: VCC on 3.3 V, VBAT on the cell",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "netscore-main-2",
+  "what": "Power-path P-MOSFET reversed: source on +BATT and drain on VCC, so its body diode charges the cell from USB past the charger",
+  "where": "Q3 (AO3401A), nets +BATT, VCC, VBUS",
+  "source": "https://github.com/arcticlula/Netscore/blob/HEAD/hardware/docs/rework.md",
+  "mended_by": "v3.1 schematic: source on VCC, drain on +BATT",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "netscore-main-3",
+  "what": "Cell protection chip has GND and BAT- exchanged",
+  "where": "BMS (FS312MH) pins 1 and 3, nets GND, -BATT",
+  "source": "https://github.com/arcticlula/Netscore/blob/HEAD/hardware/docs/versions.md",
+  "mended_by": "v3.1 schematic: pin 1 -BATT, pin 3 GND",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "netscore-main-4",
+  "what": "3.3 V regulator too small: 600 mA for ESP32-S3 radio bursts and the rest on a sagging cell",
+  "where": "U4 (AP2112K-3.3), nets VCC, LDO",
+  "source": "https://github.com/arcticlula/Netscore/blob/HEAD/hardware/docs/versions.md",
+  "mended_by": "XC6220B331MR, 1 A",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "netscore-main-5",
+  "what": "A motor H-bridge on the battery rail drives the piezo buzzers: swing capped near 7-10 Vpp, square wave only",
+  "where": "DRV (DRV8833PWP), BUZZER A, BUZZER B, VCC_CTRL",
+  "source": "https://github.com/arcticlula/Netscore/blob/HEAD/hardware/docs/versions.md",
+  "mended_by": "DRV8662 piezo driver with boost",
+  "needed_to_see_it": 3,
+  "confidence": "medium"
+ },
+ {
+  "id": "onionstraws-1",
+  "what": "Silkscreen labels for full-duplex RX and TX are exchanged",
+  "where": "silkscreen \"Full RX (5) / Full TX (4)\" beside TP5, TP6; J1 pins 4, 5",
+  "source": "https://github.com/mulcmu/esphome-ge-laundry-uart/blob/HEAD/pcb/README.md",
+  "mended_by": "texts exchanged on rev 2.2",
+  "needed_to_see_it": 3,
+  "confidence": "medium"
+ },
+ {
+  "id": "onionstraws-2",
+  "what": "Supply supervisor on the ESP32 enable line causes endless restarts",
+  "where": "U1 (APX803L20-29SA), net /EN, R3",
+  "source": "https://github.com/mulcmu/esphome-ge-laundry-uart/blob/HEAD/pcb/README.md",
+  "mended_by": "U1 left unfitted",
+  "needed_to_see_it": 4,
+  "confidence": "high"
+ },
+ {
+  "id": "onionstraws-3",
+  "what": "Socket footprint (Amphenol 54602) is not that of the ordered part (EVERCOM 5301, C3097717); hole size differs",
+  "where": "J1",
+  "source": "https://github.com/mulcmu/esphome-ge-laundry-uart/blob/HEAD/pcb/rev2.2/README.md",
+  "mended_by": "own footprint with 0.90 mm holes",
+  "needed_to_see_it": 2,
+  "confidence": "medium"
+ },
+ {
+  "id": "retrospector-1",
+  "what": "Inputs of an op-amp stage are exchanged: feedback goes to the + input, - input on GND",
+  "where": "U3 (MCP6004) pins 2 and 3, C34, R23, R24, net /FILTER_CV_SCALED",
+  "source": "https://github.com/dchwebb/Retrospector/blob/HEAD/README.md",
+  "mended_by": "pins 2 and 3 exchanged",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "retrospector-2",
+  "what": "Address line A12 of the SDRAM is not connected",
+  "where": "U4 pin 36, U5 pin 87",
+  "source": "https://github.com/dchwebb/Retrospector/blob/HEAD/README.md",
+  "mended_by": "net FMC_A12 joins both",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "retrospector-3",
+  "what": "Two mode switch lines come in the wrong order against the panel",
+  "where": "J4 pins 4, 5 (/PINGPONG, /CHORUS), U5 pins 113, 125",
+  "source": "https://github.com/dchwebb/Retrospector/commit/8256deaf916b60c9a15f08ff83edbd89463d5131",
+  "mended_by": "nets reassigned",
+  "needed_to_see_it": 3,
+  "confidence": "medium"
+ },
+ {
+  "id": "skiff-power-1",
+  "what": "Feedback divider of the inverting converter is miswired: R3 goes from GND to the -14 V rail and does not touch the feedback node, so VSENSE has only R2 (105k) to GND",
+  "where": "R2, R3, U2 pin 4 (VSENSE), nets Net-(U2-VSENSE), GND, /-14V_RAW",
+  "source": "https://github.com/dwmorrin/power-module-skiff/blob/HEAD/CHANGELOG.md",
+  "mended_by": "R3 pin 1 moved from GND to VSENSE",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "skiff-power-2",
+  "what": "U3 (TPS7A33 negative LDO) enable pin 13 tied to GND, which switches the regulator off",
+  "where": "U3 pin 13 (EN), net GND",
+  "source": "https://github.com/dwmorrin/power-module-skiff/blob/HEAD/ERRATA.md",
+  "mended_by": "EN tied to the input net /-14_TO_-12",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "skiff-power-3",
+  "what": "LED D6 on the -12 V rail is the wrong way round: anode on -12V, cathode through R12 to GND",
+  "where": "D6, R12, net -12V",
+  "source": "https://github.com/dwmorrin/power-module-skiff/blob/HEAD/ERRATA.md",
+  "mended_by": "D6 turned round",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "skiff-power-4",
+  "what": "47 uF ceramics chosen as a 6.3 V part (KEMET C1210C476M9PAC7210) although they sit on +12 V and -12 V rails",
+  "where": "C3, C9 (also C11, on 5 V)",
+  "source": "https://github.com/dwmorrin/power-module-skiff/blob/HEAD/ERRATA.md",
+  "mended_by": "part number changed to another part (schematic fields)",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "skiff-power-5",
+  "what": "Diode part SS34 (onsemi: SMC case) does not match the SMA footprint",
+  "where": "D1, footprint D_SMA",
+  "source": "https://github.com/dwmorrin/power-module-skiff/blob/HEAD/CHANGELOG.md",
+  "mended_by": "B340A-13-F, an SMA part",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "skiff-power-6",
+  "what": "Polyfuse in the +5 V output trips too slowly to protect the buck regulator in a short",
+  "where": "F1-F3 (MF-NSMF050/24X-2), U4 AP63205, L2",
+  "source": "https://github.com/dwmorrin/power-module-skiff/blob/HEAD/ERRATA.md",
+  "mended_by": "not mended; note asks for an eFuse and an inductor with Isat above 3.5 A",
+  "needed_to_see_it": 4,
+  "confidence": "high"
+ },
+ {
+  "id": "spitfire-1",
+  "what": "Male DE-9 footprint has the same pad order as the female one; it must be the mirror image",
+  "where": "J13 footprint DE9_Male..., compare J1",
+  "source": "https://github.com/rob-smallshire/spitfire/blob/HEAD/docs/spitfire-rev-1-errata.md",
+  "mended_by": "44c488f mirrors the pads",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "spitfire-2",
+  "what": "MISO has no pull-up on a shared bus whose devices let go of it",
+  "where": "net MISO, J4-J9, R5",
+  "source": "https://github.com/rob-smallshire/spitfire/blob/HEAD/docs/spitfire-rev-1-errata.md",
+  "mended_by": "R7 10k to +5V",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "spitfire-3",
+  "what": "Decoder output Y7 is used for a device, but the host lets the three address lines rest high, which selects Y7",
+  "where": "U1 pins 7 and 15, J9 pin 6, ~{SS_7}",
+  "source": "https://github.com/rob-smallshire/spitfire/blob/HEAD/docs/spitfire-rev-1-errata.md",
+  "mended_by": "J9 moved to Y0, Y7 left open",
+  "needed_to_see_it": 3,
+  "confidence": "high"
+ },
+ {
+  "id": "spitfire-4",
+  "what": "Crystal load capacitors have a 0201 footprint and no value",
+  "where": "C2, C6 (C_Small, C_0201), Y1",
+  "source": "https://github.com/rob-smallshire/spitfire/blob/HEAD/docs/spitfire-rev-1-errata.md",
+  "mended_by": "0603 and 27pF",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "spitfire-5",
+  "what": "Decoder address inputs float when the board has power but no host",
+  "where": "U1 pins 1-3, /main/A0-A2",
+  "source": "https://github.com/rob-smallshire/spitfire/blob/HEAD/docs/spitfire-rev-1-errata.md",
+  "mended_by": "R8-R10 100k to +5V",
+  "needed_to_see_it": 3,
+  "confidence": "medium"
+ },
+ {
+  "id": "spitfire-6",
+  "what": "Programmer socket feeds the same 5 V rail as the host with nothing between them",
+  "where": "J10 pin 2, J1 pin 7, +5V",
+  "source": "https://github.com/rob-smallshire/spitfire/blob/HEAD/docs/spitfire-rev-1-errata.md",
+  "mended_by": "not mended (procedure: remove the jumper of the programmer)",
+  "needed_to_see_it": 3,
+  "confidence": "medium"
+ },
+ {
+  "id": "spitfire-7",
+  "what": "No ground pour on either side",
+  "where": "F.Cu, B.Cu, net GND",
+  "source": "https://github.com/rob-smallshire/spitfire/blob/HEAD/docs/spitfire-rev-1-errata.md",
+  "mended_by": "4462682 adds both",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "spitfire-8",
+  "what": "Wrong footprint families: a capacitor on an LED footprint, resistors on capacitor footprints",
+  "where": "C3, R1-R6",
+  "source": "https://github.com/rob-smallshire/spitfire/blob/HEAD/docs/spitfire-rev-1-errata.md",
+  "mended_by": "b7bbeaf, 193b7ee",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "turbocan-1",
+  "what": "Source and drain of the heater MOSFET are exchanged: source pads to the heater, drain and thermal pad to GND",
+  "where": "U7 (AON7400A) pads 1 and 3, J13, nets Net-(J13-Pad1), GND",
+  "source": "https://github.com/henrikssn/TurboCAN/issues/2",
+  "mended_by": "90fd0ee turns the pads round",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "turbocan-2",
+  "what": "Both LEDs are the wrong way round: cathode (pad 1) on the LED signal and on +3V3, anode through the resistor to GND",
+  "where": "D5, D6, R23, R24",
+  "source": "https://github.com/henrikssn/TurboCAN/commit/04c4d9818d2308cbe783271145752943ab8302fd",
+  "mended_by": "04c4d98 turns them",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "turbocan-3",
+  "what": "Bulk electrolytic C21 is reversed: plus pad on GND, minus on +24V",
+  "where": "C21 (CP_Elec), nets GND, +24V",
+  "source": "https://github.com/henrikssn/TurboCAN/commit/04c4d9818d2308cbe783271145752943ab8302fd",
+  "mended_by": "04c4d98 turns it",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ },
+ {
+  "id": "turbocan-4",
+  "what": "High-frequency compensation capacitor of the buck converter is 6.8 nF, far too large",
+  "where": "C8, R6, C7, U4 (TPS54331) COMP",
+  "source": "https://github.com/henrikssn/TurboCAN/commit/04c4d9818d2308cbe783271145752943ab8302fd",
+  "mended_by": "C8 = 1 pF",
+  "needed_to_see_it": 2,
+  "confidence": "medium"
+ },
+ {
+  "id": "uart384-1",
+  "what": "Flash part number AT25DF256-XMHN is a TSSOP, the footprint is a 150 mil SOIC-8",
+  "where": "U2",
+  "source": "https://github.com/dpiegdon/uart384/blob/HEAD/pcb/production/uart384-v1.0-ERRATA.md",
+  "mended_by": "AT25DF256-SSHN",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "uart384-2",
+  "what": "No pull-up on the flash chip select",
+  "where": "U2 pin 1, IC1 pin 14, net /SS",
+  "source": "https://github.com/dpiegdon/uart384/blob/HEAD/pcb/production/uart384-v1.0-ERRATA.md",
+  "mended_by": "R1 10K to 3.3 V",
+  "needed_to_see_it": 2,
+  "confidence": "high"
+ },
+ {
+  "id": "uart384-3",
+  "what": "Exposed pad of the FPGA is not connected to ground",
+  "where": "IC1 pad 33",
+  "source": "https://github.com/dpiegdon/uart384/commit/d0b0d8de8db1988ceb1559ca3effa8894a68dd32",
+  "mended_by": "pad on GND",
+  "needed_to_see_it": 1,
+  "confidence": "medium"
+ },
+ {
+  "id": "uart384-4",
+  "what": "Push button shorts the flash data line straight to GND with no series resistor",
+  "where": "SW1, net /SDI, U2 pin 2",
+  "source": "https://github.com/dpiegdon/uart384/commit/7f5d3a4f3a3925d816de93e3e6b1ab484e5265f2",
+  "mended_by": "R8 4k7 in series",
+  "needed_to_see_it": 1,
+  "confidence": "high"
+ }
+]

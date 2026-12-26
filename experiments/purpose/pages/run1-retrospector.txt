@@ -1,0 +1,64 @@
+STEREO DELAY, EURORACK, THREE BOARDS
+
+FOR
+A player patches audio through, sets time, feedback, mix and tone
+by knob or CV, or clocks it. Sides linked or independent.
+
+SUPPLY
+- Rack bus +12 V and -12 V only.
+- +12 V -> 5 V buck (LM2675-5: 8-40 V in, 1 A) -> 3.3 V LDO
+  (LD1117, about 1.1 V dropout). -12 V: analogue only.
+- Estimate: 3.3 V 300-400 mA; +12 V 200 mA; -12 V 50 mA.
+  LDO heat up to 0.7 W: needs copper.
+- Rack only: works.
+- USB only: at most the logic runs; never feeds the 12 V rail.
+- Both: neither source drives the other.
+- Reversed cable or one rail missing: no damage.
+- Unpowered: patched signals harmless. No battery.
+
+CONNECTORS
+- Power 2x5, 2.54 mm: 1,2 = -12 V (red stripe); 3-8 = GND;
+  9,10 = +12 V. Mark the -12 V end.
+- Ten 3.5 mm mono jacks: tip signal, sleeve ground.
+  Audio in L, R: 10 Vpp typical, about 100k.
+  Audio out L, R: 10 Vpp, about 1k, survive a short.
+  CV (delay L, R, feedback, mix, filter): 0-5, 0-8 or +/-5 V;
+  survive +/-12 V.
+  Clock in: 0/5 V, high above 3 V, low below 1 V, up to 12 V.
+- Micro USB: 1 VBUS, 2 D-, 3 D+, 4 ID, 5 GND; device, full speed.
+- SWD: 3.3 V, GND, SWDIO, SWCLK; label the order.
+- I2C test header: 3.3 V, pull-ups.
+- Four 1x8 headers join component and control boards: pin 1 meets
+  pin 1, faces opposed.
+
+MAIN PARTS
+- STM32H743, 400 MHz: 3.3 V; 2.2 uF per VCAP; decoupling at
+  every supply; clean VDDA/VREF+; 8 MHz crystal, matched load;
+  BOOT0 low to run, high for USB upgrade. ADC pins stay within
+  0-3.3 V.
+- IS42S16800F-7 SDRAM (16 MB, 16 bit) holds the delay: 3.3 V, full
+  FMC bus, short even traces.
+- PCM5100: 3.3 V; 2.1 Vrms ground-centred, load 1k or more; 2.2 uF
+  charge pump capacitors; LDOO decoupled; XSMT high to play; SCK
+  clocked, or grounded (PLL from BCK).
+- AS3364D linear VCA, wet/dry: current in and out, so resistors in,
+  op-amp out. 0 V off, 2 V full; +/-12 V is its limit; capacitor
+  on Vref.
+- MCP6004: 6 V max; scales CV and audio to the ADC.
+- TL072, TL074: +/-12 V; audio in, out.
+- LM4040: 5 V reference; needs series resistor.
+- TB62781: nine LED currents, 3-5.5 V, two-wire data, a current
+  resistor per colour. LEDs common anode, blue about 3 V.
+
+FIT AND REACH
+- Panel 128.5 mm, 12 HP (60.6 mm). 60 x 110 mm boards clear the rails.
+- Five pots, three switches, two buttons (LOCK, RESET), three LEDs
+  and ten jacks meet panel holes; fingers and plugs clear.
+- Power and USB reachable from behind.
+
+LEFT OUT ON PURPOSE
+Nothing stated.
+
+ASK
+Current budget? Should USB power it? How is BOOT0 set? CV ranges?
+Clipping level? Depth limit? What does LOCK hold? Does R follow L?

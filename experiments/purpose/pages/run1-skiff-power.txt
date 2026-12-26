@@ -1,0 +1,70 @@
+POWER MODULE FOR A MODULAR SYNTH CASE
+
+PURPOSE
+Makes quiet +12, -12 and +5 V from one 15 V desk supply.
+In a case; the owner plugs in the supply and up to
+four ribbon cables. Each output rated 800 mA max.
+
+SUPPLY
+Only source: Mean Well GST25A15-P1J, 15 V +/-3% (14.55 V
+low), 1.66 A. No battery; supply absent = all off.
+All rails at 800 mA (estimated, converters 85-90%):
+  +12 V 0.8 A + -12 V 0.9 A + +5 V 0.3 A = 2 A in,
+more than the supply gives: 800 mA is per rail, not
+all at once; input is lettered 1.5 A.
+Reversed input must do no harm. Start-up into module
+capacitors must not trip the supply. One rail late or
+shorted must not harm the others.
+
+CONNECTORS
+J1, DC jack, 2.0 mm pin, 5 A. Mates with plug P1J:
+5.5 x 2.1 x 11 mm, inside +, outside -. At a board edge,
+with room for plug and cable.
+J2-J5, 2x8 boxed headers, 2.54 mm, Eurorack bus:
+  1-2 -12 V (red stripe)   3-8 GND
+  9-10 +12 V               11-12 +5 V
+  13-14 CV (1 V/octave)    15-16 Gate (0/+5 V)
+Board only sources power. CV and Gate belong to the
+modules: never tie them to a rail or ground.
+To modules or bus boards. All four face
+alike, keyed, -12 V end marked: reversal can destroy
+modules. 10-pin cables use pins 1-10 only.
+
+MAIN PARTS
+U1 TPS7A47: quiet +12 V. Needs 12.45 V in at 1 A worst
+case, after all drops from 14.55 V. 10 uF in, 47 uF out
+advised, noise cap. Loses about 2.4 W.
+U2 TPS5430, L1, D3: about -14 V from +15 V. Its ground
+sits at -14 V, so it sees about 29 V (max 36). At 0.8 A
+out, inductor about 1.6 A average, 1.9 A peak; diode
+blocks 29 V.
+U3 TPS7A33: quiet -12 V. Dropout 0.33 V typical, 0.8 V
+max at 1 A. 10 uF in, 47 uF out advised. Loses 1.6 W.
+U4 AP63205, L2: fixed 5 V, 2 A, 1.1 MHz; 22-68 uF out.
+Its noise must stay off the 12 V rails.
+All: thermal pads into large copper; tight switching
+loops; input caps at the pins (sheet notes).
+Capacitors: rated above their own rail with margin;
+ceramics lose value under bias.
+F1-F3, resettable, marked 1 A: must hold 800 mA in a
+warm case and withstand the rail voltage.
+D1 reverse protection, FB1 filter: full input current.
+D2, D4-D6: lamps for input and rails, 2-3 mA.
+0 ohm links: separate stages for testing.
+
+FIT AND REACH
+120 x 60 mm, four M3 holes at ground: clear of screw
+heads and standoffs. Finger room between ribbon plugs.
+Lamps, marks and test points
+reachable. Air for heat.
+
+LEFT OUT ON PURPOSE
+Nothing stated.
+
+TO ASK
+Total load allowed, and in which mix?
+Ripple, noise and tolerance limits?
+Case temperature, depth?
+Jack through a panel?
+CV/Gate shared between headers?
+Case metal to ground or earth?

@@ -1,0 +1,68 @@
+WI-FI ADAPTER FOR GE WASHERS, DRYERS, DISHWASHERS
+
+PURPOSE
+Plugs into the appliance's service port, is powered there,
+reports time left and end of cycle to Home Assistant.
+Flashed once by a hobbyist, then left on.
+
+SUPPLY
+Appliance only: 9-16 V (a washer noted at 16.2 V) on pin 1,
+or pin 3 on some models, by jumper; default pin 1.
+Never both joined. No battery.
+7805 needs about 7-7.5 V in: 9 V leaves little for losses.
+Module: 3.0-3.6 V, a 0.5 A source; Wi-Fi peaks 345 mA.
+Regulator and capacitors must carry that.
+Maker notes 1.5 A peak without inrush: port and fuse must bear it.
+Heat: at 16 V the 7805 burns 1.1 W per 100 mA.
+States:
+- port on: all runs;
+- port off: restart cleanly, unaided;
+- programmer's 3.3 V alone: harm nothing, drive no bus line;
+- both: must not fight over 3.3 V.
+
+APPLIANCE PORT (8P8C, NOT Ethernet)
+1 supply  2 none  3 alternate supply  4, 5 GEA3
+6 leave open  7 GEA2  8 ground
+Maker's washer list, read as pins 8 to 1: GND, NC,
+"Hvoltage side", RX/TX, RX/TX, +5 V, NC, +16.2 V.
+So pin 3 may be 5 V there: too low for the 7805.
+Dryers populate 1, 7, 8; washers 1, 3, 4, 5, 6, 8.
+GEA2: one wire both ways, 5 V; pull low only, release to
+idle high (assumed); the adapter hears its own echo.
+GEA3: one wire each way, 5 V. Names Full TX (4), Full RX (5)
+seem the appliance's: it talks on 4, listens on 5.
+Unpowered or in reset, hold no line low. Unused lines rest idle.
+
+SERVICE HEADER (1x6, 2.54 mm, 3.3 V logic)
+3V3, GND, BOOT, TX, RX, EN: silk must match and say whose TX.
+GEA3 shares the UART: it must not block flashing.
+TAG-CONNECT TC2030-NL: EN, 3V3, RX, GND, TX, BOOT.
+No tracks or vias in its keep-out; clip space opposite.
+
+MAIN PARTS
+ESP32-C3-WROOM-02: Wi-Fi, protocol. At reset IO2, IO8, IO9
+high to run; IO9 low, IO8 high to flash. Antenna at board
+edge, clear of copper, metal, cable.
+Supervisor: holds EN low until 150 ms after 2.9 V; must let
+the programmer pull EN low.
+74LVC2G07 pair: 5 V/3.3 V translation; open drain, needs
+pull-ups fit for the baud rate. Input high: 3.5 V on a 5 V
+supply, 2.0 V on 3.3 V.
+Clamp diodes conduct only outside 0-5 V.
+P-FETs: reverse polarity, slow turn-on; gates must stand 16 V.
+5.2 V zener: catches 5 V overshoot, else off.
+
+BY HAND
+Cable latch, two buttons, LEDs; jumpers, header and test pads
+on the back. Two M3 holes. JLCPCB fits the front.
+
+ON PURPOSE
+Pins as FirstBuild's; jumper moves GEA2 TX between IO5 and
+IO9 (strapping). Header not fitted.
+
+ASK
+- Current per port? Voltage when off?
+- Pin 6: mains-referenced? Is ground isolated?
+- Which models power pin 3, at what voltage?
+- Baud rates? Who pulls lines up, how strongly?
+- Enclosure, heat, damp?

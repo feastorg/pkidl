@@ -1,0 +1,67 @@
+WI-FI ADAPTER FOR GE APPLIANCE SERVICE PORT
+
+PURPOSE
+Plugs into the service port of a GE washer, dryer or dishwasher;
+reports remaining time and end of cycle to Home Assistant.
+For hobbyists; JLCPCB assembles. Left plugged in.
+
+SUPPLY
+- Appliance only: 9-16 V on pin 1 (washer noted 16.2 V), on some
+  models pin 3, by solder jumper. Never join the two rails.
+- One washer has +5 V on pin 3. A 7805 needs about 7 V in, so pin 3
+  serves only models with 9 V or more there.
+- No battery. Port off: board dead, bus not loaded.
+- Programmer's 3.3 V alone: module runs, back-feed harms nothing.
+  With both, the sources must not fight.
+- Module: 3.0-3.6 V from a 0.5 A source; Wi-Fi peaks 345 mA,
+  receive 85 mA.
+- 7805 at 16 V burns 1.1 W at 100 mA, near 4 W at peaks: needs
+  copper, away from the module.
+- Fuse, reverse protection, surge clamp above 16.2 V, soft start.
+
+SERVICE PORT (8P8C, straight T-568B cable)
+  1  supply 9-16 V
+  2  not used
+  3  other supply, some models
+  4  GEA3 full duplex, "TX"
+  5  GEA3 full duplex, "RX"
+  6  leave open: "Hvoltage side" on a washer
+  7  GEA2 half duplex, one wire
+  8  ground
+Dryer fits only 1, 7, 8; washer only 1, 3, 4, 5, 6, 8. Either bus may
+be absent: its input must then idle high.
+Data is 5 V logic. Pin 7 needs open drain and pull-up, never driven
+high; the board hears its own echo. A mirrored jack swaps supply and
+ground: check pin 1.
+
+PROGRAMMING (3.3 V, never 5 V)
+- Header: 3V3, GND, BOOT, TX, RX, EN.
+- Tag-Connect TC2030 no-legs: EN, 3V3, RX, GND, TX, BOOT; room for
+  the plug, and for its clip on the other side.
+- Lettering must say whose TX and RX.
+
+MAIN PARTS
+- ESP32-C3-WROOM-02: radio and logic. IO9 high to start, low to
+  load; IO8 high when loading; IO2 pulled up. No bus may upset
+  these. Antenna at the edge, no copper or metal near.
+- Supervisor, 2.9 V, about 220 ms: holds EN low until 3.3 V is sound.
+  Open drain, so EN needs a pull-up.
+- Two 74LVC2G07 open-drain buffers, 3.3 V to 5 V and back, with
+  pull-ups. The 5 V one needs 3.5 V for a high.
+- P-FETs: reverse polarity, inrush; gate within 20 V.
+- Diodes: clamp data lines to 5 V and ground.
+
+HAND AND PLACE
+Jack at the edge, latch reachable. Buttons reachable, LEDs visible.
+Jumpers and labelled test pads on the back. M3 holes clear.
+
+ON PURPOSE
+FirstBuild v1.0 pins kept; GEA2 transmit on IO5, or IO9 by jumper.
+
+TO ASK
+- Current the port may give? Which models use pin 3, at what voltage?
+- What is pin 6?
+- Pins 4 and 5: whose TX? Baud, pull-ups?
+- Is the AP2205 (200-250 mA) enough at Wi-Fi peaks, or is transmit
+  power limited?
+- Enclosure, heat, damp?

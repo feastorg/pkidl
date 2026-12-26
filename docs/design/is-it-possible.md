@@ -122,6 +122,16 @@ The 20 faults that need purpose are told apart. A page that helps there and nowh
 **What it cannot show.** The page is written from what a maker published, and not by the designer, who knows more. Known faults are those somebody wrote down. The makers are mostly
 hobbyists. And it says nothing of a page kept up over years.
 
+**What came of it, 2026-12-26: yes** (`experiments/purpose/README.md`). Over two runs the page found 76 faults of 118, the checklist 68 and the files alone 61. The first run by itself
+was in between.
+
+- **Faults that can be seen in the files are found without any help**: 33 of 34. Nothing need be written down for those.
+- **Faults that need what the board is for are missed without it**: 5 of 38 from the files alone, 10 with the checklist, 17 with the page.
+- One reader with a page found more than two without.
+
+So a source has this to say at the least: **what the drawing cannot tell.** What supplies the board in each state, what it mates with and how that is wired, what must be so, and what is not known. It need not say
+again what is in the circuit or in a data sheet. This is not yet a language, and it compiles nothing. Questions 2 and 3 are about whether there is more to it than that.
+
 ## When I would say no
 
 As in `one-source-many-boards.md`: when each claim in the table has been tried honestly, more than once and with its commonest fault mended in between, and none has held. Or sooner, if

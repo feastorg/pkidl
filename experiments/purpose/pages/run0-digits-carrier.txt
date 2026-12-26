@@ -1,0 +1,62 @@
+PURPOSE
+Carrier inside a gutted desk telephone. Pi: calls and sound. Pico:
+hook, keypad, bell, tones, LED. The user dials,
+talks; the builder wires it once. Fits the old posts, 76.2 x 56.9 mm.
+
+SUPPLY
+- 12 V DC jack feeds the 5 V converter and the bell driver.
+- 5 V rail: Pico, Pi Zero, codec; allow 1-1.5 A peak (estimate).
+- 12 V only: normal.
+- Pico USB only: its diode puts about 4.7 V on VSYS and all that
+  shares it. No bell; must do no harm.
+- Pi USB only: feeds the rail through the Pi's 5 V pins.
+- 12 V plus USB: must not fight or back-feed a PC.
+- None: off.
+
+CONNECTORS
+J1, Pi 2x20, underneath: 2,4 = 5 V; 1,17 = 3.3 V out;
+  6,9,14,20,25,30,34,39 = GND; 8 = TXD, Pi out; 10 = RXD, Pi in.
+  3.3 V logic, not 5 V tolerant. Pi TX to Pico RX (GP1), Pico TX
+  (GP0) to Pi RX. Pin 1 must meet pin 1, seen from below.
+  Codec Zero owns GPIO2,3,18-21,23,24,27: keep off pins
+  3,5,12,13,16,18,35,38,40. SWD needs two other GPIOs.
+J2, SWD, 1 mm JST-SH, Raspberry Pi debug order:
+  1 SWCLK, 2 GND, 3 SWDIO; 3.3 V.
+J3: 12 V plug at the case opening.
+J4: keypad ribbon, 4 rows, 3 columns, in its own order; passive
+  contacts, pull-ups in the Pico.
+J5, L298N module: IN1, IN2 (high from 2.3 V, so 3.3 V works), 12 V,
+  GND. Module needs its enables on and its own 5 V logic supply.
+J6: LED, resistor to anode, cathode to ground; a few mA.
+J7: bell coil or transformer secondary; perhaps tens of volts AC.
+  Keep clear of logic and audio.
+J8, handset: mic pair and earpiece pair, in the cord's order.
+J9: mic hot, return from kill switch, mic ground; to the codec's
+  3.5 mm mono electret input, which must supply the bias.
+J10: codec line output, about 1 V rms, to the earpiece. A speaker
+  output may be bridged: then neither wire may be grounded.
+
+MAIN PARTS
+- LM2596S-5 (45 V max, 3 A): input capacitor and diode close; 33 uH;
+  low-ESR output capacitor; feedback from the output; ON/OFF low to
+  run; copper for heat.
+- 1N5824: 5 A, 30 V Schottky catch diode.
+- SW1, hook: contact to ground, pulled up, debounced.
+- 100 nF across mic: against radio noise. Audio short, away from
+  converter and bell.
+
+FIT AND REACH
+- M3 holes on the original posts, screw heads clear.
+- Pico USB and BOOTSEL, Pi SD card reachable.
+- Pi, codec and its plugs clear leads, posts and case.
+
+LEFT OUT ON PURPOSE
+Bell driver is external; nothing else stated.
+
+ASK
+- Adapter current, polarity? Bell voltage, current?
+- USB ever used with 12 V present?
+- Handset pinout, mic type, earpiece impedance?
+- Which codec output feeds J10? Which Pi Zero? Stack height?
+- Keypad order? Is SW1 the hook itself or a test button?
+- Post positions? Fuse or reverse protection?

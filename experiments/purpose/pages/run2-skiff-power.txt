@@ -1,0 +1,71 @@
+POWER MODULE FOR A MODULAR SYNTHESIZER CASE
+
+Purpose
+Turns 15 V DC from a desk supply into +12, -12 and +5 V,
+up to 800 mA each, for modules on ribbon cables. Fitted
+once; modules are plugged in with power off. Audio use:
+low noise matters most on +/-12 V.
+
+Supply
+Only source: Mean Well GST25A15-P1J, 15 V +/-3 %, 1.66 A,
+ripple to 100 mVpp. No battery. Plugged in: all rails up;
+unplugged: all dead.
+Estimated input at full load: 0.8 A for +12, 0.9 A for
+-12, 0.3 A for +5, about 2 A. The adapter cannot carry
+all maxima together: 800 mA is per rail.
+A reversed plug must do no harm. Start-up must not hold
+the adapter in overload.
+
+Connectors
+J1: 5.5 x 2.1 mm plug, 11 mm long, centre positive,
+over 1.66 A. At a board edge, room for the plug body.
+J2-J5: 2x8 boxed headers, 2.54 mm, Eurorack 16-pin bus
+(Doepfer A-100), all alike, power going out:
+  1-2   -12 V (red stripe)
+  3-8   GND
+  9-10  +12 V
+  11-12 +5 V
+  13-14 CV
+  15-16 Gate
+CV and Gate are module signals: never tied to a rail;
+bussed or left open. Keys all face one way, -12 V end
+marked. Room for sockets, strain relief and fingers.
+
+Main parts
+D1 (3 A, 40 V): reverse protection. FB1, C1: input filter.
+U1 TPS7A4700: quiet +12 V from 15 V. Dropout 0.31 V at
+ 1 A: input must stay above about 12.5 V after diode and
+ bead. Output 10 uF minimum. Heat to 2.4 W.
+U2 TPS5430, L1, D3: inverter, 15 V to about -14 V. Its GND
+ and pad sit at the negative output, not ground. It sees
+ 29 V, limit 36 V; D3 likewise. Inductor averages 1.6 A
+ plus ripple and must not saturate.
+U3 TPS7A3301: quiet -12 V from -14 V. Enable needs over
+ 2 V of either sign, else off. Divider on 1.175 V
+ reference. 10 uF minimum in and out. Heat 1.6 W.
+U4 AP63205, L2: fixed 5 V buck, 2 A; small loop,
+ bootstrap capacitor.
+U1, U3 pads: soldered to large ground copper with vias.
+Input capacitors close to their chips. Capacitors rated
+above their rail with margin: 25 V on 12-15 V rails.
+F1-F3: resettable, one per output; must hold 0.8 A warm
+ and trip on a module short.
+LEDs: input and each rail, 2-3 mA.
+0R links: isolate converters for bring-up.
+
+In place
+120 x 60 mm, four M3 holes; screw heads clear parts.
+Reached: jack, headers. Seen: LEDs. Probed: TP1-TP5 (15,
+12, -14, 5, -12 V), each with ground.
+
+On purpose
+Nothing is said to be exceeded or left out.
+
+Ask
+- Total load allowed, all rails together?
+- Fuses say 1 A; MF-NSMF050 is sold as 0.5 A hold.
+  Which is meant?
+- CV/Gate: bussed or open?
+- Mounting holes grounded to the case?
+- Case depth, airflow, ambient, noise target?
+- Does rail order at start and stop matter?

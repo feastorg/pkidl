@@ -1,0 +1,66 @@
+LEOPOLD FC980C REPLACEMENT CONTROLLER
+
+PURPOSE
+Replaces the original controller inside the case so the owner can
+run QMK. Reads the key-switch board, drives three lock LEDs,
+speaks full-speed USB.
+
+SUPPLY
+- Only source: USB VBUS, 4.4-5.25 V, 500 mA at most. No battery.
+  States: running, suspended (2.5 mA in all), unplugged.
+- 500 mA fuse first; all 5 V loads after it, switch board included.
+- 3.3 V regulator (about 200 mA) feeds MCU, EEPROM, translator
+  low side and the switch board's 3.3 V pin.
+- A probe may feed 3.3 V with no USB: must do no harm.
+- MCU pins allow only VDD + 4 V: no 5 V on them while unpowered.
+
+CONNECTORS
+J2, existing USB board: 5-way JST PH, 2.0 mm, side entry.
+  1 frame ground, 2 GND, 3 D-, 4 D+, 5 VBUS.
+  Order and pin 1 end must match the existing cable.
+  D+/D- 3.3 V, 12 Mb/s, run as a short pair; ESD part near J2.
+J3, switch board: 20-way Hirose DF14, 1.25 mm, side entry.
+  1-3 LEDs scroll, caps, num (out)
+  4 key enable (out)
+  5-7 row bits 0-2, 8-11 column bits 0-3 (out)
+  12 SDA, 13 SCL (pulled up to 5 V over there)
+  14 key state (in), 15 key hysteresis (out)
+  16 5 V, 17 3.3 V, 18-19 GND, 20 frame ground
+  Reversed order puts power on signals: check pin 1 end.
+  Other side was made for a 3.3 V, 5 V tolerant MCU.
+J1, SWD, optional, 2.54 mm: reset, 3.3 V, SWDIO, SWCLK, GND.
+  Wired by hand, so lettering must name each pin truly.
+
+MAIN PARTS
+- STM32F401CB: QMK support, 5 V tolerant. 3.3 V on every VDD, VBAT,
+  VREF+; 100 nF each, plus bulk; 4.7 uF on VCAP1; pad to GND.
+  USB: PA11 D-, PA12 D+. SWD: PA13 SWDIO, PA14 SWCLK, no others.
+  I2C1: PB6 SCL, PB7 SDA.
+- 8 MHz crystal, 20 pF load: accurate clock for USB, also in the
+  ROM loader.
+- BOOT0 low; high while the button is held at power-up, with BOOT1
+  (PB2) low: starts USB DFU.
+- PCA9306, 3.3/5 V I2C: VREF1 at 3.3 V; EN joined to VREF2, 200k
+  to 5 V; pull-ups on both sides.
+- M24C64, optional settings store: 3.3 V, writable, address free
+  of clashes.
+- USBLC6-2: clamps D+/D-; its VBUS pin on 5 V.
+
+FIT AND REACH
+- Outline, holes, height, connector places as the original.
+- Button on the bottom, pressed while plugging in; its leads clear
+  of the case.
+- JLCPCB: two layers, machine-placed parts on the front.
+
+LEFT OUT ON PURPOSE
+EEPROM and SWD header may be unfitted. Button is hand soldered.
+J2 and J3 are given.
+
+TO ASK
+- Original outline, mounting, height limits?
+- Switch board current at 5 V and 3.3 V?
+- LED polarity; where are their resistors?
+- Key state: level, push-pull or open drain?
+- I2C devices and addresses over there?
+- Frame ground joined to GND where?
+- Is the bottom button reachable with the board mounted?

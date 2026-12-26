@@ -1,0 +1,68 @@
+JOYSTICK, MOUSE AND SPI ADAPTER FOR THE ACORN MASTER COMPACT
+(R) = my reasoning, not published.
+
+PURPOSE
+The Compact has no ADC. A home user plugs this in its joystick/mouse
+port, then adds analogue sticks, mouse, SD card, clock.
+Other BBCs use their User Port.
+
+SUPPLY
+Host 5 V only, from DE-9 or User Port, one at a time.
+(R) AVR needs 4.5 V at 20 MHz. Load: AVR 20 mA, SD writes 100 mA or
+more, plus peripherals: allow 200 mA.
+States: host on; host off (no back-feed); programmer alone;
+programmer with host (supplies must not fight). The clock keeps
+time from its own coin cell.
+
+HOST DE-9 (board female, host male; Acorn note 238)
+1 PB3, 2 PB2, 3 PB1, 4 PB4, 5 CB1, 6 PB0, 7 +5V, 8 0V, 9 CB2.
+(R) PB0 data out; PB1 clock, also into CB1, clocking the VIA shift
+register; CB2 data in; PB2-4 select. 6522 highs are TTL, 2.4 V
+guaranteed: inputs must accept that.
+
+USER PORT, 20-way IDC, and pass-through, same order
+1,3 +5V; 2 CB1; 4 CB2; 6,8..20 PB0..PB7; 5,7..19 0V.
+Pin 1 and key must suit a straight ribbon. Pass-through shares
+lines: not both at once.
+
+JOYSTICKS, two DA-15 female, BBC order
+1 +5V; 2,3,6 0V; 4 CH3; 5,8 analogue 0V; 7 CH1; 9 light pen;
+10 button 1; 11,14 reference; 12 CH2; 13 button 0; 15 CH0.
+Four pots each. BBC reference was 1.8 V; here stick and ADC must share
+one. Buttons close to 0V, need pull-ups. If 0V pins become scanned
+keypad lines, ordinary sticks must still find 0V there.
+
+MOUSE DE-9 male, as the Compact's own
+1 Xdir, 2 right, 3 middle, 4 Ydir, 5 Xaxis, 6 left, 7 +5V, 8 0V,
+9 Yaxis. Pull-ups needed. Amiga mice differ: firmware remaps.
+The peripheral 20-way keeps User Port places.
+
+MODULES
+SD (Adafruit): 5V, 3V, GND, CLK, DO, DI, CS, CD. Has regulator and
+level shifter: feed 5V, leave 3V open.
+Clock (DeadOn, DS3234): GND, VCC, SQW, CLK, MISO, MOSI, SS.
+2.0-5.5 V, SPI mode 1 or 3. SD takes 0 or 3: mode 3 suits both.
+Four expansion sockets: clock, 5V, MISO, GND, MOSI, own select.
+ISP 2x3: 1 MISO, 2 5V, 3 SCK, 4 MOSI, 5 RESET, 6 GND. USBasp is
+usually 10-way: adapter needed.
+
+MAIN PARTS
+ATmega1284P: enough pins and ADC. Needs crystal with load capacitors,
+decoupling per supply pin, filtered AVCC, AREF capacitor, reset
+pull-up. Must release MISO when not selected.
+74HC138: one active-low select at a time; one code selects nothing,
+for idle and boot.
+1K resistors (R): let the programmer override the bus.
+
+FIT AND REACH
+D-sub hoods and screws clear each other and the edge. SD card slides
+out, coin cell changes, ISP cable fits, with modules seated.
+M2 standoffs carry modules and board.
+
+LEFT OUT ON PURPOSE
+Nothing is said.
+
+TO ASK
+Host 5 V limit? Fuse? Which keypad sticks, what matrix? Crystal
+frequency and load? Case? Hot-plugging? USBasp power jumper? Which
+expansion modules? SPI mode and speed?

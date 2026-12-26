@@ -1,0 +1,68 @@
+USB KEYBOARD AND MOUSE ADAPTER FOR THE AMIGA
+(?) = from memory or inferred; confirm.
+
+PURPOSE
+Replaces the Amiga's keyboard. The user plugs a USB keyboard and
+mouse (hub if both) into one type A socket. A Pico is USB host, acts
+as keyboard controller, and imitates mouse/joystick on two ports.
+
+SUPPLY
+- Only source: Amiga +5 V on the keyboard connector, feeding Pico,
+  USB VBUS and 5 V pull-ups.
+- Budget (?): Pico 100 mA, pull-ups under 20 mA, USB devices 100 to
+  500 mA.
+- Host mode needs 5 V on the Pico's VBUS pin. Pico makes 3.3 V;
+  outside load under 300 mA.
+- Amiga off: all dead, nothing driven into it.
+- Micro-USB to a PC: its 5 V must not meet the Amiga's; use it only
+  with the Amiga disconnected.
+- A debug probe does not power the board. No battery.
+
+CONNECTORS
+Keyboard, 8-way 2.54 mm, A500 type; order (?):
+  1 KBCLK, 2 KBDATA, 3 KBRESET, 4 +5V, 5 key, 6 GND,
+  7 power LED, 8 drive LED.
+  5 V, idle high, open collector with pull-ups.
+  Clock: to Amiga, low 20 us, 60 us per bit.
+  Data: both ways; Amiga acknowledges by pulling low (85 us).
+  Reset: to Amiga, active low; no pulse while Pico starts.
+  LEDs: from Amiga.
+Controllers, 2x5, ribbon to FEMALE 9-way D-sub (Amiga has male).
+Header pin = D-sub pin:
+  1=1 V/up, 2=6 button 1 (left/fire), 3=2 H/down, 4=7 +5V,
+  5=3 VQ/left, 6=8 GND, 7=4 HQ/right, 8=9 button 2 (right),
+  9=5 button 3 (middle), 10 none.
+  Signals pull low, release to 5 V. Mark pin 1.
+USB A: 1 VBUS, 2 D-, 3 D+, 4 GND, shield. Opening faces outward,
+  clear of board and neighbours.
+Debug: GND, UART TX, RX, SWDIO, GND, SWCLK; 3.3 V only.
+I2C: 3V3, GND, SCL, SDA. Display modules differ in order; pull-ups
+  needed on one side.
+
+MAIN PARTS
+- Pico, 21 x 51 mm, flat: USB data is on underside pads TP2 (D-) and
+  TP3 (D+), which must be soldered; keep the pair short. Shared with
+  micro-USB: use one at a time. GPIO is not 5 V tolerant. The 17
+  translated lines, UART and I2C need true GPIOs; RUN and 3V3_EN are
+  controls, not I/O.
+- 17 BSS138, one per line: gate 3.3 V, source to Pico, drain to
+  Amiga, 10k pull-up each side. Bidirectional, as data needs.
+
+FIT AND HAND ACCESS
+- Must fit under the case; back-side parts need clearance.
+- Reach: USB socket, keyboard cable, ribbons, debug header, BOOTSEL
+  and micro-USB.
+- Underside USB pads must be hand-solderable without bridging to
+  nearby socket shield pins.
+- Two M3 holes, "when you need support".
+
+LEFT OUT ON PURPOSE
+- Controller +5 V not connected, so supplies do not join there.
+- Header pin 10 unused. Display optional.
+
+TO ASK
+- Which Amigas? A600/A1200 keyboards differ.
+- Are LED signals to be shown or read? Levels?
+- USB current allowed? Fuse, bulk capacitance, ESD parts?
+- Mounting, free height, USB exit?
+- Which display?

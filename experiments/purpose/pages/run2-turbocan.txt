@@ -1,0 +1,68 @@
+TOOL-HEAD CONTROLLER, VORON AFTERBURNER
+(r) = my reasoning.
+
+PURPOSE
+Rides on the print head; runs extruder motor, hotend, fans,
+probe, endstops over four wires: CANH, CANL, +24 V, GND.
+Klipper, by CAN or USB-C. Wired once by its builder.
+
+SUPPLY
+- 24 V only: normal. 5 V 3 A buck, then 3.3 V linear (300 mA,
+  6 V max in). Reversed 24 V does no harm.
+- USB only (r): flashing. Logic runs, 24 V loads do not.
+- Both: neither feeds the other.
+- None: off; no battery.
+- Heater and fans stay off in reset, boot and unflashed.
+- Ceiling 28 V.
+- Load (r): heater 40-50 W = 1.7-2.1 A, plus motor, fans, 5 V.
+  24 V path and return carry the sum.
+
+CONNECTORS (JST XH: 3 A per contact, AWG22)
+- CAN/24 V, 4 way: user's harness, no standard order: mark every
+  pin. 120 ohm only at bus ends, so selectable.
+- Motor, 4 way: bipolar; each coil on adjacent pins.
+- Fan0, Fan1, heater, 2 way: +24 V and switched low side, to 3 A.
+  Mark fan +. Absorb turn-off kick.
+- X, Y, 3 way: 5 V, GND, signal; MCU pin must tolerate 5 V.
+- Z, 3 way: 24 V, GND, signal. NPN probe: brown +, blue 0 V,
+  black out. BAT42 keeps 24 V off the MCU. PNP will not work.
+- Thermistor, 2 way: NTC, usually 100k; 4.7k pull-up.
+- USB-C: device; 5.1k on each CC, D+/D- for both plug ways.
+- Debug 2x3, 2.54 mm: 3.3 V, GND, SWDIO, SWCLK, NRST, BOOT0;
+  label it. BOOT0 high at reset gives USB DFU.
+
+STEPPER SOCKET
+Two rows of 8, 2.54 mm pitch, 12.7 mm apart.
+Power row: VM GND 2B 2A 1A 1B VIO GND.
+Logic row, from opposite VM: EN MS1 MS2 SPREAD, two UART pins,
+STEP DIR. EN active low; DIAG, INDEX extra. VIO 3.3 V.
+Mark orientation: reversed kills it. 100 uF close to VM.
+About 1.2 A RMS, with airflow.
+
+MAIN PARTS
+- STM32F072: CAN and USB; crystal, clean VDDA for the thermistor,
+  decoupling, BOOT0 low by default.
+- SN65HVD230: 3.3 V CAN; Rs low for speed.
+- ADXL345: input shaping. SPI, 2.0-3.6 V; rigid near a screw,
+  axes known.
+- TPS54331: short switching loop, 40 V Schottky, inductor
+  saturating above 3 A peak.
+- MOSFETs: fully on at 3.3 V gate, source at ground, gate
+  pull-down, copper for heat.
+
+IN PLACE
+M3 holes 31 mm square, as NEMA17. Nothing may touch motor or
+bracket. USB-C, debug, plugs, driver and termination reachable
+when mounted. Plugs survive shaking; allow 9.8 mm mated height.
+Warm chamber, perhaps 60 C (r).
+
+ON PURPOSE
+Nothing stated.
+
+TO ASK
+- Total 24 V current? Outputs at 3 A each exceed one contact.
+- Fuse, here or upstream?
+- Schottkys: SS54 (5 A) or SS14 (1 A)?
+- Which driver, UART wiring, address?
+- Fan voltage, CAN bit rate, ESD protection?
+- Stack height; which face meets the motor?

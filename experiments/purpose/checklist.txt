@@ -1,0 +1,59 @@
+CHECKLIST FOR REVIEWING A SCHEMATIC AND A BOARD
+
+Put together and shortened from two published lists:
+  - A. Zonenberg, "Schematic review checklist" and "Layout review checklist" (github.com/azonenberg/pcb-checklist)
+  - JAK Services, "PCB Design Rules - Design Review Checklist" (jak-services.github.io/en/pcb-design-rules.html)
+It is general. Not every point applies to every board.
+
+SCHEMATIC
+
+Parts and symbols
+ 1. Pin numbers of every symbol agree with the datasheet; the symbol is for the package that is fitted.
+ 2. Thermal pads go to the right net (not always ground).
+ 3. Passive parts have a sufficient voltage, power and tolerance rating; ceramic capacitors are derated for DC bias.
+ 4. Polarised parts are the right way round.
+Power
+ 5. The supply input has a fuse, reverse-voltage protection and a surge suppressor where they are needed; inrush is looked at.
+ 6. Every supply pin has the right voltage and is connected; no pin is fed through a hidden or unintended net.
+ 7. The load of each rail is within the rating of its regulator, connector, switch and discrete parts.
+ 8. Regulators: feedback, enable, under- and overvoltage pins set correctly; stable with the output capacitor used.
+ 9. Supplies come up in the order that the datasheets ask for.
+10. Every IC is decoupled as its maker recommends; there is bulk capacitance at the supply.
+11. Analogue supplies are filtered or kept apart where needed.
+Signals
+12. Logic levels suit the input that receives them.
+13. Open-drain outputs have pull-ups; signals that need a defined state at start have a pull-up or pull-down.
+14. Configuration, address and strapping pins are at the level that is wanted; enable signals have the right polarity.
+15. Transmit and receive are paired correctly; differential pairs have the right polarity.
+16. Fast signals are terminated where needed.
+17. RC time constants, filters and op-amp feedback are sensible; crystals have the right load capacitors.
+18. The errata sheets of the main parts have been read.
+Connections to the outside
+19. The pinning of every connector and cable suits what it mates with (straight or mirrored).
+20. Lines that leave the board are protected against static discharge and surge; power outputs are current limited.
+Test and programming
+21. Every programmable part can be programmed; there are test points on supplies and on signals of interest.
+Heat
+22. Power and temperature have been estimated for each part that gets hot.
+
+BOARD
+
+Footprints
+23. Each footprint suits the part that is ordered: pad numbers, pitch, top or bottom view, contact side of flat-cable connectors.
+24. Soldered through-holes are plated; holes are large enough for the pins.
+Placement
+25. Decoupling capacitors are close to the pins that they serve.
+26. Connectors face the right way and have room for the mating plug; buttons and lights are on the side where they are used.
+27. Parts do not collide with each other, with screws or with the enclosure; board size and mounting holes suit it.
+28. Sensitive analogue parts are away from switching supplies and high currents.
+Copper
+29. Tracks, vias and pours are wide enough for their current.
+30. Ground and supply planes are not cut up; fast signals do not cross gaps in their reference plane.
+31. Differential pairs are routed together, with matched length where required.
+32. Current loops of switching converters are small.
+33. Thermal reliefs where soldering needs them, solid copper where heat has to leave.
+34. Clearance and creepage suit the voltage, also around mounting holes and at the board edge.
+Making it
+35. All rules are within what the manufacturer can do; the design rule check is clean.
+36. No open vias in pads; paste and mask openings suit the parts.
+37. Lettering is legible, not on pads, and gives polarity, pin 1 and what each connector is.

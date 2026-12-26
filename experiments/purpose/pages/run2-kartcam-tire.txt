@@ -1,0 +1,66 @@
+KART TYRE SENSOR: WHAT IT IS FOR AND NEEDS
+(m) maker's words, (d) maker's data, (r) reasoned
+
+PURPOSE
+- Reports tyre pressure, temperature, motion by Bluetooth
+  from inside a racing kart's rim (m).
+- Sleeps deeply; the motion sensor wakes it (m).
+
+SUPPLY: two builds, one battery each (m)
+- Tyre (default): CR2032, 3 V, straight to the rail through a
+  0 ohm link; LiPo parts not fitted.
+- Bench: LiPo 3.0-4.2 V, reverse-polarity MOSFET, 3.3 V regulator.
+  Link NOT fitted: 4.2 V must never reach rail (3.6 V max, d) or cell.
+- USB 5 V is unused; battery powers programming (m).
+  Cable alone: board off, unharmed.
+- Never both batteries.
+- Radio peaks 170 mA at 0 dBm, 340 mA at 20 dBm (d); a coin cell
+  gives about 10 mA pulses. So: low power, short bursts,
+  ample storage at the module.
+- Module needs 3.0-3.6 V, flash 2.7-3.6 V, sensors from 1.7 V.
+  A loaded or cold CR2032 falls below 3.0 V.
+- Asleep: microamps in total (module alone 5 uA, d), with LED,
+  flash and battery divider off.
+
+CONNECTORS
+- Tag-Connect TC2030-USB, cable pins (d):
+  1 VBUS 5 V, 2 nc, 3 D-, 4 D+, 5 GND, 6 nc.
+  D-/D+ 3.3 V, both ways, to GPIO18/GPIO19. Pin 1 must connect
+  to nothing. Three locating holes, clear flat area; no-legs cable
+  is held by hand or clip.
+- Qwiic / STEMMA QT, JST SH 1.0 mm:
+  1 GND, 2 3.3 V out, 3 SDA, 4 SCL. 3.3 V open drain, pull-ups
+  needed. Both builds (m); a guest shares the coin cell's current.
+- LiPo, JST PH 2.0 mm: no universal polarity; mark + and -.
+
+MAIN PARTS
+- ESP32-C3-MINI-1: radio, control, USB. Antenna at board edge, no
+  copper, cell or metal near. Wake pin among GPIO0-5. To download:
+  GPIO9 low, GPIO8 and GPIO2 high at reset. EN needs RC delay.
+- ILPS28QSW: pressure, I2C 0x5C. 4060 hPa range: tyre is about
+  1.5-2.5 bar absolute (r). Port open to tyre air, uncoated.
+  Unused Qvar pins to GND (d).
+- LSM6DS3TR-C: motion, I2C 0x6A/0x6B, CS high; interrupt to the
+  wake pin.
+- 16 MB flash: optional (m).
+- RGB LED: status; blue dims on a low cell.
+- Battery measurement: draws nothing asleep.
+
+PLACE AND HAND
+- 33 x 26 mm; must clear bead and tyre fitting.
+- At 100 km/h about 250 g at the rim (r): the 3 g cell pulls 8 N.
+  Spin must press it into its holder, not out.
+  The 16 g accelerometer saturates at speed.
+- Heat: parts 85 C, many CR2032 only 60-70 C.
+- Bench reach: cell, USB pads, Qwiic, boot and reset jumpers.
+  In the tyre: nothing.
+
+LEFT OUT ON PURPOSE (m)
+- USB power; LiPo parts on the coin build.
+
+TO ASK
+- Fixing, facing, coating?
+- Highest tyre temperature, speed? Which cell?
+- Radio power, interval, battery life, range through the rim?
+- LiPo polarity, and how charged?
+- Any Qwiic module in the tyre?
