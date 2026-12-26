@@ -93,6 +93,35 @@ So there are three things to find out, and each could end one of them.
 
 The bars for each are written here before it is run.
 
+### Question 1: does writing it down find faults?
+
+Set down on 2026-12-26, before any board was looked at.
+
+**The boards.** Sixteen open boards from sixteen makers, 22 to 181 parts, each in a revision whose faults were found after it was made: 67 faults. By the
+sorting of whoever collected them, 22 can be seen in the files alone, 21 need a part's datasheet, 20 need what the board is for or connects to, and 4 only a
+measurement. Two small boards, `uart384` and `digits-carrier`, are for finding faults in the test, and do not count. That leaves 14 boards and 59 faults.
+
+**Three ways,** the same reader, the same files (schematic, board, a list of nets and parts), the same leave to open datasheets and not to look for the board itself:
+
+- *files*: nothing more.
+- *checklist*: a general list for reviewing boards, the same for all. It is there in case any words at all would help.
+- *page*: a page on what the board is for, what supplies it and in which states, what it mates with, what each part of it needs and why, what may be exceeded on purpose, and
+  what is not known. It is written beforehand from the maker's own description and the parts, by somebody who has not seen the faults and is not looking for any.
+
+Each reader hands in at most 20 findings, the surest first. Somebody who does not know which way a list came from holds the three against the known faults, and says of the other findings whether they are true, false,
+or deliberate as far as can be told.
+
+**What counts** is the known faults found, of 59.
+
+- **Yes:** the page finds at least a fifth more than *files*, and at least a tenth more than the checklist, and does better than each on more boards than it does worse. Its false findings are no more than half as many again.
+- **No:** it finds less than a tenth more than *files*, or no more than the checklist.
+- **Between:** the whole is run once more with other readers, and both runs are added up.
+
+The 20 faults that need purpose are told apart. A page that helps there and nowhere else has done what it is for.
+
+**What it cannot show.** The page is written from what a maker published, and not by the designer, who knows more. Known faults are those somebody wrote down. The makers are mostly
+hobbyists. And it says nothing of a page kept up over years.
+
 ## When I would say no
 
 As in `one-source-many-boards.md`: when each claim in the table has been tried honestly, more than once and with its commonest fault mended in between, and none has held. Or sooner, if
