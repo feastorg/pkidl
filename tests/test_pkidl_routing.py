@@ -14,12 +14,16 @@ from pkidl.dsn import Via, Wire
 from pkidl.fill import Cut
 from pkidl.project import NetClass
 from pkidl.routing import (
+    AVOID,
     JOINS,
     TURNS,
     Job,
     Routed,
     Run,
+    Sparing,
+    _less,
     lay,
+    opened,
     path_first,
     poured,
     relieved,
@@ -436,7 +440,8 @@ class Mending(InTurn):
 
     def refill(self, wires, vias, off):
         self.stood.append((tuple(wires), tuple(vias), tuple(off)))
-        return self.stands.pop(0)
+        stood = self.stands.pop(0)
+        return stood if len(stood) == 4 else (*stood, [])
 
 
 APART = Cut("GND", ("C5.2",))  # no pour reaches it
@@ -720,71 +725,72 @@ class Judge:
     """A check that answers the next of what it was told, and keeps what it was asked."""
 
     def __init__(self, *answers):
-        self.answers, self.asked, self.spares = list(answers), [], 0
+        self.answers, self.asked, self.of = list(answers), [], []
 
     def check(self, off):
         self.asked.append(tuple(off))
         return self.answers.pop(0)
 
-    def spare(self, pads=("C5.1", "ESP1.2", "R1.1")):
-        def said():
-            self.spares += 1
+    def otherwise(self, pads=("C5.1", "ESP1.2", "R1.1")):
+        def said(cuts, solid):
+            self.of.append((tuple(cuts), tuple(solid)))
             return set(pads)
 
         return said
 
 
-def test_a_pad_starved_of_its_pour_that_a_track_joins_is_taken_off_and_the_check_asked_again():
+def test_a_starved_pad_its_net_joins_otherwise_is_joined_solidly_and_the_check_asked_again():
     judge = Judge([])
-    routed = relieved(ROUTED, ROUTED.left, judge.check, judge.spare())
-    # Asked once more, with both pads off their pour, and it names none: that is all.
+    routed = relieved(ROUTED, ROUTED.left, judge.check, judge.otherwise())
+    # Asked once more, with both pads solid, and it names none: that is all.
     assert judge.asked == [("C5.1", "ESP1.2")]
-    assert routed.unjoined == (
-        "C5.1 is taken off the pour of GND on B.Cu, which starved its relief: a track "
-        "joins it to the rest of GND",
-        "ESP1.2 is taken off the pour of GND on B.Cu, which starved its relief: a track "
-        "joins it to the rest of GND",
+    assert routed.solid == (
+        "C5.1 is joined solidly to the pour of GND, which starved its relief on B.Cu: it "
+        "takes more heat to solder",
+        "ESP1.2 is joined solidly to the pour of GND, which starved its relief on B.Cu: it "
+        "takes more heat to solder",
     )
     assert routed.left == ()
     # Nothing that was routed is changed, and what was cut off before is still said.
-    assert routed == replace(ROUTED, left=(), unjoined=routed.unjoined)
+    assert routed == replace(ROUTED, left=(), solid=routed.solid)
 
 
-def test_a_starved_pad_that_only_the_pour_joins_is_left_and_said():
+def test_a_starved_pad_that_nothing_else_joins_is_left_and_said():
     judge = Judge([ESP1])
-    routed = relieved(ROUTED, ROUTED.left, judge.check, judge.spare(["C5.1"]))
+    routed = relieved(ROUTED, ROUTED.left, judge.check, judge.otherwise(["C5.1"]))
     assert judge.asked == [("C5.1",)]
-    assert [line.split()[0] for line in routed.unjoined] == ["C5.1"]
+    assert [line.split()[0] for line in routed.solid] == ["C5.1"]
     assert routed.left == (ESP1,)
-    # With no pad that can be spared the check is not asked again at all.
+    # With no pad to change the check is not asked again at all.
     judge = Judge()
-    routed = relieved(ROUTED, ROUTED.left, judge.check, judge.spare([]))
-    assert judge.asked == [] and routed == ROUTED and routed.unjoined == ()
+    routed = relieved(ROUTED, ROUTED.left, judge.check, judge.otherwise([]))
+    assert judge.asked == [] and routed == ROUTED and routed.solid == ()
 
 
-def test_what_a_check_finds_with_a_pad_off_is_asked_about_in_its_turn():
-    # With C5's pad off the pour KiCad names ESP1's, and then one that is cut off.
+def test_what_a_check_finds_with_a_pad_solid_is_asked_about_in_its_turn():
+    # With C5's pad solid KiCad names ESP1's, and then one that is cut off.
     judge = Judge([ESP1], [STRANDED])
-    routed = relieved(replace(ROUTED, left=(C5,)), [C5], judge.check, judge.spare())
+    routed = relieved(replace(ROUTED, left=(C5,)), [C5], judge.check, judge.otherwise())
     assert judge.asked == [("C5.1",), ("C5.1", "ESP1.2")]
-    assert [line.split()[0] for line in routed.unjoined] == ["C5.1", "ESP1.2"]
+    assert [line.split()[0] for line in routed.solid] == ["C5.1", "ESP1.2"]
     assert routed.left == (STRANDED,)
-    assert judge.spares == 1  # the tracks are as routed all along: asked of once
+    # What joins a pad is asked of the board with those before it solid.
+    assert judge.of == [((C5,), ()), ((ESP1,), ("C5.1",))]
 
 
 def test_a_board_whose_pours_starve_no_pad_is_asked_about_no_more():
     judge = Judge()
     plain = replace(ROUTED, left=(STRANDED, STARVED))
-    # What is cut off is not a pad to take off, nor is what KiCad said in words alone.
-    assert relieved(plain, plain.left, judge.check, judge.spare()) == plain
-    assert relieved(replace(plain, left=()), [], judge.check, judge.spare()).unjoined == ()
-    assert judge.asked == [] and judge.spares == 0
+    # What is cut off is not a pad to change, nor is what KiCad said in words alone.
+    assert relieved(plain, plain.left, judge.check, judge.otherwise()) == plain
+    assert relieved(replace(plain, left=()), [], judge.check, judge.otherwise()).solid == ()
+    assert judge.asked == [] and judge.of == []
 
 
-def test_a_pad_the_check_still_names_once_it_is_off_is_not_taken_off_twice():
+def test_a_pad_the_check_still_names_once_it_is_solid_is_not_changed_twice():
     judge = Judge([C5])
-    routed = relieved(ROUTED, [C5], judge.check, judge.spare())
-    assert judge.asked == [("C5.1",)] and len(routed.unjoined) == 1
+    routed = relieved(ROUTED, [C5], judge.check, judge.otherwise())
+    assert judge.asked == [("C5.1",)] and len(routed.solid) == 1
     assert routed.left == (C5,)
 
 
@@ -793,40 +799,38 @@ def test_the_pours_are_checked_again_no_more_than_a_set_number_of_times():
         return Cut("GND", (f"R{n}.1",), "B.Cu", starved=True)
 
     judge = Judge(*([named(n)] for n in range(2, 20)))
-    every = judge.spare([f"R{n}.1" for n in range(1, 20)])
+    every = judge.otherwise([f"R{n}.1" for n in range(1, 20)])
     routed = relieved(ROUTED, [named(1)], judge.check, every)
     assert TURNS == 5 and len(judge.asked) == 5
-    assert [line.split()[0] for line in routed.unjoined] == ["R1.1", "R2.1", "R3.1", "R4.1", "R5.1"]
+    assert [line.split()[0] for line in routed.solid] == ["R1.1", "R2.1", "R3.1", "R4.1", "R5.1"]
     # What the last check names is still starved, and is said.
     assert routed.left == (named(6),)
     judge = Judge(*([named(n)] for n in range(2, 20)))
-    assert len(relieved(ROUTED, [named(1)], judge.check, every, turns=2).unjoined) == 2
+    assert len(relieved(ROUTED, [named(1)], judge.check, every, turns=2).solid) == 2
 
 
 def test_a_pad_starved_by_a_pour_whose_layer_is_not_known_is_said_without_it():
     judge = Judge([])
     unknown = Cut("GND", ("C5.1",), starved=True, seen="x")
-    assert relieved(ROUTED, [unknown], judge.check, judge.spare()).unjoined == (
-        "C5.1 is taken off the pour of GND, which starved its relief: a track joins it to "
-        "the rest of GND",
+    assert relieved(ROUTED, [unknown], judge.check, judge.otherwise()).solid == (
+        "C5.1 is joined solidly to the pour of GND, which starved its relief: it takes more "
+        "heat to solder",
     )
 
 
-def test_pads_a_join_took_off_their_pours_stay_off_and_are_not_taken_off_again():
+def test_a_pad_a_join_took_off_its_pour_stays_off():
     joined = replace(ROUTED, left=(), unjoined=(OFF_C5,), taken_off=("C5.2",),
                      joined=("GND keeps its pour",))  # fmt: skip
-    # KiCad names the pad that is off already, and another: only the other is taken off,
-    # and each check is asked with both.
     again = Cut("GND", ("C5.2",), "B.Cu", starved=True)
     judge = Judge([again])
-    routed = relieved(joined, [again, ESP1], judge.check, judge.spare(["C5.2", "ESP1.2"]))
-    assert judge.asked == [("C5.2", "ESP1.2")]
-    assert [line.split()[0] for line in routed.unjoined] == ["C5.2", "ESP1.2"]
-    assert routed.unjoined[0] == OFF_C5 and routed.left == (again,)
+    routed = relieved(joined, [again, ESP1], judge.check, judge.otherwise(["C5.2", "ESP1.2"]))
+    assert judge.asked == [("ESP1.2",)]
+    assert [line.split()[0] for line in routed.solid] == ["ESP1.2"]
+    assert routed.unjoined == (OFF_C5,) and routed.left == (again,)
     assert (routed.taken_off, routed.joined) == (("C5.2",), ("GND keeps its pour",))
     # With nothing starved it is as it was, and the check is not asked.
     judge = Judge()
-    assert relieved(joined, [], judge.check, judge.spare()) == joined and judge.asked == []
+    assert relieved(joined, [], judge.check, judge.otherwise()) == joined and judge.asked == []
 
 
 # The paths first.
@@ -917,3 +921,130 @@ def test_the_path_of_a_net_with_a_pour_is_laid_as_well(tmp_path):
     assert alone.only == {"HV"} and list(alone.planes) == []
     assert stage == "path-poured" and list(rest.planes) == [HV_POUR]
     assert list(rest.wires) == [HV_ROUTE] and routed.first == (("HV", 3.0),)
+
+
+# A layer kept for its pour, opened where that leaves less unmade.
+
+
+@pytest.mark.parametrize(("now", "avoid"), [(0, {"B.Cu": 9.0}), (None, {"B.Cu": 9.0}), (3, {})])
+def test_a_layer_is_not_opened_for_a_whole_board_or_where_none_is_avoided(now, avoid):
+    asked = job(avoid=avoid)
+    assert opened(Scripted(), asked, lambda *_: pytest.fail("run"), left(now)) == left(now)
+
+
+@pytest.mark.parametrize("free", [2, 3, 4, None])
+def test_the_board_with_every_layer_open_stands_only_where_it_leaves_fewer_unmade(tmp_path, free):
+    router = Scripted(open=Run((), (), 0))
+    asked = []
+
+    def make(router, job):
+        asked.append(job.avoid)
+        router.route(job, tmp_path, "b", "poured")
+        return left(free)
+
+    routed = opened(router, job(avoid={"B.Cu": 9.0}), make, left(3))
+    assert asked == [{}] and router.asked[0][0] == "all-open-poured"
+    if free == 2:
+        assert routed.unmade == 2 and [stage for stage, _ in routed.runs] == ["", "all-open-rest"]
+        assert routed.again == (
+            "routed again with B.Cu open to every track: 2 connections unmade, where 3 were"
+        )
+    else:
+        assert replace(routed, again="") == left(3)
+        assert routed.again.startswith("3 connections are unmade, and no fewer with B.Cu open")
+
+
+def test_only_what_an_avoided_layer_leaves_unmade_is_routed_with_it_open(tmp_path):
+    one, both = Run((A_ROUTE, AUTHORED), (A_VIA, STITCH), 1), Run((A_ROUTE, GND_ROUTE), (A_VIA,), 0)
+    router = Scripted(poured=one, **{"poured-open": both})
+    asked = job(avoid={"B.Cu": AVOID[0]}, wires=[AUTHORED], vias=[STITCH])
+    assert Sparing(router).route(asked, tmp_path, "b", "poured") == both
+    (_, first), (stage, more) = router.asked
+    assert first == asked and stage == "poured-open" and more.avoid == {}
+    # From what the first run laid, which it may move, and round what was there before.
+    assert more.loose == ([A_ROUTE], [A_VIA])
+    assert replace(more, avoid=asked.avoid, loose=asked.loose) == asked
+
+
+@pytest.mark.parametrize(("unmade", "avoid", "stages"), [
+    (0, {"B.Cu": 9.0}, ["rest"]), (None, {"B.Cu": 9.0}, ["rest"]), (2, {}, ["rest"]),
+    (2, {"B.Cu": 9.0}, ["rest", "open", "eased", "eased-open"]),
+])  # fmt: skip
+def test_a_run_no_better_for_an_open_layer_is_left_as_it_was(tmp_path, unmade, avoid, stages):
+    run = Run((A_ROUTE,), (), unmade)
+    router = Scripted(rest=run, open=Run((), (), 2), eased=Run((), (), 3),
+                      **{"eased-open": Run((), (), 2)})  # fmt: skip
+    assert Sparing(router).route(job(avoid=avoid), tmp_path, "b") == run
+    assert [stage or "rest" for stage, _ in router.asked] == stages
+
+
+def test_a_layer_costs_less_where_connections_are_unmade_at_the_first_cost(tmp_path):
+    made = Run((A_ROUTE,), (), 0)
+    router = Scripted(poured=Run((), (), 2),
+                      **{"poured-open": Run((), (), 1), "poured-eased": made})  # fmt: skip
+    asked = job(avoid={"B.Cu": AVOID[0]})
+    assert Sparing(router).route(asked, tmp_path, "b", "poured") == made
+    assert [(stage, dict(j.avoid)) for stage, j in router.asked] == [
+        ("poured", {"B.Cu": AVOID[0]}), ("poured-open", {}), ("poured-eased", {"B.Cu": AVOID[1]}),
+    ]  # fmt: skip
+
+
+def test_a_join_is_told_of_the_stitches_and_hands_none_of_them_back(tmp_path):
+    first, stitch = Run((A_ROUTE,), (), 0), Via("GND", VIA, (30.0, 20.0))
+    join = Run((JOINING,), (DOWN, stitch), 0)
+    router = Mending([first, join], [[APART], []],
+                     [({"C5.2": "GND"}, [GND_LAND], FOOTPRINTS, [stitch])])  # fmt: skip
+    whole = job(ONE_CLASS, planes=[GND_POUR], avoid={"B.Cu": 9.0})
+    routed = poured(router, whole, tmp_path, "b", router.cut, router.refill)
+    assert list(router.asked[-1][1].vias) == [stitch]
+    assert routed.vias == (DOWN,) and "1 via join" in routed.joined[0]
+    # Its tracks are of the pours' own nets: no layer is dearer to it.
+    assert router.asked[-1][1].avoid == {}
+
+
+@pytest.mark.parametrize(("unmade", "kept"), [(0, False), (1, False), (2, True)])
+def test_a_board_whose_pour_left_a_pad_cut_off_stands_where_the_next_is_worse(
+    tmp_path, unmade, kept
+):
+    first, join = Run((A_ROUTE,), (), 0), Run((), (), 1)
+    again = Run((A_ROUTE, GND_ROUTE), (), unmade)
+    router = Mending([first, join, again], [[APART], []],
+                     [({"C5.2": "GND"}, [GND_LAND], FOOTPRINTS)])  # fmt: skip
+    whole = job(ONE_CLASS, planes=[GND_POUR])
+    routed = poured(router, whole, tmp_path, "b", router.cut, router.refill)
+    assert routed.unmade == min(unmade, 1)
+    if kept:
+        assert routed.wires == (A_ROUTE,) and routed.left == (APART,)
+        assert [stage for stage, _ in routed.runs] == ["poured-join", "", "poured"]
+        assert routed.again == (
+            "routed again with its cut pours' nets carried by tracks: 2 connections unmade, "
+            "and no fewer than the 1 it left before"
+        )
+    else:
+        assert routed.wires == (A_ROUTE, GND_ROUTE) and routed.again == ""
+
+
+def test_what_a_join_did_mend_is_kept_where_the_board_with_no_pour_is_worse(tmp_path):
+    other = Cut("GND", ("R9.1",))
+    first, join = Run((A_ROUTE,), (), 0), Run((JOINING,), (), 1)
+    router = Mending([first, join, Run((), (), 5)], [[APART, other], [other], []],
+                     [({"C5.2": "GND", "R9.1": "GND"}, [GND_LAND], FOOTPRINTS)])  # fmt: skip
+    whole = job(ONE_CLASS, planes=[GND_POUR])
+    routed = poured(router, whole, tmp_path, "b", router.cut, router.refill)
+    assert routed.wires == (JOINING, A_ROUTE) and routed.left == (other,)
+    assert routed.unmade == 1 and routed.unjoined == (OFF_C5,)
+    assert "join some of what was cut off" in routed.joined[0].replace("joins", "join")
+
+
+def test_what_lies_along_a_stroke_is_taken_out_of_a_track():
+    stroke = Wire("A", "F.Cu", 0.2, [(0.0, 5.0), (10.0, 5.0)])
+    # A stroke handed back in pieces, and with a track that ends on it.
+    pieces = [replace(stroke, points=[(0.0, 5.0), (4.0, 5.0)]),
+              replace(stroke, points=[(9.0, 5.0), (4.0, 5.0), (4.0, 9.0), (6.0, 9.0)])]  # fmt: skip
+    assert _less(pieces, [stroke]) == (
+        replace(stroke, points=[(4.0, 5.0), (4.0, 9.0), (6.0, 9.0)]),
+    )
+    # Another net's, another layer's, and a track across it are as they were.
+    others = [replace(stroke, net="B"), replace(stroke, layer="B.Cu"),
+              replace(stroke, points=[(5.0, 0.0), (5.0, 9.0)])]  # fmt: skip
+    assert _less(others, [stroke]) == tuple(others) and _less(pieces, []) == tuple(pieces)

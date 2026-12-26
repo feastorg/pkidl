@@ -16,6 +16,7 @@ from pkidl.intent import (
     decouple,
     inside,
     keepout,
+    label,
     path,
     place,
     row,
@@ -23,5 +24,5 @@ from pkidl.intent import (
 from pkidl.units import A, degC, inch, mA, mil, mm
 
 __all__ = ["A", "Board", "Edge", "Side", "align", "apart", "area", "decouple", "degC",
-           "inch", "inside", "keepout", "mA", "mil", "mm", "on_net", "path", "place", "row",
-           "where"]  # fmt: skip
+           "inch", "inside", "keepout", "label", "mA", "mil", "mm", "on_net", "path", "place",
+           "row", "where"]  # fmt: skip

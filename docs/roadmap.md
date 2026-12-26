@@ -317,6 +317,44 @@ Not in it: what is in the way along an edge (#73), which pin shares a net (#76),
 placement going neither round nor to rest (#72), solve time with the distances said
 (#77).
 
+## Does pkidl help: asked on 2026-12-22
+
+Milestone 2's bar passed a board that is not a good one. The fan controller has no DRC error
+and nothing unconnected, and its four fans' +12 V goes by 97.7 mm of 0.25 mm track, where the
+reference has pours (the Corpus run of 2026-12-21). So I asked whether an agent does better
+with pkidl than without it (`bench/README.md`, #153).
+
+**Laying a board out.** Two boards by each of two agents. All passed, with pkidl and without,
+in under ten minutes each. The agents with pkidl wrote coordinates and none of the language.
+
+**What was built for what they went round it for:** a pour that keeps its layer whole (#46), a
+part that overhangs the edge (#34), stitching (#150), labels and references that can be read,
+and room for them (#151, #26, #155), a pour round parts (#157), a track that narrows into a
+fine pin (#156), and a layout kept from build to build (#154). With them four boards of 21 to
+42 parts are written in 57 to 114 lines, with no part at a point and nothing drawn, and pass
+(`bench/revisions/`).
+
+**Changing a board.** The claim was that a source file makes a finished board easier to change.
+It does not, as pkidl stands. On four revisions an agent with only the KiCad files redid 0.10
+to 0.41 of the track, and one with pkidl 0.59 to 0.96, with as many parts moved or more. Why
+is in #161: where the router cannot go round what was kept, nearly all of it is laid again.
+
+**What is not shown,** then, is any gain in quality, time or care from working through pkidl.
+What is left to ask:
+
+- Whether the reasons in a board file are worth having when somebody else changes the board: a
+  change that breaks a reason nobody told them. A plain notes file beside the KiCad files
+  is what pkidl has to beat there, and comes first.
+- Whether the check of stated currents against real copper (`pkidl.paths`, `pkidl.neck`) is of
+  use by itself. It reads any KiCad board, and scored every board of the benchmark.
+
+No layout feature is begun before one of these says so. Milestone 3 and what is after it wait.
+
+**What comes next is `docs/design/compiler.md`**, agreed on 2026-12-22: pkidl as a compiler with levels
+between what is meant and the copper, which I asked for at the start and which was left out. Its
+first step in code, one experiment, passed on 2026-12-23 (`docs/design/topology-experiment.md`). The
+milestones below wait.
+
 ## Milestone 3: T1, copper for current
 
 OpenMPPT: `path(..., current=)` sizing copper and checking the narrowest neck on the

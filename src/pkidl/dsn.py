@@ -16,7 +16,7 @@ KiCad's DRC judges the result.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -211,6 +211,9 @@ def write_dsn(
     areas: list[tuple[str, list[Point]]] | None = None,
     planes: list[tuple[str, str, list[Point]]] | None = None,
     cutouts: Sequence[Sequence[Point]] = (),
+    avoid: Mapping[str, float] | None = None,
+    loose: tuple[Sequence[Wire], Sequence[Via]] = ((), ()),
+    wired: Collection[str] = (),
 ) -> Path:
     """Write *path* for routing *footprints* (placed board nodes) inside *outline*.
 
@@ -234,14 +237,19 @@ def write_dsn(
     between copper and a hole (0.25 mm unless a project says), is more than the first
     class's clearance, the circle is wider by the rest.
 
-    With *only*, just those nets are routed; every pin stays an obstacle. *fixed*
-    routes (as ``read_ses`` returns them) are written as protected wiring: the
-    router keeps them and routes around them. *class_clearances* sets the router's
-    clearance between two classes' nets, in mm, over their own. *areas* are keepouts
-    no track or via may enter on their layer: (layer, polygon in board mm). *planes*
-    are pours the router may connect through: (net, layer, hole-free polygon in
-    board mm), as ``pkidl.fill.prefill`` makes them; route with ``plane_as_obstacle``
-    so other nets keep out of them.
+    With *only*, just those nets are routed; every pin stays an obstacle. *fixed* routes
+    (as ``read_ses`` returns them) are written as protected wiring: the router keeps
+    them and routes around them. *loose* ones are wiring it starts from and may move or
+    take up. *class_clearances* sets the router's clearance between two classes' nets,
+    in mm, over their own. *areas* are keepouts no track or via may enter on their
+    layer: (layer, polygon in board mm). *planes* are pours the router may connect
+    through: (net, layer, hole-free polygon in board mm), as ``pkidl.fill.prefill``
+    makes them; route with ``plane_as_obstacle`` so other nets keep out of them. Those
+    of the nets in *wired* are written as wiring and not as planes, which other nets may
+    cross all the same: Freerouting 2.5.0 reaches a plane on the front by the front
+    alone, and never up from the back by a via. A curve of either has no more corners
+    than keep it within ``COARSE`` of where it is (``_fewer``). On each layer of *avoid*
+    a track costs the router that many times its length, whichever way it runs.
     """
     padstacks: dict[str, list[str]] = {}
     images: list[str] = []
@@ -312,7 +320,7 @@ def write_dsn(
         padstacks.setdefault(
             name, [f"(circle {layer} {_n(c.via_diameter * 1000)})" for layer in ("F.Cu", "B.Cu")]
         )
-    for v in fixed[1]:  # fixed vias may be sizes no netclass uses
+    for v in [*fixed[1], *loose[1]]:  # these may be sizes no netclass uses
         diameter = via_size(v.padstack)[0]
         padstacks.setdefault(
             v.padstack, [f"(circle {layer} {_n(diameter * 1000)})" for layer in ("F.Cu", "B.Cu")]
@@ -346,11 +354,14 @@ def write_dsn(
         "  (structure",
         "    (layer F.Cu (type signal) (property (index 0)))",
         "    (layer B.Cu (type signal) (property (index 1)))",
+        *_avoiding(avoid or {}),
         f"    (boundary (path pcb 0  {closed(inside)}))",
         *(f'    (keepout "" (polygon signal 0  {closed(part)}))' for part in cut),
-        *(f'    (keepout "" (polygon {layer} 0  {closed(poly)}))' for layer, poly in areas or []),
+        *(f'    (keepout "" (polygon {layer} 0  {closed(poly)}))'
+          for layer, whole in areas or [] for poly in _fewer(whole)),
         *(f"    (plane {_q(net)} (polygon {layer} 0  {closed(poly)}))"
-          for net, layer, poly in planes or []),
+          for net, layer, whole in planes or [] if net not in wired
+          for poly in _fewer(whole)),
         f"    (via {_q(via_names[default.name])})",
         f"    (rule (width {_n(default.track_width * 1000)}) "
         f"(clearance {_n(default.clearance * 1000)}))",
@@ -390,17 +401,51 @@ def write_dsn(
             lines.append(f"    (class_class (classes {_q(a)} {_q(b)}) "
                          f"(rule (clearance {_n(clearance * 1000)})))")  # fmt: skip
     lines += ["  )", "  (wiring"]
-    wires, vias = fixed
-    for w in wires:
+    for net, layer, whole in planes or []:
+        lines += [f"    (wire (polygon {layer} 0  {closed(poly)}) (net {_q(net)}) (type protect))"
+                  for poly in _fewer(whole) if net in wired]  # fmt: skip
+    laid = [("protect", *fixed), ("normal", *loose)]
+    for how, w in ((how, w) for how, wires, _ in laid for w in wires):
         pts = " ".join(f"{_n(x * 1000)} {_n(-y * 1000)}" for x, y in w.points)
         lines.append(f"    (wire (path {w.layer} {_n(w.width * 1000)} {pts}) (net {_q(w.net)}) "
-                     "(type protect))")  # fmt: skip
-    for v in vias:
+                     f"(type {how}))")  # fmt: skip
+    for how, v in ((how, v) for how, _, vias in laid for v in vias):
         lines.append(f"    (via {_q(v.padstack)} {_n(v.at[0] * 1000)} {_n(-v.at[1] * 1000)} "
-                     f"(net {_q(v.net)}) (type protect))")  # fmt: skip
+                     f"(net {_q(v.net)}) (type {how}))")  # fmt: skip
     lines += ["  )", ")"]
     path.write_text("\n".join(lines) + "\n")
     return path
+
+
+def _avoiding(layers: Mapping[str, float]) -> list[str]:
+    """Freerouting's settings for a track to cost so many times its length on *layers*.
+    They stand before the planes: after one, Freerouting 2.5.0 reads neither them nor what
+    follows them, the nets among it, and says that it left nothing unmade. What they do
+    not say is off, so each stage is said; the command line has the last word."""
+    if not layers:
+        return []
+    return [
+        "    (autoroute_settings",
+        "      (fanout on)",
+        "      (autoroute on)",
+        "      (postroute on)",
+        "      (vias on)",
+        *(f"      (layer_rule {layer} (active on) (preferred_direction_trace_costs {_n(cost)}) "
+          f"(against_preferred_direction_trace_costs {_n(cost)}))"
+ for layer, cost in sorted(layers.items())),
+        "    )",
+    ]  # fmt: skip
+
+
+def _fewer(ring: Sequence[Point]) -> list[Sequence[Point]]:
+    """The polygon *ring*, which may go round holes by slits, with the corners of its curves
+    that ``COARSE`` can spare left out; one with none to spare is itself. A pour's fill
+    goes round every pad and track by fine arcs, 27 000 corners on a board of 26 parts,
+    and Freerouting 2.5.0 takes ten times as long over all of them (2026-12-22)."""
+    few = Polygon(ring).buffer(0).simplify(COARSE)
+    parts = [[(round(x, 4), round(y, 4)) for x, y in _slit(p)]
+             for p in getattr(few, "geoms", [few]) if not p.is_empty]  # fmt: skip
+    return list(parts) if 0 < sum(map(len, parts)) < len(ring) else [ring]
 
 
 def _inset(hull: Polygon, d: float, start: Point, ccw: bool) -> list[Point]:
@@ -466,7 +511,8 @@ def read_ses(path: Path) -> tuple[list[Wire], list[Via]]:
         name = str(net[1])
         for wire in find_all(net, "wire"):
             p = find(wire, "path")
-            assert p is not None
+            if p is None:  # an area it was given, and not a track
+                continue
             coords = [float(v) for v in p[3:] if not isinstance(v, list)]
             pts = [(round(coords[i] / scale, 6), round(-coords[i + 1] / scale, 6))
                    for i in range(0, len(coords), 2)]  # fmt: skip

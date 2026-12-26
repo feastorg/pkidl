@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import pkidl
-from pkidl import Board, Edge, Side, align, decouple, inch, keepout, mil, mm, place, row
+from pkidl import Board, Edge, Side, align, decouple, inch, keepout, label, mil, mm, place, row
 from pkidl.circuit import Circuit
 from pkidl.intent import Align, Keepout, Place, canonical, conflicts
 from pkidl.sexpr import dumps
@@ -157,6 +157,14 @@ def test_a_statement_about_something_the_board_has_not_got_is_refused_whole(boar
          "U1: inset= is measured from an edge"),
         (lambda b: place(b["U1"], against=Edge.TOP, inset=-mm), ValueError,
          "U1: inset= -1 mm is outside the board"),
+        (lambda b: place(b["U1"], facing=Edge.TOP, overhang=mm), ValueError,
+         "U1: overhang= is past an edge: give against="),
+        (lambda b: place(b["U1"], against=Edge.TOP, overhang=True, inset=mm), ValueError,
+         "U1: inset= is in from the edge and overhang= is past it: give one"),
+        (lambda b: place(b["U1"], against=Edge.TOP, overhang=0 * mm), ValueError,
+         "U1: overhang= 0 mm is not past the edge"),
+        (lambda b: place(b["U1"], against=Edge.TOP, overhang=7), TypeError,
+         "U1: overhang= takes a distance, such as 7 \\* mm, or True, not 7"),
         (lambda b: place(b["R1"], near=b["U1"]), ValueError, "R1: near= and within= go together"),
         (lambda b: place(b["R1"], against=Edge.TOP, within=mm), ValueError,
          "R1: near= and within= go together"),
@@ -263,6 +271,25 @@ def test_a_third_way_is_held_to_the_first_and_a_repeat_is_not_reported_again(boa
     board.add(said[0], said[1], again, said[2])
     found = board.conflicts()
     assert [(x.first, x.second) for x in found] == [(said[0], said[1]), (said[0], said[2])]
+
+
+def test_an_overhang_reads_as_it_was_written_and_is_one_aspect_with_the_inset(board):
+    u1 = board["U1"]
+    far = board.place(u1, against=Edge.TOP, overhang="7mm")
+    assert str(far) == "place(U1, against=Edge.TOP, overhang=7 mm)"
+    assert far.data() == {"place": "U1", "against": "top", "overhang": 7_000_000}
+    full = place(u1, against=Edge.TOP, overhang=True)
+    assert str(full) == "place(U1, against=Edge.TOP, overhang=True)"
+    assert full.data() == {"place": "U1", "against": "top", "overhang": True}
+    # Not said, it is not there.
+    assert place(u1, against=Edge.TOP, overhang=False) == place(u1, against=Edge.TOP)
+    assert "overhang" not in place(u1, against=Edge.TOP).data()
+    a = _line() - 9
+    board.place(u1, against=Edge.TOP, inset=mm)
+    b = _line() - 1
+    (found,) = board.conflicts()
+    assert str(found) == (f"U1: inset from the top edge is 7 mm past it ({HERE}:{a}) and "
+                          f"1 mm ({HERE}:{b})")  # fmt: skip
 
 
 def test_conflicts_come_by_part_as_references_are_read():
@@ -547,3 +574,77 @@ def test_a_part_has_one_decoupling_statement(board):
 def test_decoupling_that_does_not_say_it_is_refused(board, make, error, message):
     with pytest.raises(error, match=message):
         make(board)
+
+
+def test_a_label_is_of_a_pin_or_a_part(board):
+    p1, r1 = board["P1"], board["R1"]
+    one, part = board.label(p1.pin(1), "5V"), board.label(r1, "PULL-UP")
+    at = _line() - 1
+    assert board.statements() == (one, part)
+    assert one.source is not None and (one.source.line, Path(one.source.file).name) == (at, HERE)
+    assert str(one) == 'label(P1.1, "5V")' and str(part) == 'label(R1, "PULL-UP")'
+    assert one.data() == {"label": "P1", "pins": {"1": "5V"}}
+    assert part.data() == {"label": "R1", "text": "PULL-UP"}
+    assert board.statements(about="P1") == (one,)
+
+
+def test_a_connectors_pins_are_labelled_together_by_number_or_by_name(board):
+    p1 = board["P1"]
+    board.annotate(p1, pins={"supply": 1})
+    both = label(p1, {2: "GND", "supply": "5V"})
+    assert str(both) == 'label(P1, {1: "5V", 2: "GND"})'
+    assert both == label(p1, {1: "5V", 2: "GND"})
+    assert label(p1, {1: "5V"}) == label(p1.pin(1), "5V")
+
+
+def test_a_label_with_no_text_is_the_nets_name():
+    nets = ["/power/5V", "GND", "Net-(P1-Pad3)", "unconnected-(P1-Pad5)"]
+    pads = {"1": nets[0], "2": nets[1], "5": nets[3]}
+    part = {"ref": "P1", "value": "H", "footprint": "H", "pads": pads}
+    p1 = Circuit({"parts": [part], "nets": nets}, {"H": ["1", "2", "4", "5"]}).part("P1")
+    assert label(p1) == label(p1, {1: "5V", 2: "GND"})  # 4 is on no net, and 5 on none named
+    assert label(p1.pin(2)) == label(p1.pin(2), "GND")
+    with pytest.raises(ValueError, match="no net to name it by"):
+        label(p1.pin(4))
+    pads["3"] = nets[2]
+    circuit = Circuit({"parts": [part], "nets": nets})
+    with pytest.raises(ValueError, match=r"P1.3 is on Net-\(P1-Pad3\), which is no name"):
+        label(circuit.part("P1"))
+    circuit.name_nets({"Net-(P1-Pad3)": "SENSE"})
+    assert label(circuit.part("P1")).data()["pins"] == {"1": "5V", "2": "GND", "3": "SENSE"}
+
+
+def test_two_texts_for_one_pin_are_a_conflict_naming_both_lines(board):
+    p1 = board["P1"]
+    board.label(p1, {1: "5V", 2: "GND"})
+    board.label(p1.pin(2), "GND")
+    assert board.conflicts() == ()
+    board.label(p1.pin(1), "3V3")
+    at = _line() - 1
+    assert [str(c) for c in board.conflicts()] == [
+        f"P1: label of pin 1 is 5V ({HERE}:{at - 3}) and 3V3 ({HERE}:{at})"]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("said", "why"),
+    [
+        (lambda p: label("P1", "5V"), "takes a pin or a part"),
+        (lambda p: label(p, ""), "not a line of text"),
+        (lambda p: label(p.pin(1), "5V\nmax"), "not a line of text"),
+        (lambda p: label(p, {1: 5}), "not a line of text"),
+        (lambda p: label(p, {}), "names no pins"),
+        (lambda p: label(p.pin(1), {1: "5V"}), "is of one pin"),
+        (lambda p: label(p, {9: "5V"}), "P1 has no pin 9"),
+        (lambda p: label(p, {1: "5V", "1": "GND"}), "pin 1 is given two texts"),
+    ],
+)
+def test_a_label_that_says_nothing_to_print_is_refused(board, said, why):
+    with pytest.raises((TypeError, ValueError, LookupError), match=why):
+        said(board["P1"])
+
+
+def test_a_label_of_a_part_the_board_has_not_got_is_refused(board):
+    other = Circuit({"parts": [{"ref": "J9", "value": "", "footprint": "H", "pads": {"1": "A"}}],
+                     "nets": ["A"]})  # fmt: skip
+    with pytest.raises(LookupError, match='label\\(J9.1, "5V"\\): no part'):
+        board.add(label(other.part("J9").pin(1), "5V"))

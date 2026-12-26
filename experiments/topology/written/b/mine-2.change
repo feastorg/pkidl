@@ -1,0 +1,26 @@
+# The two parts, with the net of each pad as the circuit gives them. The rest is yours.
+part U2, USBLC6-2SC6, Housings_SOT-23_SOT-143_TSOT-6:SOT-23-6: 1 USB_D-, 2 GND, 3 USB_D+, 4 USB_D+, 5 Net-(C2-Pad1), 6 USB_D-
+part C6, 100nF, Capacitors_SMD:C_0805_HandSoldering: 1 Net-(C2-Pad1), 2 GND
+
+# U2 in the way of the pair: plug side 1 2 3, chip side 6 5 4.
+place U2: near P1.2 within 6 mm, must right of P1, must left of U1, U2.1 facing P1.2, U2.3 facing P1.3
+# C6 between U2 and the 5 V of the plug, its live end over U2.5.
+place C6: near U2.5 within 4 mm, above U2, below FB1, C6.1 facing right
+
+take out USB_D-: P1.2 to U1.16
+take out USB_D+: P1.3 to U1.15
+USB_D-: P1.2 to U2.1, front
+USB_D-: U2.1 to U2.6, front, past U2.2 on its right; U2.5 on its right
+USB_D-: U2.6 to U1.16, front, past U2.5 on its right; U2.4 on its right; U1.15 on its right
+USB_D+: P1.3 to U2.3, front
+USB_D+: U2.3 to U2.4, front, past U2.2 on its left; U2.5 on its left
+USB_D+: U2.4 to U1.15, front
+
+# Supply: plug, then capacitor, then under D- to pin 5, which lies between the two lines.
+take out Net-(C2-Pad1): FB1.1 to P1.1
+Net-(C2-Pad1): P1.1 to C6.1, front, 0.3 mm
+Net-(C2-Pad1): C6.1 to FB1.1, front, 0.3 mm
+Net-(C2-Pad1): C2.1 to FB1.1, front
+Net-(C2-Pad1): C6.1 to U2.5, front, 0.3 mm, via above U2.6, back, via right of U2.5, front
+GND: U2.2 to the pour, front, via left of U2
+GND: C6.2 to the pour, front, via near C6.2 within 2 mm

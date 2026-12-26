@@ -86,7 +86,7 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
@@ -152,7 +152,10 @@ class Reading:
     nothing where the net has no pour or the board no fill of it. Where the neck is
     narrower than *needs*, that is said. *neck_failed* is why the neck could not be
     measured, where measuring it raised: the neck is then None, and every other figure
-    is what it is without a neck."""
+    is what it is without a neck. *ways_in* is how the track comes in to each pin of its
+    ends that has no room for one as wide as *needs* (``pkidl.reach``). *carried* is
+    whether a pour said round some parts takes in both its ends: its tracks are then not
+    held to what the current needs, and its neck is."""
 
     stretch: Stretch
     ohms: float | None = None
@@ -168,6 +171,8 @@ class Reading:
     filled: str = ""
     neck_failed: str = ""
     via: Barrel | None = None
+    ways_in: tuple[str, ...] = ()
+    carried: bool = False
 
     def __str__(self) -> str:
         net = self.stretch.net
@@ -189,7 +194,7 @@ class Reading:
         if self.poured:
             most, pour = "at most ", f": {net} has a pour as well, {unmeasured}"
         short = ""
-        if self.needs is not None and self.narrowest < self.needs:
+        if self.needs is not None and self.narrowest < self.needs and not self.carried:
             short = f" where {self.current} needs {self.needs}"
         # One chain of tracks has its narrowest for a neck, which is said already.
         said = self.neck == self.narrowest and len(self.across) == 1 and not self.filled
@@ -200,7 +205,8 @@ class Reading:
         )
         return (f"{self.stretch}: {round(self.length.mm, 1):g} mm of track, {self.narrowest} "
                 f"at its narrowest{short}, {most}{figures}{pour}{self._through()}"
-                f"{'' if said else self._necked()}{several}")  # fmt: skip
+                f"{'' if said else self._necked()}{several}"
+                + "".join(f"; {way}" for way in self.ways_in))  # fmt: skip
 
     def _through(self) -> str:
         """What is said of the via with the least copper on the way: nothing where there
@@ -219,13 +225,17 @@ class Reading:
         # Not held to what a track for the current needs: that is of a long track with
         # no plane near, and a neck is often a millimetre long between a pad and a pour,
         # and warms by what it joins as well as by its own width. Nothing here reckons
-        # what a short neck may carry.
+        # what a short neck may carry. A pour said round parts is there to carry it, and
+        # what it comes to is said beside what a track would have.
         widest = self.across[0]
         x, y = (round(v.mm, 3) for v in widest.at)
         where = f"{widest.of} at ({x:g}, {y:g}) on {widest.layer}"
         pieces = f" in {len(self.across)} pieces, the widest {widest.width}"
         on = f", on {self.filled}" if self.filled else ""
-        return (f"; a neck of {self.neck}{pieces if len(self.across) > 1 else ','} "
+        less = ""
+        if self.carried and self.needs is not None and self.neck < self.needs:
+            less = f" where {self.current} needs {self.needs}"
+        return (f"; a neck of {self.neck}{less}{pieces if len(self.across) > 1 else ','} "
                 f"of {where}{on}")  # fmt: skip
 
 
@@ -623,7 +633,8 @@ def _barrel(hole: float, plating: float) -> float:
 def measured(
     items: list[Node], paths: Sequence[Path], circuit: Circuit, copper: Length, rise: Rise,
     fill: tuple | None = None, *, thickness: Length = THICK,
-    plating: Length = PLATING,
+    plating: Length = PLATING, ways_in: Mapping[str, str] | None = None,
+    carried: Collection[Stretch] = (),
 ) -> tuple[Measured, ...]:  # fmt: skip
     """Each of *paths* as a routed board's *items* have it (see the module), their
     stretches found in *circuit* and the board's copper *copper* thick. Each reading
@@ -631,7 +642,9 @@ def measured(
     the neck of its stretch through all the copper of its net (``pkidl.neck``): a
     zone the board has KiCad's fill of is measured on that, and one it has none of on
     pkidl's model of its fill where *fill* is given, which is what
-    ``pkidl.fill.fills`` takes after the items. It does not raise for what the board
+    ``pkidl.fill.fills`` takes after the items. *ways_in* is how a track comes in to each
+    pin it was laid narrower for, by the pin's name, and *carried* are the stretches a pour
+    said round some parts takes in both ends of. It does not raise for what the board
     is: a stretch whose measuring raises has a reading that says what was raised."""
     poured = {_net(zone) for zone in _pours(items)}
     nets: dict[str, _Tracks] = {}
@@ -678,6 +691,9 @@ def measured(
                 reading = Reading(stretch, poured=stretch.net.name in poured,
                                   failed=f"{type(e).__name__}: {e}")  # fmt: skip
             via = None if reading.via is None else replace(reading.via, needs=needs.mm * copper.mm)
-            readings.append(replace(reading, current=path.current, needs=needs, via=via))
+            into = tuple((ways_in or {})[str(pin)] for end in stretch.ends for pin in end
+                         if str(pin) in (ways_in or {}))  # fmt: skip
+            readings.append(replace(reading, current=path.current, needs=needs, via=via,
+                                    ways_in=into, carried=stretch in carried))  # fmt: skip
         found.append(Measured(path, tuple(readings)))
     return tuple(found)

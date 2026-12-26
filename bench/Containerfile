@@ -1,0 +1,85 @@
+# What an attempt runs in, and what a finished board is checked in: one KiCad for both.
+# `free` has no trace of pkidl, `pkidl` is the same with the library installed, and
+# `proxy` is the one way out of either, to the model's API and nowhere else.
+# Built by bench/run.py from the root of the repository.
+
+FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS proxy
+RUN apk add --no-cache tinyproxy
+RUN printf '%s\n' 'User tinyproxy' 'Group tinyproxy' 'Port 8888' 'Timeout 600' \
+      'MaxClients 100' 'ConnectPort 443' 'FilterDefaultDeny Yes' 'FilterType ere' \
+      'Filter "/etc/tinyproxy/allow"' > /etc/tinyproxy/tinyproxy.conf \
+    && echo '^api\.anthropic\.com$' > /etc/tinyproxy/allow
+CMD ["tinyproxy", "-d"]
+
+# numpy and shapely as uv.lock has them, in a list that does not say whose lock it is.
+FROM ghcr.io/astral-sh/uv:0.9@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 AS uv
+FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS locked
+COPY --from=uv /uv /usr/local/bin/uv
+COPY pyproject.toml uv.lock /lock/
+RUN uv export --project /lock --frozen --no-dev --no-emit-project --no-annotate --no-header \
+      -o /requirements.txt
+
+# The same pinned KiCad and Freerouting as the Check and Corpus workflows.
+FROM docker.io/kicad/kicad:10.0.6@sha256:18693567392b80da435f9fa952ce3a3e534c66eb5a6033f5b9c80aa3b19dd3ec AS free
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git jq ripgrep \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=docker.io/library/eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a /opt/java/openjdk /opt/java
+RUN curl -fsSL --retry 3 -o /opt/freerouting.jar \
+      https://github.com/freerouting/freerouting/releases/download/v2.5.0/freerouting-2.5.0.jar \
+    && echo "f6f51bb02245e8e717f9359bd260cc9c5c0b1bc0acc8b7cb2cd5b8ffeb5de3c7  /opt/freerouting.jar" \
+      | sha256sum -c - \
+    && printf '%s\n' '#!/bin/sh' \
+      'exec /opt/java/bin/java -Djava.awt.headless=true -jar /opt/freerouting.jar --gui.enabled=false --usage_and_diagnostic_data.disable_analytics=true "$@"' \
+      > /usr/local/bin/freerouting \
+    && chmod 755 /usr/local/bin/freerouting
+# `python3` stays KiCad's, which has pcbnew. `python` is 3.13 with numpy and shapely.
+COPY --from=uv /uv /usr/local/bin/uv
+ENV UV_PYTHON_INSTALL_DIR=/opt/python
+COPY --from=locked /requirements.txt /opt/requirements.txt
+RUN uv venv --python 3.13 /opt/venv \
+    && uv pip install --python /opt/venv/bin/python -r /opt/requirements.txt \
+    && printf '%s\n' '#!/bin/sh' 'exec /opt/venv/bin/python "$@"' > /usr/local/bin/python \
+    && chmod 755 /usr/local/bin/python
+RUN mkdir -p /home/agent/.local /work && chown -R 1000:1000 /home/agent /work
+ENV HOME=/home/agent PATH=/home/agent/.local/bin:/usr/local/bin:/usr/bin:/bin KICAD_CLI=kicad-cli
+USER 1000
+RUN curl -fsSL https://claude.ai/install.sh | bash -s 2.1.355
+WORKDIR /work
+
+FROM free AS pkidl
+USER root
+COPY pyproject.toml README.md LICENSE /tmp/pkidl/
+COPY src /tmp/pkidl/src
+RUN uv pip install --no-deps --python /opt/venv/bin/python /tmp/pkidl && rm -rf /tmp/pkidl
+USER 1000
+
+# `free`, and the tool for changes in words. In /opt/words is what the tool runs on and no more:
+# the library is there for the tool, and `python` has it no more than in `free`.
+FROM free AS words
+USER root
+COPY src/pkidl/*.py /opt/words/pkidl/
+COPY src/pkidl/parts /opt/words/pkidl/parts
+COPY experiments/topology/change.py experiments/topology/check.py \
+      experiments/topology/compact.py experiments/topology/copper.py \
+      experiments/topology/edges.py experiments/topology/eighths.py \
+      experiments/topology/given.py \
+      experiments/topology/grow.py experiments/topology/hold.py experiments/topology/lay.py \
+      experiments/topology/lead.py experiments/topology/letters.py \
+      experiments/topology/make.py experiments/topology/move.py experiments/topology/nets.py \
+      experiments/topology/paper.py experiments/topology/picture.py \
+      experiments/topology/plan.py experiments/topology/plane.py experiments/topology/pull.py \
+      experiments/topology/putin.py experiments/topology/readable.py \
+      experiments/topology/redraw.py experiments/topology/repair.py \
+      experiments/topology/room.py experiments/topology/same.py experiments/topology/sketch.py \
+      experiments/topology/taut.py experiments/topology/tell.py \
+      experiments/topology/topology.py experiments/topology/ways.py \
+      experiments/topology/write.py \
+      /opt/words/
+RUN printf '%s\n' '#!/bin/sh' 'export TOPOLOGY_OUT="$(mktemp -d)"' \
+      'exec /opt/venv/bin/python /opt/words/write.py "$@"' > /usr/local/bin/words \
+    && chmod 755 /usr/local/bin/words \
+    && chmod -R a+rX /opt/words && /opt/venv/bin/python -m compileall -q /opt/words
+USER 1000
+WORKDIR /work

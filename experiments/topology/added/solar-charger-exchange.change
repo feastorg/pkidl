@@ -1,0 +1,4 @@
+# A light in a larger package whose pads are numbered the other way round, and a flat capacitor
+# in the input's pour in place of a tall one.
+exchange D103, GREEN, LEDs:LED_1206: 1 Net-(D103-Pad2), 2 /STAT1
+exchange C114, 22uF, Capacitors_SMD:C_1206: 1 GND, 2 Net-(C106-Pad1)

@@ -3,9 +3,9 @@
 import math
 
 import pytest
-from shapely.geometry import Polygon, box
+from shapely.geometry import Point, Polygon, box
 
-from pkidl.dsn import Via, Wire, write_dsn
+from pkidl.dsn import Via, Wire, read_ses, write_dsn
 from pkidl.project import NetClass
 from pkidl.sexpr import find, find_all, parse
 
@@ -74,6 +74,27 @@ def test_planes_are_written_closed_in_the_structure(tmp_path):
     )
     assert plane in text
     assert text.index(plane) < text.index("  (placement")  # in the structure
+
+
+def test_a_pours_curves_are_written_with_the_corners_they_need(tmp_path):
+    """Freerouting 2.5.0 took 306 s over the fan controller with its pour's 9 291 corners,
+    and 30 s with one in ten of them."""
+    from pkidl.fill import _slit
+
+    fine = Point(5, 5).buffer(4, quad_segs=64).difference(Point(5, 5).buffer(1, quad_segs=64))
+    assert isinstance(fine, Polygon)
+    ring = _slit(fine)
+    text = write_dsn(tmp_path / "b.dsn", FOOTPRINTS, OUTLINE, CLASSES, MEMBERS,
+                     planes=[("A", "B.Cu", ring)], areas=[("F.Cu", ring)]).read_text()  # fmt: skip
+    for polygon in (find(parse(line), "polygon") for line in text.splitlines()
+                    if line.startswith(("    (plane", "    (keepout"))):  # fmt: skip
+        assert polygon is not None
+        at = [float(str(v)) / 1000 for v in polygon[3:]]
+        points = list(zip(at[::2], (-y for y in at[1::2]), strict=True))
+        assert len(points) < len(ring) / 5
+        written = Polygon(points).buffer(0)
+        assert isinstance(written, Polygon) and len(written.interiors) == 1
+        assert fine.buffer(0.011).covers(written) and written.buffer(0.011).covers(fine)
 
 
 HOLED = """(footprint "SW" (at 10 10) (property "Reference" "SW1")
@@ -207,3 +228,33 @@ def test_board_closed_in_by_what_is_cut_out_round_it_is_not_kept_out_of(tmp_path
 def test_a_board_all_within_the_edges_clearance_is_said_to_be(tmp_path):
     with pytest.raises(ValueError, match="no part of the board is 0.5 mm in from its edge"):
         _told(tmp_path, [(0.0, 0.0), (40.0, 0.0), (40.0, 0.9), (0.0, 0.9)])
+
+
+def test_loose_routes_are_wiring_the_router_may_move(tmp_path):
+    loose = ([Wire("HV", "F.Cu", 3.0, [(12.0, 10.0), (22.0, 10.5)])],
+             [Via("HV", "Via[0-1]_1000:500_um", (15.0, 12.0))])  # fmt: skip
+    text = write_dsn(
+        tmp_path / "b.dsn", FOOTPRINTS, OUTLINE, CLASSES, MEMBERS, loose=loose
+    ).read_text()
+    assert '(wire (path F.Cu 3000 12000 -10000 22000 -10500) (net "HV") (type normal))' in text
+    assert '(via "Via[0-1]_1000:500_um" 15000 -12000 (net "HV") (type normal))' in text
+    assert '(padstack "Via[0-1]_1000:500_um"' in text and "(type protect)" not in text
+
+
+def test_a_plane_of_a_wired_net_is_an_area_of_wiring(tmp_path):
+    square = [(1.0, 1.0), (5.0, 1.0), (5.0, 4.0), (1.0, 4.0)]
+    planes = [("A", "F.Cu", square), ("HV", "B.Cu", square)]
+    text = write_dsn(tmp_path / "b.dsn", FOOTPRINTS, OUTLINE, CLASSES, MEMBERS,
+                     planes=planes, wired={"A"}).read_text()  # fmt: skip
+    corners = "1000 -1000  5000 -1000  5000 -4000  1000 -4000  1000 -1000"
+    area = f'(wire (polygon F.Cu 0  {corners}) (net "A") (type protect))'
+    assert text.index(area) > text.index("  (wiring") and '(plane "A"' not in text
+    assert f'(plane "HV" (polygon B.Cu 0  {corners}))' in text
+
+
+def test_an_area_in_a_session_is_no_track(tmp_path):
+    (tmp_path / "b.ses").write_text("""(session b (routes (resolution um 10) (network_out
+      (net A (wire (polygon F.Cu 0 0 0 10000 0 10000 -10000 0 0))
+             (wire (path F.Cu 5000 50000 -100000 60000 -100000))))))""")
+    wires, vias = read_ses(tmp_path / "b.ses")
+    assert [w.points for w in wires] == [[(5.0, 10.0), (6.0, 10.0)]] and vias == []
