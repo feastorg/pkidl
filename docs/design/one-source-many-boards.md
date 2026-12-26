@@ -97,3 +97,17 @@ Targets that no layout could meet are named beforehand, as before.
 
 **What counts** is as before, with the same bars, four of five and a half, and two things more. Every wish given up is counted and told. And a board
 fails that gives up a *must*, however clean it is.
+
+### Practice, 2026-12-26
+
+On the 49 that were for building with, **28 pass, 57 %**, where 13 did (`experiments/floorplan/README.md`). They were run more than once
+as the solver was changed, and the compile now builds the next floorplan if the router cannot finish one; with the first
+alone it is 22. No figure here counts for the claim.
+
+One mark was added when I went over them, before anything held back was made: the headers of `esp12-breakout` have to stand along
+opposite edges. Without it one board that passed had them at right angles, and would not go into a breadboard. Its source said so in a comment only.
+
+**The three new sources** are to be for the boards of the corpus that have none, that no source above was made from, and that have the
+fewest parts: `usb2serial-CH340G` (20), `qrp_swr_meter` (21) and `rxadc_14` (35).
+
+**The time limit** is 15 minutes a target, four at once, as in practice.
