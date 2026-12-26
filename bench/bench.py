@@ -28,6 +28,9 @@ from collections.abc import Collection
 from functools import cache
 from pathlib import Path
 
+import compiler
+import targets
+import wanted
 from shapely import unary_union
 from shapely.affinity import translate
 from shapely.geometry import LineString, Point
@@ -50,7 +53,8 @@ BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parent
 ARMS = ("free", "advice", "pkidl")  # each has what the one before it has, and one thing more
 WORDS = "words"  # an arm by itself, run only where it is named: a revision, by changes in words
-NAMED = (*ARMS, WORDS)
+SOURCE = "source"  # and a board for another target, by its source: the other arm there is "free"
+NAMED = (*ARMS, WORDS, SOURCE)
 TOOL = ROOT / "experiments" / "topology" / "write.py"  # what that arm has, as ``words``
 CHANGES = "changes.change"  # and the file it is to leave
 INPUTS = ("circuit.json", "mechanical.json", "footprints")
@@ -71,6 +75,13 @@ def _filled(task: dict) -> dict:
 for _name in sorted(TASKS, key=lambda name: name in REVISIONS):
     # A revision has the rules, power and brief of the board it revises, which comes first.
     TASKS[_name] = _filled({**TASKS.get(TASKS[_name].get("revises", ""), {}), **TASKS[_name]})
+# A board for another target, and the board that each was, whose name ends in -before.
+RETARGETED = targets.tasks()
+TASKS |= {name: _filled(t) for name, t in RETARGETED.items()}
+RETARGETS = [name for name, t in RETARGETED.items() if "target" in t]
+BEFORE = [name for name in RETARGETED if name not in RETARGETS]
+BOARDS = sorted(TASKS.keys() - {*REVISIONS, *RETARGETED})
+BUILT = {*REVISIONS, *(TASKS[name]["before"] for name in BEFORE)}  # start from a finished board
 LAYOUTS = BENCH / "revisions"  # <task>/board.py: the board each revision starts from
 POINTS = 0.2  # the share of its parts that board may put at a point
 # Findings about a footprint library an attempt does not have, and not about its layout.
@@ -80,9 +91,13 @@ NEAR = 0.001  # millimetres: KiCad saves a position to the nanometre
 
 
 def source(task: str) -> Path:
-    """The directory with *task*'s inputs: its corpus board's, or a revision's own."""
+    """The directory with *task*'s inputs: its corpus board's, or those of what it asks for."""
     if task in REVISIONS:
         return Path(_revised(task).name)
+    if task in RETARGETS:
+        return targets.inputs(TASKS[task]["source"], TASKS[task]["target"])
+    if task in BEFORE:
+        return targets.was(TASKS[TASKS[task]["before"]]["source"])
     return ROOT / "corpus" / TASKS[task]["board"]
 
 
@@ -176,7 +191,7 @@ def updated(task: str, was: Node) -> Node:
     """The board *was* as KiCad's own update from a changed circuit leaves it, with the new
     outline drawn: each part that is as it was and all the copper in place, each part that
     changed at the place of the old one, and the new parts beside the board."""
-    parts, stay = TASKS[task]["parts"], []
+    parts, stay = TASKS[task].get("parts", {}), []
     old = {_property(fp, "Reference"): fp for fp in find_all(was, "footprint")}
     new = start(task, only=parts.keys() - old.keys())
     holes = {f.footprint for f in new.fixed}
@@ -202,12 +217,28 @@ def build(task: str, out: Path) -> None:
     ``before.*``. ``start.*`` is that board ``updated``. ``board.py`` is copied there last,
     once the board passes every gate of the task it is a finished board of, with copper
     enough for each current: a fault it had would be every arm's to mend. The currents a
-    revision does not change are among those."""
-    file, was = LAYOUTS / task / "board.py", TASKS[task]["revises"]
-    _inputs(was, out / "inputs")
-    for one in file.parent.iterdir():
-        shutil.copy(one, out / "inputs")
-    runpy.run_path(str(out / "inputs" / "board.py"))["board"].build(out, "before")
+    revision does not change are among those. A board for another target starts from what its
+    source compiles to for the board it was."""
+    if task in RETARGETS:
+        was, file = f"{task}-before", targets.SOLVER / "sources" / f"{TASKS[task]['source']}.py"
+        _inputs(was, out / "inputs")
+        shutil.copy(file, out / "inputs" / "board.py")
+        # The clock is not to decide which board the arm without the source is given.
+        limit = 4 * compiler.LIMIT
+        said = compiler.run(out / "inputs" / "board.py", out / "inputs", out / "made", limit=limit)
+        if not (out / "made" / "built.kicad_pcb").exists():
+            raise SystemExit("\n".join([f"{file}:", *compiler.told(said, limit)]))
+        for one in (out / "made").iterdir():
+            text = one.read_text()
+            if one.suffix != ".kicad_pcb":
+                text = text.replace("built.kicad_", "before.kicad_")
+            (out / f"before{one.suffix}").write_text(text)
+    else:
+        file, was = LAYOUTS / task / "board.py", TASKS[task]["revises"]
+        _inputs(was, out / "inputs")
+        for one in file.parent.iterdir():
+            shutil.copy(one, out / "inputs")
+        runpy.run_path(str(out / "inputs" / "board.py"))["board"].build(out, "before")
     drc(out / "before.kicad_pcb")  # fills its pours
     found = check(was, out / "before.kicad_pcb", out / "check")
     if not found["passes"]:
@@ -227,7 +258,7 @@ def build(task: str, out: Path) -> None:
             one.write_text("\n".join(lines) + "\n")
             (out / f"start.{kind}").write_text(one.read_text().replace("before.", "start."))
     drc(out / "start.kicad_pcb")
-    for one in (out / "inputs" / "layout.json", file):
+    for one in (out / "inputs" / "layout.json", file) if task in REVISIONS else ():
         if one.exists():
             shutil.copy(one, out)
 
@@ -243,41 +274,84 @@ def _held_to(task: str) -> str:
     return ", ".join(said)
 
 
-def prepare(task: str, arm: str, out: Path, layout: Path | None = None) -> None:
-    """Write what an agent of *arm* starts from into *out*, which must not be there. An
-    arm's prompt is the one before's with more at its end: ``advice.md``, and then what
-    names pkidl. The last has the guide too, and in a revision, which starts from the
-    *layout* that ``build`` made, its ``board.py`` and ``layout.json``. ``words`` has what
-    ``free`` has, and its own prompt and guide."""
-    if arm not in NAMED:
-        raise ValueError(f"arm {arm!r} is not one of {', '.join(NAMED)}")
-    if (task in REVISIONS) != (layout is not None):
-        raise ValueError("a revision starts from a layout, and nothing else does")
-    if arm == WORDS and layout is None:
-        raise ValueError(f"{arm} changes a finished board, and {task} is none")
-    out.mkdir(parents=True)
-    _inputs(task, out)
+def _starts(task: str, out: Path, layout: Path | None, more: Collection[str] = ()) -> None:
+    """The board an arm starts from: with nothing placed, or what ``build`` made in *layout*,
+    and what else of that is in *more*."""
     if layout is None:
         start(task).write(out / "start.kicad_pcb")
         project(task, out / "start.kicad_pro")
     else:
         given = [f"{name}.{kind}" for name in ("before", "start")
                  for kind in ("kicad_pcb", "kicad_pro", "kicad_dru")]  # fmt: skip
-        for name in [*given, *(["board.py", "layout.json"] if arm == "pkidl" else [])]:
+        for name in [*given, *more]:
             if (layout / name).exists():
                 shutil.copy(layout / name, out)
-    # Only one arm is told of pkidl, and every file it wrote names it as the writer.
+    _unsigned(out)
+
+
+def _unsigned(out: Path) -> None:
+    """Only one arm is told of pkidl, and every file it wrote names it as the writer."""
     for path in out.rglob("*.kicad_*"):
         path.write_text(path.read_text().replace('(generator "pkidl")', '(generator "pcbnew")'))
-    r = TASKS[task]["rules"]
-    head = "prompt.md" if layout is None else "prompt-revision.md"
-    text = (BENCH / head).read_text() + "\n" + (BENCH / "prompt-tools.md").read_text()
-    text = text.replace("{brief}", TASKS[task]["brief"].strip())
-    text = text.replace("{changes}", TASKS[task].get("changes", "").strip())
+
+
+def _page(task: str, head: str) -> str:
+    """What every arm is told of *task*, in the words of *head*."""
+    t, r = TASKS[task], TASKS[task]["rules"]
+    text = (BENCH / head).read_text()
+    for key in ("brief", "changes", "wanted"):
+        text = text.replace(f"{{{key}}}", t.get(key, "").strip())
+    text = text.replace("{points}", targets.listed(t.get("points", [])))
     text = text.replace("{widths}", _held_to(task))
-    text = text.replace("{rules}", f"tracks at least {r['track']} mm wide, {r['clearance']} mm "
+    return text.replace("{rules}", f"tracks at least {r['track']} mm wide, {r['clearance']} mm "
                         f"between copper of two nets, copper {r['edge']} mm from the "
                         "board's edge")  # fmt: skip
+
+
+def _retarget(task: str, arm: str, out: Path, layout: Path | None) -> None:
+    """What an arm starts from that is to make a board for another target: ``free`` from the
+    finished board, where there is one, and ``source`` from the board's source and its guide."""
+    _inputs(task, out)
+    text = _page(task, "prompt-retarget.md")
+    if arm == SOURCE:
+        here = "source"
+        t = TASKS[task]
+        (out / "board.py").write_text(targets.board_file(t["source"], t["target"]))
+        shutil.copy(BENCH / targets.GUIDE, out)
+        _unsigned(out)
+    else:
+        here = "unplaced" if layout is None else "finished"
+        _starts(task, out, layout)
+    text = text.replace("{here}", (BENCH / f"prompt-retarget-{here}.md").read_text().strip())
+    text += "\n" + (BENCH / "prompt-tools.md").read_text()
+    if arm == SOURCE:
+        text += "\n" + (BENCH / "prompt-source.md").read_text()
+    (out / "TASK.md").write_text(text)
+
+
+def prepare(task: str, arm: str, out: Path, layout: Path | None = None) -> None:
+    """Write what an agent of *arm* starts from into *out*, which must not be there. An
+    arm's prompt is the one before's with more at its end: ``advice.md``, and then what
+    names pkidl. The last has the guide too, and in a revision, which starts from the
+    *layout* that ``build`` made, its ``board.py`` and ``layout.json``. ``words`` has what
+    ``free`` has, and its own prompt and guide. For another target there are two arms, and one
+    page that both have (``_retarget``)."""
+    if arm not in NAMED:
+        raise ValueError(f"arm {arm!r} is not one of {', '.join(NAMED)}")
+    if (arm == SOURCE and task not in RETARGETS) or (
+            task in RETARGETS and arm not in ("free", SOURCE)):  # fmt: skip
+        raise ValueError(f"{arm} does not do {task}: another target is for free and {SOURCE}")
+    if (task in BUILT) != (layout is not None):
+        raise ValueError(f"{task} starts from a layout: {task in BUILT}")
+    if arm == WORDS and layout is None:
+        raise ValueError(f"{arm} changes a finished board, and {task} is none")
+    out.mkdir(parents=True)
+    if task in RETARGETS:
+        return _retarget(task, arm, out, layout)
+    _inputs(task, out)
+    _starts(task, out, layout, ["board.py", "layout.json"] if arm == "pkidl" else [])
+    text = _page(task, "prompt.md" if layout is None else "prompt-revision.md")
+    text += "\n" + (BENCH / "prompt-tools.md").read_text()
     if arm in ("advice", "pkidl"):
         text += "\n" + (BENCH / "advice.md").read_text()
     if arm == "pkidl":
@@ -502,24 +576,27 @@ def rebuilt(submitted: Node, again: Node) -> dict:
     return {"same": not any(out.values()), **out}
 
 
-def language(file: Path, *, run: Path | None = None, route: bool = True, limit: float = 3600
-             ) -> tuple[dict, Node | None]:  # fmt: skip
+def language(file: Path, *, run: Path | None = None, route: bool = True, limit: float = 3600,
+             said: bool = False) -> tuple[dict, Node | None]:  # fmt: skip
     """How *file* says its board, by ``points.py``, and the last board it builds. It is run
     in a copy of its directory, *run* or a temporary one, to its end, or without *route*
     only as far as its first build. Where it builds none, the first says why it is not
-    counted."""
+    counted. With *said* it is a source that a compiler builds, and none is built here."""
     if not file.is_file():
         return {"not_counted": f"there is no {file.name}"}, None
     with tempfile.TemporaryDirectory() as tmp:
         work, out, log = run or Path(tmp) / "work", Path(tmp) / "points.json", Path(tmp) / "log"
         shutil.copytree(file.parent, work, symlinks=True, dirs_exist_ok=True)
         why, board = "", None
-        cmd = [sys.executable, BENCH / "points.py", work / file.name, out, *["--dry"][: not route]]
-        with log.open("w") as said:
+        cmd = [sys.executable, BENCH / "points.py", work / file.name, out, *["--dry"][: not route],
+               *["--said"][:said]]  # fmt: skip
+        env = {**os.environ, "PYTHONPATH": str(targets.SOLVER)} if said else None
+        with log.open("w") as words:
             # Into a file: a router it leaves running would hold a pipe open.
             try:
-                done = subprocess.run(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=said,
-                                      stderr=subprocess.STDOUT, timeout=limit)  # fmt: skip
+                done = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                      stdout=words, stderr=subprocess.STDOUT,
+                                      timeout=limit)  # fmt: skip
                 if done.returncode:
                     last = log.read_text(errors="replace").strip().splitlines()[-1:]
                     why = f"it ended with {done.returncode}: {''.join(last)}"
@@ -563,6 +640,26 @@ def reworded(task: str, change: Path, layout: Path, limit: float = 3600) -> tupl
         return parse(new.read_text()), ""
 
 
+def recompiled(task: str, file: Path) -> tuple[Node | None, str]:
+    """The board that the compiler makes again of the source *file*, with the inputs of *task* as
+    they were given: that, or why there is none. Which of its boards was handed in is in the file
+    that the compiler wrote beside it."""
+    if not file.is_file():
+        return None, f"there is no {file.name}"
+    try:
+        kept = json.loads(file.with_name("finished.compiled.json").read_text())
+        again = max(int(kept["best"]), 1)
+    except (OSError, ValueError, KeyError, TypeError):
+        again = None  # the best it comes to in its own time
+    limit = 4 * compiler.LIMIT if again else compiler.LIMIT
+    with tempfile.TemporaryDirectory() as tmp:
+        said = compiler.run(file, source(task), Path(tmp), again=again, limit=limit)
+        made = Path(tmp) / "built.kicad_pcb"
+        if not made.is_file():
+            return None, " ".join(line.strip() for line in compiler.told(said, limit))[:2000]
+        return parse(made.read_text()), ""
+
+
 def not_language(counts: dict) -> list[str]:
     """Why a board file, by its *counts*, is no start for a revision: both arms would make
     the same change by hand."""
@@ -601,14 +698,15 @@ def drc(board: Path, *, refill: bool = True) -> dict:
 
 def check(task: str, board: Path, out: Path, *, refill: bool = True,
           layout: Path | None = None, file: Path | None = None,
-          run: Path | None = None, words: Path | None = None,
+          run: Path | None = None, words: Path | None = None, by: Path | None = None,
           scorer: str = "") -> dict:  # fmt: skip
     """Score the finished *board* into *out*, as ``score.json``: a copy of it, under the
     task's rules and no others. A revision is compared with the *layout* it started from,
     and *file*, its board file, is run again, in *run*: how it says the board is counted,
     and what it builds is compared with the board. So is what the tool makes again of the
-    change file *words* and the board in *layout*. *scorer* is kept with the score: the
-    fingerprint of what scored it."""
+    change file *words* and the board in *layout*, and what the compiler makes again of the source
+    *by*. A board for another target has the points of its list looked at, whether it passes or
+    not. *scorer* is kept with the score: the fingerprint of what scored it."""
     out.mkdir(parents=True, exist_ok=True)
     start(task).write(out / "start.kicad_pcb")
     project(task, out / "start.kicad_pro")
@@ -628,6 +726,12 @@ def check(task: str, board: Path, out: Path, *, refill: bool = True,
             if layout is not None:
                 was = parse((layout / "before.kicad_pcb").read_text())
                 found["disturbed"] = disturbed(task, was, done)
+            if task in RETARGETS:
+                t = TASKS[task]
+                given, parts = (json.loads((source(task) / f).read_text())
+                                   for f in ("mechanical.json", "circuit.json"))  # fmt: skip
+                refs = {p["ref"] for p in parts["parts"]}
+                found["list"] = wanted.checked(t["source"], t["points"], done, given, refs)
     else:
         found = {"task": task, "passes": False, "fails": ["no board was written"]}
     if file is not None:
@@ -636,7 +740,10 @@ def check(task: str, board: Path, out: Path, *, refill: bool = True,
     elif words is not None:
         assert layout is not None
         again, why = reworded(task, words, layout)
-    if file is not None or words is not None:
+    elif by is not None:
+        found["language"], _ = language(by, said=True)
+        again, why = recompiled(task, by)
+    if file is not None or words is not None or by is not None:
         if again is None:
             found["rebuilt"] = {"same": False, "why": why}
         elif "power" in found:  # a board was handed in that KiCad could read
@@ -655,12 +762,23 @@ VIEWS = {
     "back-copper.svg": ["export", "svg", "--mode-single", "--page-size-mode", "2",
                         "--exclude-drawing-sheet", "--layers", "B.Cu,B.Mask,Edge.Cuts"],
 }  # fmt: skip
+# With another target there is a list, some of which is for an eye: what is printed, and the parts.
+PRINTED = {
+    f"{side}-parts.svg": ["export", "svg", "--mode-single", "--page-size-mode", "2",
+                          "--exclude-drawing-sheet", "--layers",
+                          ",".join(f"{side[0].upper()}.{kind}" for kind in
+                                   ("SilkS", "Mask", "Fab", "CrtYd")) + ",Edge.Cuts"]
+    for side in ("front", "back")
+}  # fmt: skip
 
 
 def views(task: str, boards: list[Path], out: Path, layout: Path | None = None) -> None:
     """Render finished boards of *task* as A, B and on, whose order nobody is told: it is in
     ``<out>.key.json``, to be opened once a choice is written down. With them is what the
-    board is for, and for a revision its changes and, as ``before``, the board it was."""
+    board is for, and for a revision its changes and, as ``before``, the board it was. For
+    another target it is what is wanted, and in ``look.md`` each point that is for an eye, to be
+    answered board by board. The board it was is not shown there: only one arm had it, and a board
+    that is like it would say whose it is."""
     cmd = kicad_command()
     if cmd is None:
         raise SystemExit("KiCad's command line is not found; set $KICAD_CLI")
@@ -668,12 +786,20 @@ def views(task: str, boards: list[Path], out: Path, layout: Path | None = None) 
     before = {} if layout is None else {"before": layout / "before.kicad_pcb"}
     for name, board in {**key, **before}.items():
         (out / name).mkdir(parents=True, exist_ok=True)
-        for view, how in VIEWS.items():
+        for view, how in {**VIEWS, **(PRINTED if task in RETARGETS else {})}.items():
             subprocess.run([*cmd, "pcb", *how, "-o", str(out / name / view), str(board)],
                            check=True, capture_output=True)  # fmt: skip
-    changes = TASKS[task].get("changes")
-    (out / "brief.md").write_text(TASKS[task]["brief"].strip() + "\n" + (
-        f"\n## The changes\n\n{changes.strip()}\n" if changes else ""))  # fmt: skip
+    said = TASKS[task]["brief"].strip() + "\n"
+    for what, head in (("changes", "The changes"), ("wanted", "What is wanted now")):
+        if text := TASKS[task].get(what):
+            said += f"\n## {head}\n\n{text.strip()}\n"
+    (out / "brief.md").write_text(said)
+    if task in RETARGETS:
+        rows = [f"| {p['say']} |{' |' * len(key)}" for p in TASKS[task]["points"]
+                if p["by"] == "eye"]  # fmt: skip
+        (out / "look.md").write_text("\n".join([
+            "Yes or no, for each board by itself, before the key or the results are opened.", "",
+            f"| | {' | '.join(key)} |", f"|---|{'---|' * len(key)}", *rows]) + "\n")  # fmt: skip
     kept = {name: str(board) for name, board in key.items()}
     out.with_name(out.name + ".key.json").write_text(json.dumps(kept, indent=2) + "\n")
 
@@ -681,8 +807,9 @@ def views(task: str, boards: list[Path], out: Path, layout: Path | None = None) 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     sub = parser.add_subparsers(dest="do", required=True)
-    old = sorted(TASKS.keys() - set(REVISIONS))
-    for do, tasks in (("check", TASKS), ("build", REVISIONS), ("reference", old), ("views", TASKS)):
+    asked = [name for name in TASKS if name not in BEFORE]
+    for do, tasks in (("check", asked), ("build", sorted(BUILT)), ("reference", BOARDS),
+                      ("views", asked)):  # fmt: skip
         p = sub.add_parser(do)
         p.add_argument("task", choices=tasks)
         if do == "check":
@@ -690,6 +817,7 @@ def main(argv: list[str]) -> int:
             p.add_argument("--file", type=Path, help="the board file, to run again")
             p.add_argument("--run", type=Path, help="where to run it: a copy goes there")
             p.add_argument("--words", type=Path, help="the change file, to make the board again")
+            p.add_argument("--by", type=Path, help="the source, to compile again")
             p.add_argument("--scorer", default="", help="what scores, to keep with the score")
         p.add_argument("out", type=Path)
         if do == "views":
@@ -705,7 +833,7 @@ def main(argv: list[str]) -> int:
         if a.words and not a.start:
             parser.error("--words is a change to the board of --start")
         check(a.task, a.board, a.out, layout=a.start, file=a.file, run=a.run, words=a.words,
-              scorer=a.scorer)  # fmt: skip
+              by=a.by, scorer=a.scorer)  # fmt: skip
     else:
         # KiCad does not finish filling some references: they are read as saved.
         found = check(a.task, source(a.task) / "reference.kicad_pcb", a.out,

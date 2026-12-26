@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "bench"))
 bench, runner = importlib.import_module("bench"), importlib.import_module("run")
 
 each_task = pytest.mark.parametrize("task", sorted(bench.TASKS))
-each_board = pytest.mark.parametrize("task", sorted(bench.TASKS.keys() - set(bench.REVISIONS)))
+each_board = pytest.mark.parametrize("task", bench.BOARDS)
 each_revision = pytest.mark.parametrize("task", bench.REVISIONS)
 CLEAN = {"violations": [], "unconnected_items": []}
 
@@ -864,7 +864,7 @@ def test_all_of_it_is_run_once_and_the_free_arm_may_go_first(stub):
     assert sum(a.startswith("views") for a in asked) == 8
     rows = stub.rows()
     assert len(rows) == 24
-    for task in bench.TASKS:
+    for task in (*bench.BOARDS, *bench.REVISIONS):
         orders = {r["arm"]: r["order"] for r in rows if r["task"] == task}
         assert sorted(orders.values()) == [1, 2, 3]
         assert task not in bench.REVISIONS or orders["free"] == 1
@@ -1087,7 +1087,7 @@ SMALL = ROOT / "bench" / "small"  # the board that its container is tried on
 def words_image(to: Path) -> Path:
     """The folder that the container's tool is in, by the lines that copy it there."""
     text = (ROOT / "bench" / "Containerfile").read_text().replace("\\\n", " ")
-    stage = text.partition("FROM free AS words\n")[2]
+    stage = text.partition("FROM free AS words\n")[2].partition("\nFROM ")[0]
     for line in re.findall(r"^COPY (.+)$", stage, re.M):
         *froms, there = line.split()
         out = to / Path(there).relative_to("/opt/words")

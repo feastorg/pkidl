@@ -5,7 +5,8 @@ board is built or written, it writes how the file says it: each kind of statemen
 thing said in it, and what the file has placed and drawn by coordinates. The last board's is
 what is left, and where it was written. It reads the board and not the file's text. What the
 library draws for a statement, a pour's zone say, is not the file's. With ``--dry`` it stops
-at the first board, before it is built.
+at the first board, before it is built. With ``--said`` the file is a source that a compiler
+builds, and its ``board`` is counted as the file leaves it.
 """
 
 from __future__ import annotations
@@ -70,7 +71,7 @@ def _count(board: Board) -> dict:
             "says": dict(sorted(said_in_all.items()))}  # fmt: skip
 
 
-def main(file: Path, out: Path, dry: bool) -> None:
+def main(file: Path, out: Path, dry: bool, said: bool) -> None:
     def writing(write: Callable) -> Callable:
         def written(board: Board, *args, **kwargs):
             if _library():
@@ -92,8 +93,10 @@ def main(file: Path, out: Path, dry: bool) -> None:
         setattr(Board, name, writing(getattr(Board, name)))
     sys.argv = [str(file)]
     sys.path[0] = str(file.parent)
-    runpy.run_path(str(file), run_name="__main__")
+    names = runpy.run_path(str(file), run_name="source" if said else "__main__")
+    if said:
+        out.write_text(json.dumps({**_count(names["board"]), "wrote": None}))
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]), "--dry" in sys.argv)
+    main(Path(sys.argv[1]), Path(sys.argv[2]), "--dry" in sys.argv, "--said" in sys.argv)

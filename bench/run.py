@@ -9,6 +9,7 @@ it was when run again. ``bench/README.md`` says what it is for.
     just bench revisions --arms free      some of the tasks, some of the arms
     just bench --runs 3                   three attempts at each
     just bench revisions --arms words     an arm that runs only where it is named
+    just bench retarget --arms source,free --batch retarget     boards for other targets
 
 What is on disk says what is done. An attempt that came to an end has ``attempt.json``, and
 one that was scored ``check/score.json``: one that ended is never run again, whatever became
@@ -38,13 +39,18 @@ from pathlib import Path
 
 from bench import (
     ARMS,
+    BEFORE,
     BENCH,
+    BOARDS,
+    BUILT,
     CHANGES,
     INPUTS,
     LAYOUTS,
     NAMED,
+    RETARGETS,
     REVISIONS,
     ROOT,
+    SOURCE,
     TASKS,
     WORDS,
     prepare,
@@ -57,7 +63,12 @@ RESULTS = ROOT / "bench" / "results.jsonl"
 MODEL, EFFORT, LIMIT = "claude-opus-5-6", "high", "3h"
 FULL = 0.98  # the share of a window of the plan's usage at which no attempt is started
 BILLED = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
-GROUPS = {"boards": [t for t in TASKS if t not in REVISIONS], "revisions": REVISIONS}
+# The first two are all there is where nothing is named. A pilot is run by its own name.
+GROUPS = {"boards": BOARDS, "revisions": REVISIONS,
+          "retarget": [t for t in RETARGETS if not TASKS[t].get("pilot")]}  # fmt: skip
+OWN = ("pkidl", WORDS, SOURCE)  # the arms with a container of their own; the rest have free's
+SOLVER = [ROOT / "experiments" / "floorplan" / f"{name}.py"
+          for name in ("clash", "floor", "floorplan", "search", "strength", "wishes")]  # fmt: skip
 ME = ["--userns", "keep-id:uid=1000,gid=1000"]
 KINDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
          "output_tokens")  # fmt: skip
@@ -102,7 +113,7 @@ def agent(arm: str, *options: str) -> list[str]:
             "-e", "CLAUDE_CONFIG_DIR=/home/agent/.claude",
             "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
             "-e", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
-            *options, f"board-bench-{arm if arm in ('pkidl', WORDS) else 'free'}"]  # fmt: skip
+            *options, f"board-bench-{arm if arm in OWN else 'free'}"]  # fmt: skip
 
 
 def login() -> None:
@@ -125,7 +136,9 @@ def login() -> None:
 def try_out(arm: str) -> None:
     """Try each thing an attempt needs, before one is spent on finding it missing. A command that
     has to fail is followed by ``|| exit 1``: ``bash -e`` does not stop at one under ``!``."""
-    has = 'python -c "import pkidl"' if arm == "pkidl" else '! python -c "import pkidl" || exit 1'
+    has = 'python -c "import pkidl"'
+    if arm not in ("pkidl", SOURCE):
+        has = f"! {has} || exit 1"
     options = []
     if arm == WORDS:  # with a small board of its own, which is in no image
         options = ["-v", f"{BENCH / 'small'}:/small:ro"]
@@ -136,6 +149,14 @@ def try_out(arm: str) -> None:
         kicad-cli pcb drc --refill-zones --save-board --exit-code-violations --severity-error \\
             --format json -o new-drc.json new.kicad_pcb
         kicad-cli pcb render --side top -o top.png new.kicad_pcb"""
+    if arm == SOURCE:  # with another, which is the one in the arm's guide
+        options = ["-v", f"{BENCH / 'small-source'}:/small:ro"]
+        has += """
+        mkdir /tmp/small && cd /tmp/small && cp -r /small/. .
+        compile board.py --places
+        compile board.py -o finished.kicad_pcb
+        compile board.py -o again.kicad_pcb --again finished.compiled.json
+        kicad-cli pcb render --side top -o top.png finished.kicad_pcb"""
     say(f"trying the {arm} container")
     podman(
         *agent(arm, *options),
@@ -303,13 +324,19 @@ def _image(name: str) -> tuple[str, bytes]:
 def handed(task: str, arm: str, out: Path) -> str:
     """Write what an attempt starts from into *out*, and give the fingerprint of that and of
     what it runs in and by."""
-    prepare(task, arm, out, RUNS / f"{task}-start" if task in REVISIONS else None)
+    prepare(task, arm, out, RUNS / f"{task}-start" if task in BUILT else None)
     by = f"{MODEL} {EFFORT} {LIMIT}".encode()
     return _sha(*_files(out), ("by", by), _image(agent(arm)[-1]))
 
 
 def laid_out(task: str) -> str:
-    """The fingerprint of what the board a revision starts from is built of and by."""
+    """The fingerprint of what the board a revision starts from is built of and by, and the
+    board of another target."""
+    if task in RETARGETS:
+        given = [f for name in INPUTS for f in _files(source(f"{task}-before") / name)]
+        by = [SOLVER[0].parent / "sources" / f"{TASKS[task]['source']}.py", *SOLVER,
+              BENCH / "compiler.py"]  # fmt: skip
+        return _sha(*given, *(f for one in by for f in _files(one)), _image("board-bench-pkidl"))
     was = source(TASKS[task]["revises"])
     given = [f for name in INPUTS for f in _files(was / name)]
     return _sha(*given, *_files(LAYOUTS / task), _image("board-bench-pkidl"))
@@ -318,7 +345,9 @@ def laid_out(task: str) -> str:
 def scorer(task: str) -> str:
     """The fingerprint of what scores *task*: the scripts, what is said of the task, and the
     container they run in."""
-    scripts = [(name, (ROOT / "bench" / name).read_bytes()) for name in ("bench.py", "points.py")]
+    names = ["bench.py", "points.py"]
+    names += ["wanted.py", "targets.py", "compiler.py"] if task in RETARGETS else []
+    scripts = [(name, (ROOT / "bench" / name).read_bytes()) for name in names]
     said = json.dumps(TASKS[task], sort_keys=True).encode()
     return _sha(*scripts, ("task", said), _image("board-bench-pkidl"))
 
@@ -334,7 +363,7 @@ def one_batch(tasks: list[str]) -> None:
 
     unfit = []
     for task in tasks:
-        if task not in REVISIONS:
+        if task not in BUILT:
             continue
         mark = RUNS / f"{task}-start" / "made_from"
         if not mark.exists():
@@ -427,6 +456,8 @@ def score(task: str, arm: str, trial: int) -> bool:
             more += ["--file", f"/runs/{name}/work/board.py", "--run", "/work"]
         if arm == WORDS:
             more += ["--words", f"/runs/{name}/work/{CHANGES}"]
+        if arm == SOURCE:
+            more += ["--by", f"/runs/{name}/work/board.py"]
         if not checker("check", task, f"/runs/{name}/work/finished.kicad_pcb",
                        f"/runs/{name}/check", "--scorer", by, *more, check=False):  # fmt: skip
             say(f"{name} ended and could not be scored. It is kept: run this again to score it.")
@@ -448,6 +479,9 @@ def row(ran: dict, found: dict) -> dict:
         found["power"] = {r["stretch"]: [r["neck_mm"], r["needs_mm"]] for r in found["power"]}
     if "disturbed" in found:
         found["disturbed"] = {k: v for k, v in found["disturbed"].items() if k != "nets"}
+    if "list" in found:  # each point: whether it holds, or null for one that is for an eye
+        found["list"] = {point: said["so"] for point, said in found["list"].items()}
+        found["missed"] = [point for point, so in found["list"].items() if so is False]
     if ran["ending"] == "error":  # whatever board it left
         found.update(passes=False, fails=["its agent ended in an error", *found["fails"]])
     return {**ran, **found}
@@ -520,10 +554,16 @@ def voids() -> None:
 def main(argv: list[str]) -> int:
     global RUNS
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    names = ", ".join([*GROUPS, *TASKS])
-    parser.add_argument("tasks", nargs="*", metavar="task", help=f"{names}: all, if none")
+    known = [t for t in TASKS if t not in BEFORE]
+    parser.add_argument(
+        "tasks",
+        nargs="*",
+        metavar="task",
+        help=f"{', '.join([*GROUPS, *known])}: the first two, if none",
+    )
     parser.add_argument("--arms", default=",".join(ARMS),
-                        help=f"%(default)s, or some of them, or {WORDS}, on revisions")  # fmt: skip
+                        help=f"%(default)s, or some of them, or {WORDS}, on revisions; "
+                        f"{SOURCE} and free, on retarget")  # fmt: skip
     parser.add_argument("--runs", type=int, default=1, help="attempts at each")
     parser.add_argument("--extra-usage-understood", action="store_true",
                         help="run though the account may go on to billed usage")  # fmt: skip
@@ -532,13 +572,20 @@ def main(argv: list[str]) -> int:
     if billed := [name for name in BILLED if os.environ.get(name)]:
         parser.error(f"{' and '.join(billed)} is set, and is billed by use: the benchmark runs on "
                      "a Claude subscription alone. Unset it.")  # fmt: skip
-    asked = [t for name in a.tasks or GROUPS for t in GROUPS.get(name, [name])]
+    asked = [t for name in a.tasks or ("boards", "revisions") for t in GROUPS.get(name, [name])]
     arms = a.arms.split(",")
-    if wrong := sorted({*asked, *arms} - {*TASKS, *NAMED}):
+    if wrong := sorted({*asked, *arms} - {*known, *NAMED}):
         parser.error(f"not a task or an arm: {', '.join(wrong)}")
     tasks = [t for t in TASKS if t in asked]
     if WORDS in arms and (new := [t for t in tasks if t not in REVISIONS]):
         parser.error(f"{WORDS} changes a finished board, and these are none: {', '.join(new)}")
+    targeted = [t for t in tasks if t in RETARGETS]
+    if (SOURCE in arms and not targeted) or (
+            targeted and (targeted != tasks or {*arms} - {SOURCE, "free"})):  # fmt: skip
+        parser.error(
+            f"a board for another target is made by {SOURCE} and free alone, and {SOURCE} "
+            f"makes no other: name such boards by themselves, with --arms {SOURCE},free"
+        )
     if missing := [t for t in REVISIONS if not (LAYOUTS / t / "board.py").is_file()]:
         # All of them, whatever is asked for: none is written once an arm has been seen.
         parser.error("these have no board to start from, bench/revisions/<task>/board.py, and "
@@ -550,8 +597,9 @@ def main(argv: list[str]) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
         say("building the containers")
-        worded = WORDS in arms or any(RUNS.glob(f"*-{WORDS}-*/attempt.json"))
-        for target in ("proxy", "free", "pkidl", *[WORDS][:worded]):
+        named = [arm for arm in (WORDS, SOURCE)
+                 if arm in arms or any(RUNS.glob(f"*-{arm}-*/attempt.json"))]  # fmt: skip
+        for target in ("proxy", "free", "pkidl", *named):
             podman("build", "-q", "--target", target, "-t", f"board-bench-{target}",
                    "-f", ROOT / "bench" / "Containerfile", ROOT)  # fmt: skip
         login()
@@ -561,7 +609,7 @@ def main(argv: list[str]) -> int:
         podman("run", "-d", "--rm", "--replace", "--name", "board-bench-proxy",
                "--network", "board-bench-out,board-bench", "board-bench-proxy")  # fmt: skip
         time.sleep(2)
-        for container in ("free", *(arm for arm in ("pkidl", WORDS) if arm in arms)):
+        for container in ("free", *(arm for arm in OWN if arm in arms)):
             try_out(container)
         one_batch(tasks)
         try:

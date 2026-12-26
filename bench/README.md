@@ -100,6 +100,44 @@ The footprints that are new to a board are each from a corpus board under the MI
 | `SOT-23-6`, `Pin_Header_Straight_1x04` | `a123-battery-integration` |
 | `TerminalBlock_Pheonix_MPT-2.54mm_2pol`, `CP_Elec_6.3x7.7` | `OpenMPPT` |
 
+## Boards for another target
+
+The trial of `docs/design/is-it-possible.md`: a board is wanted in another shape, or by another maker,
+and one arm has its source and a compiler where the other has the finished board. What counts is
+written there. `retarget.toml` has the six tasks that were drawn, and a pilot.
+
+| | `free` | `source` |
+|---|---|---|
+| The page | what the board is for, what is wanted now, the list of what must be so, the rules, the currents | the same, word for word |
+| Inputs | the circuit, the new outline and holes, the footprints | the same |
+| The board | finished, as its source compiles to for the board it was, and that with the new outline drawn. For `qrp-swr-meter-R`, whose source does not compile, the parts with nothing placed | its source, `experiments/floorplan/sources/`, and no board |
+| Tools | as above | the same, and `compile` with its guide, `source-guide.md`, and `prompt-source.md` |
+
+- **The targets** are made by `held_back.py`'s own functions (`targets.py`). A coarser maker is in no
+  input but in the source, so there the two numbers of its `rules()` are the new ones.
+- **The pilot** is `fan-H2`, which none of the six is of. Of the 43 targets it is in the middle: its
+  84.6 s to compile are the median, and it passed every gate and was no board to use, with a part under
+  the head of a screw. It counts for nothing.
+- **`compile`** (`compiler.py`) is the floorplan solver, pkidl's build and the next floorplan where the
+  router cannot finish one, as `experiments/floorplan` runs them, for 15 minutes at the most. It fills and
+  checks the board by KiCad and says what was given up and what is wrong. KiCad is there while it
+  routes too, which it was not in the experiment.
+- **The same board again.** The search and the router repeat to the byte, and only the clock does not:
+  it decides how many floorplans are tried. `finished.compiled.json` has which of the best so far was
+  kept. The scorer compiles the source again up to that one, with the task's own inputs, and `rebuilt` says
+  whether it is the board that was handed in.
+- **The list** has 7 to 10 points a board. `wanted.py` checks those marked `by = "program"`, on every
+  board KiCad can read, and `score.json` has why each is missed. A row has `list`, with `null` for a point
+  that is for an eye, and `missed`.
+- **For an eye.** The pictures of a pair have `look.md`, with those points to be answered for A and for B
+  before the key or the results are opened, and drawings of the print with the parts. The board it was
+  is not among them: only one arm had it, and a board like it would say whose it is.
+
+```sh
+just bench fan-H2 --arms source,free --batch pilot             # the pilot
+just bench retarget --arms source,free --batch retarget        # the six, by both arms
+```
+
 ## The score
 
 **1. Gates.** A board that fails one scores nothing: the circuit, the outline, the holes

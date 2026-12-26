@@ -58,6 +58,12 @@ and decide nothing, but for this: an arm that is no better and takes more than t
 
 A pilot is run first on a target that is not among the six, to find faults of the test. It counts for nothing.
 
+**Settled on 2026-12-26, before any attempt.** The first draft of the lists had been tried on boards that the compiler had made, and some limits had been eased
+where those boards missed them. So all of them were set again from the boards' needs alone, by data sheets, screws and
+assembly, without sight of a board or a result (`bench/retarget.toml`). Lettering is two points a board at the most. `qrp-swr-meter`
+has a layout that the language is known not to be able to say: it counts, and the result is told without it as well. The
+pilot is `fan-H2`.
+
 ## When I would say no
 
 As in `one-source-many-boards.md`: when each claim in the table has been tried honestly, more than once and with its commonest fault mended in between, and none has held. Or sooner, if
