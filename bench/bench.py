@@ -501,7 +501,14 @@ def _pose(fp: Node) -> tuple[float, float, float, bool]:
 
 
 def _poses(board: Node) -> dict[str, tuple[float, float, float, bool]]:
-    return {_property(fp, "Reference"): _pose(fp) for fp in find_all(board, "footprint")}
+    """Where each part is, by its reference. Of those that share one, as mounting holes do that
+    are all ``REF**``, the later are numbered, by where they are and not by their order in the
+    file, which KiCad changes as it saves."""
+    named = defaultdict(list)
+    for fp in find_all(board, "footprint"):
+        named[_property(fp, "Reference")].append(_pose(fp))
+    return {f"{ref}~{i}" if i else ref: pose
+            for ref, poses in named.items() for i, pose in enumerate(sorted(poses))}  # fmt: skip
 
 
 def _copper(board: Node, dx: float, dy: float) -> tuple[dict, dict[str, Counter]]:

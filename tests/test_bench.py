@@ -1235,3 +1235,13 @@ def test_words_runs_where_it_is_named_and_is_scored_by_its_change_file(stub):
 def test_words_is_for_a_finished_board(stub, capsys):
     assert stub.run("motor-driver", "--arms", "words") == (2, [])
     assert "words changes a finished board" in capsys.readouterr().err
+
+
+def test_a_board_whose_holes_share_a_name_is_rebuilt_in_whatever_order_they_are_written():
+    text = "(kicad_pcb {})"
+    hole = '(footprint "Hole" (layer "F.Cu") (at {} {}) (property "Reference" "REF**"))'
+    ones = [hole.format(x, y) for x, y in ((1, 1), (9, 1), (1, 9))]
+    board = parse(text.format(" ".join(ones)))
+    assert bench.rebuilt(board, parse(text.format(" ".join(reversed(ones)))))["same"]
+    other = parse(text.format(" ".join([*ones[:2], hole.format(1, 8)])))
+    assert not bench.rebuilt(board, other)["same"]

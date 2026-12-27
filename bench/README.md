@@ -425,3 +425,19 @@ not the comparison of twelve pairs.
 
 So with topology between what is meant and the copper, a change disturbs far less than it did with pkidl
 before, and no less than with an agent that has the KiCad file alone, who is much quicker. One attempt, on one small board.
+
+## The pilot of the retarget trial, 2026-12-26
+
+`fan-H2`, by each of the three arms once. It counts for nothing: it was to find faults in the test.
+
+| | Gates | Points checked by program | Minutes | Tokens written |
+|---|---|---|---|---|
+| `free` | pass | 8 of 8 | 13 | 75,000 |
+| `source` | pass | 8 of 8 | 67 | 41,000 |
+| `needs` | pass | 8 of 8 | 86 | 31,000 |
+
+- **One fault, mended.** `rebuilt` said that both compiled boards were not the ones handed in. They were: their mounting holes all have the
+  name `REF**`, and KiCad had saved them in another order.
+- **The points told nobody apart.** Each arm wrote itself a check of them and saw to it that they hold. If the six go the same way, it comes down to
+  the blind look at the pictures, and to the time. The points stay as they are.
+
