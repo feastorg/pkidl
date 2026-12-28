@@ -412,9 +412,9 @@ def commit() -> str:
     return head.stdout.strip() + ("+" if clean.returncode else "")
 
 
-def attempt(task: str, arm: str, trial: int, order: int) -> None:
+def attempt(task: str, arm: str, trial: int, order: int, where: str) -> None:
     """Run an agent, and keep what it did. One that something else than its agent cut short
-    stops the benchmark: it is kept too, and does not count."""
+    stops the benchmark: it is kept too, and does not count. *where* is how far the batch is."""
     room()
     name = f"{task}-{arm}-{trial}"
     at = RUNS / name
@@ -429,7 +429,7 @@ def attempt(task: str, arm: str, trial: int, order: int) -> None:
            "model": MODEL, "effort": EFFORT, "task": task, "arm": arm, "trial": trial,
            "order": order}  # fmt: skip
     (at / "began.json").write_text(json.dumps(ran, indent=2) + "\n")
-    say(f"{name}: started, for {LIMIT} at the most")
+    say(f"{where} {name}: started, for {LIMIT} at the most")
     before, clock = used(), time.monotonic()
     code, why = claude(arm, at / "events.jsonl",
                        ["-v", f"{at}/work:/work", "-v", f"{at}/claude:/home/agent/.claude"],
@@ -443,7 +443,7 @@ def attempt(task: str, arm: str, trial: int, order: int) -> None:
     ran |= {"seconds": round(time.monotonic() - clock), "ending": kind,
             "tokens": usage(at / "claude"), "plan": {"before": before, "after": None}}  # fmt: skip
     (at / "attempt.json").write_text(json.dumps(ran, indent=2) + "\n")
-    say(f"{name}: {kind}{said and ': ' + said[:500]}")
+    say(f"{where} {name}: {kind}{said and ': ' + said[:500]}")
     probe()
     ran["plan"]["after"] = used()
     (at / "attempt.json").write_text(json.dumps(ran, indent=2) + "\n")
@@ -515,6 +515,8 @@ def trials(tasks: list[str], arms: list[str], runs: int, understood: bool) -> bo
     for path in sorted(RUNS.glob("*/attempt.json")):
         ended = json.loads(path.read_text())
         well &= score(ended["task"], ended["arm"], ended["trial"])
+    every = [f"{t}-{a}-{n}" for n in range(1, runs + 1) for t in tasks for a in arms]
+    done = sum((RUNS / name / "attempt.json").exists() for name in every)
     for trial in range(1, runs + 1):
         for task in tasks:
             ran = {a for a in NAMED if (RUNS / f"{task}-{a}-{trial}" / "attempt.json").exists()}
@@ -530,7 +532,8 @@ def trials(tasks: list[str], arms: list[str], runs: int, understood: bool) -> bo
                             "Switch it off with /usage-credits in Claude Code, or run this with "
                             "--extra-usage-understood"
                         )
-                attempt(task, arm, trial, i)
+                done += 1
+                attempt(task, arm, trial, i, f"[{done}/{len(every)}]")
                 well &= score(task, arm, trial)
             boards = [f"{task}-{arm}-{trial}/check/finished.kicad_pcb" for arm in arms]
             before = ["--start", f"/runs/{task}-start"] if task in REVISIONS else []

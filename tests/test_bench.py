@@ -1245,3 +1245,10 @@ def test_a_board_whose_holes_share_a_name_is_rebuilt_in_whatever_order_they_are_
     assert bench.rebuilt(board, parse(text.format(" ".join(reversed(ones)))))["same"]
     other = parse(text.format(" ".join([*ones[:2], hole.format(1, 8)])))
     assert not bench.rebuilt(board, other)["same"]
+
+
+def test_the_log_says_how_far_a_batch_is_and_counts_what_ran_before(stub):
+    assert stub.run("usb-parallel", "--arms", "free")[0] == 0
+    assert "[1/1] usb-parallel-free-1: started" in stub.log()
+    assert stub.run("usb-parallel", "motor-driver", "--arms", "free")[0] == 0
+    assert "[2/2] motor-driver-free-1: started" in stub.log()
