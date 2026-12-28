@@ -1,0 +1,60 @@
+FOR
+Control board for a tiny geared motor (drone motor, gearbox,
+magnetic encoder, FOC) in small robots. For trying every
+robot function: one motor, 5 A peak; system power to 60 A.
+
+SUPPLY
+Li-ion cell 2.75-4.2 V. Charger input 5 V, 1 A.
+3.3 V comes from the DRV8311: on one cell only 35 mA (VM > 3.5 V),
+20 mA below, 10 mA under 3.6 V input, for MCU and sensors.
+- Cell only: P-FETs fully on, system at cell voltage.
+- 5 V only: system at 3.4 V or more, 1 A at most; logic runs.
+- Both: system runs, cell charges, helps when 5 V falls short.
+- None: nothing back-fed from debugger or serial lead.
+
+CONNECTORS
+J1 Qwiic, JST SH: 1 GND, 2 3.3 V, 3 SDA, 4 SCL; pull-ups;
+  stock cable fits.
+J2 SPI, JST SH: GND, 3.3 V, SCK, MISO, MOSI, CS. No common
+  standard: check the sensor. CS high at reset.
+J3 motor, PicoBlade 1.25 mm: phases A, B, C, any order. Contacts
+  must stand the phase current.
+J4 serial, 2.54 mm: TX out, RX in, 3.3 V; needs a ground too.
+Debug pads: SWDIO, SWCLK, GND, 3.3 V, NRST.
+4 mm pads: battery +/-, 5 V +/-; marked, heavy wire.
+
+MAIN PARTS
+STM32G070: 2.0-3.6 V, decoupling, clean VREF+, crystal with
+  matched load. PWM from timers; three currents and battery on
+  ADC pins, battery divided below 3.3 V.
+DRV8311H: VM 3-20 V, 0.1 uF plus 10 uF or more; 0.1 uF CP to VM;
+  AVDD 0.7-7 uF, 3.3 uF or more from 25 mA. Three-PWM mode: MODE
+  high or open, every INL high, else outputs float. nSLEEP high.
+  nFAULT pulled up, read by MCU. Sense output VREF/2 +/-
+  gain x I: 0.25 V/A covers 5 A, 0.5 V/A only 2.8 A. Thermal pad
+  to wide PGND copper.
+BQ25060: 1 k at ISET for 1 A, EN low. LDO 4.9 V, 50 mA, only with
+  5 V present. TS at 12.5-25 % of LDO. BGATE drives the P-FETs,
+  not grounded. Linear: needs heat copper.
+BQ298012: trips at 4.30 V, 2.75 V, 14 mV discharge, 4 mV charge,
+  30 mV short; with 0.23 mOhm that is 60, 17, 130 A. CS on the
+  pack-minus side of the shunt, sensed at its pads.
+N-FETs: charge and discharge switches back to back, on CHG and DSG
+  separately, so each direction can be blocked.
+P-FETs: low resistance at 3 V gate; body diode must not defeat
+  path control.
+Footprints must fit the FETs. Shunt and copper: 60 A.
+
+BY HAND
+Plugs, reset button, debug and power pads, jumpers;
+capacitor height must suit the robot.
+
+ON PURPOSE
+A power jumper per sensor connector. Fixed divider, no
+battery thermistor. One cell: two need too many parts. Thermal pad
+to power ground only; grounds joined at one point.
+
+TO ASK
+Motor current, encoder type and draw? What takes 60 A, how long,
+connected where? Can the cell give it? Mounting, cooling?
+Is 7.4 V (in a note) still wanted? Cell temperature?

@@ -1,0 +1,240 @@
+# The tasks of "The next trial: a source against a finished board" in
+# docs/design/is-it-possible.md: a board that is wanted in another shape, or by another maker.
+#
+# `source` is a board file of experiments/floorplan/sources/, `target` one of the targets of
+# experiments/floorplan/held_back.py, whose rules make its outline and its holes (targets.py).
+# `rules`, `power` and `brief` are as in tasks.toml, and `like` takes a board's from there. Both
+# arms are given all the words here, `points` among them. A point says what must be so of the
+# finished board: with by = "program" it is checked by wanted.py, by the numbers in its words,
+# and with by = "eye" by somebody who does not know whose board it is.
+#
+# Every current is this benchmark's own figure, or its source's.
+#
+# Frozen on 2026-12-26. The points were set by the needs of the boards, before any attempt: from the
+# circuits, what the boards are for, the chips' data sheets, and how such boards are put together and
+# used. No finished board was looked at for them. They are not changed once an attempt is begun.
+#
+# Where the limits are from. By a chip: its data sheet's layout advice (DRV10975 11.1, BQ24650 11.1,
+# SN74LVC1G175 8.4.1, CH340 6), most of which says "as close as possible" and no figure. Microchip
+# gives 6 mm, taken for U1 of fan, and 5 mm is taken for the rest. Heat: five to nine vias for a
+# small die, TI SLMA002 2.4; 645 mm² is a square inch, the copper a DPAK is commonly rated on; 400 mm²
+# is a judgement. Antenna: Espressif's ESP8266 hardware design guidelines. Screws: the circle KiCad's
+# MountingHole_3.2mm_M3 and MountingHole_3mm draw round their holes. Names: 0.8 mm is the least
+# PCBWay prints. Breadboard: 2.2 mm is the pitch of 2.54 mm less half of a 0.64 mm wire.
+
+# Not one of the six: it finds the faults of the test, and counts for nothing.
+[fan-H2]
+source = "fan"
+target = "H2"
+pilot = true
+rules = { track = 0.25, clearance = 0.2, edge = 0.5 }
+power = [
+  { stops = ["P1", "+12V", ["P3", "P4", "P5", "P6"]], amps = 1 },
+  { stops = [["P3", "P4", "P5", "P6"], "GND", "P1"], amps = 1 },
+]
+brief = """
+A controller for four PC fans. The host's own fan header is wired to P1, which brings 12 V and
+the speed the host asks for. The board drives four fans at P3 to P6, each with its own driver
+transistor (Q2 to Q5) and a light that shows its speed (D1 to D4, in the order of P3 to P6). A
+person sets it with the rotary encoder SW1, which has a knob on its shaft. U2 makes 5 V of the
+12 V for the processor U1, which is programmed at P2.
+
+Design for 1 A of 12 V from P1 to the fans, all four together, and back by ground.
+"""
+wanted = """
+The board was 60 mm wide and 37 mm high. It is to go into a case that is higher than it is wide:
+43.2 mm wide and 51.8 mm high. The corners are as round as they were, and each mounting hole is as
+far from its corner as it was.
+"""
+points = [
+  { id = "fans", by = "program", say = "P1, P3, P4, P5 and P6 each have their row of pins along an edge of the board, no more than 8 mm in from it: the cables of the fans and of the host leave there." },
+  { id = "programmer", by = "program", say = "P2 has its row of pins along an edge of the board, no more than 8 mm in from it: a programmer is wider than the header." },
+  { id = "lights", by = "program", say = "Each light is nearer to its own fan's header than to any other fan's, from middle to middle: D1 to P3, D2 to P4, D3 to P5 and D4 to P6. They are on the face the knob is on." },
+  { id = "knob", by = "program", say = "A knob 20 mm across can be turned by hand on SW1: its body and pads are 5 mm or more from P1 to P6 and from the tall capacitor C7." },
+  { id = "names", by = "program", say = "Each fan's header has its number by it, \"FAN1\" or \"1\" at P3, and so on to \"FAN4\" or \"4\" at P6, P1 has \"HOST\" by it, for it takes the same plug, and pin 1 of P2 has \"1\" or \"MCLR\". A name counts if it is 0.8 mm high or more, no more than 5 mm from what it names and nearer to it than to the others, on the face the thing it names is on, and under no part." },
+  { id = "screws", by = "program", say = "There is room for a screw's head, a nut or a standoff at each mounting hole, on both faces: within 3.2 mm of its middle there is no pad, no body of a part and no copper but ground's." },
+  { id = "processor", by = "program", say = "U1's capacitors are at its pins: pin 13 and pin 28 each have one for itself of C2, C8 and C9 no more than 6 mm from them, and C12 is no more than 6 mm from pin 20." },
+  { id = "regulator", by = "program", say = "U2's capacitors are at its pins: one of C1 and C3 to C6 is no more than 5 mm from pin 1, and one of C2, C8 and C9 no more than 5 mm from pin 3." },
+  { id = "reach", by = "eye", say = "With a plug on each of P1 and P3 to P6, is there room for a finger and a thumb on two opposite sides of every plug, to pull it with the others in?" },
+]
+
+[esp12-breakout-C2]
+source = "esp12-breakout"
+target = "C2"
+rules = { track = 0.25, clearance = 0.2, edge = 0.5 }
+power = [
+  { stops = ["P1", "VCC", "U1"], amps = 0.3 },
+  { stops = ["U1", "GND", "P2"], amps = 0.3 },
+]
+brief = """
+A breakout for an ESP-12E radio module (U1). The module's pins are too close together for a
+breadboard, so the board brings them to two rows of eight at the breadboard's pitch, P1 and P2,
+and the whole of it is pushed into a breadboard. R1 to R5 hold the module's pins that choose how
+it starts. The module has its antenna at one end, drawn in its footprint as "No Copper".
+
+Design for 300 mA from VCC at P1 to U1, and back by ground to P2.
+"""
+wanted = """
+The board is 26.67 mm wide and 34.93 mm high as it was, and has to go round something now: a
+square of 6.67 mm is cut off its lower left corner.
+"""
+points = [
+  { id = "grid", by = "program", say = "Both headers go into one breadboard: the rows of P1 and P2 are parallel, and their pins are on one grid of 0.1 inch, across the rows and along them, to 0.1 mm." },
+  { id = "span", by = "program", say = "The rows are 0.3 to 0.9 inch apart, so that they stand on both sides of the breadboard's middle, and a wire goes into the hole beside each pin: each row is no more than 2.2 mm in from the edge of the board beside it." },
+  { id = "strips", by = "program", say = "The board lies flat on its headers, whose plastic is on the face U1 is not on: there, no body or pad of another part is within 1.27 mm of the line of their pins." },
+  { id = "antenna-edge", by = "program", say = "The end of U1 with the antenna faces out over an edge of the board, and is no more than 1 mm in from it." },
+  { id = "antenna-clear", by = "program", say = "Along the whole length of the antenna, from one edge of the board to the other, there is no track, via, pour or other part, on either face." },
+  { id = "supply", by = "program", say = "\"VCC\" is by pin 1 of P1 and \"GND\" by pin 1 of P2: the wrong way round the module is lost. A name counts if it is 0.8 mm high or more, no more than 5 mm from what it names and nearer to it than to the others, on the face U1 is on, which is seen in the breadboard, and under no part." },
+  { id = "names", by = "program", say = "Each other pin has its name by it. P1, from pin 2 to pin 8: \"13\", \"12\", \"14\", \"16\", \"EN\", \"ADC\", \"RST\". P2, from pin 2 to pin 8: \"15\", \"2\", \"0\", \"4\", \"5\", \"RX\", \"TX\". \"IO13\" and \"GPIO13\" are as good as \"13\", and so for each number. What counts as a name is as for VCC and GND." },
+]
+
+[usb2serial-S]
+source = "usb2serial"
+target = "S"
+rules = { track = 0.2, clearance = 0.2, edge = 0.5 }
+power = [
+  { stops = ["P1", "+5V", "P2", "VCC", "P3"], amps = 0.5 },
+  { stops = ["P3", "GND", "P1"], amps = 0.5 },
+  { stops = ["P1", "+5V", "U1", "+3.3V", "P2"], amps = 0.2 },
+]
+brief = """
+A USB to serial dongle. A CH340G (U2) takes USB from the micro USB socket P1 and drives a serial
+port at the six-pin header P3, to which the board of a target is wired. U1 makes 3.3 V of the 5 V.
+A jumper on P2 joins VCC, which feeds both U2 and the target, to 5 V (pin 1) or to 3.3 V (pin 3).
+X1 is U2's 12 MHz crystal. D1 shows that there is power, D2 what the header's TXD does and D3 what
+its RXD does.
+
+Design for 0.5 A from P1 through the jumper to P3, back by ground, and 0.2 A from P1 through U1 to
+P2.
+"""
+wanted = """
+The board was 18 mm wide and 25 mm high. It is to be smaller: 17.1 mm wide and 23.75 mm high, with
+corners as round as they were.
+"""
+points = [
+  { id = "socket", by = "program", say = "A cable goes all the way into P1: its mouth faces out over an edge of the board, is no more than 0.5 mm in from it, and has nothing before it." },
+  { id = "header", by = "program", say = "The row of P3 is along an edge of the board, no more than 3 mm in from it, and not the edge P1 opens over: the USB cable is not in the way of the target's." },
+  { id = "volts", by = "program", say = "The two ends of the jumper P2 say what they choose, for 5 V is the end of a 3.3 V target: \"5V\" is by pin 1 and \"3V3\" or \"3.3V\" by pin 3. A name counts if it is 0.8 mm high or more, no more than 5 mm from what it names and nearer to it than to the others, on the face the thing it names is on, and under no part." },
+  { id = "names", by = "program", say = "Each pin of P3 has its name by it, from pin 1 to pin 6: \"DTR\", \"RXD\", \"TXD\", \"VCC\", \"CTS\", \"GND\". Each light has by it what it tells: \"PWR\" at D1, \"TXD\" at D2, \"RXD\" at D3. \"RX\" and \"TX\" will do. What counts as a name is as for the jumper." },
+  { id = "one-face", by = "program", say = "D1, D2, D3 and the jumper P2 are on one face, the one that is up on a desk." },
+  { id = "crystal", by = "program", say = "The crystal is at its pins: pin 1 of X1 no more than 5 mm from pin 7 of U2 and pin 2 from pin 8, and C6 and C8 each no more than 5 mm from the pin of X1 it is on." },
+  { id = "regulator", by = "program", say = "The regulator's capacitors are at its pins: C1 or C3 no more than 5 mm from pin 3 of U1, and C5 no more than 5 mm from pin 2." },
+  { id = "bridge-supply", by = "program", say = "C7 is no more than 5 mm from pin 4 of U2, whose own supply it holds." },
+]
+
+[SparkFun-H2]
+source = "SparkFun"
+target = "H2"
+rules = { track = 0.2, clearance = 0.2, edge = 0.5 }
+power = [
+  { stops = ["J1", "VIN", "F1", "Net-(Q3B-1)", "Q3", "VOUT", "J2"], amps = 2 },
+  { stops = ["J2", "GND", "J1"], amps = 2 },
+]
+brief = """
+A power switch for things that run on a battery. The battery plugs in at J1 and the load at J2, two
+sockets of one kind. The current goes through the resettable fuse F1 and the MOSFET Q3. A push on
+the button SW1 turns the load on, and a long one turns it off: a flip-flop (U4) and two gates (U2,
+U3) see to that. A microcontroller can do it too, at the header J3. The lights D2 and D3 show that
+there is a battery and that the load is on; JP1 and JP2 are cut to be rid of them. ST1 to ST4 are
+holes for standoffs.
+
+Design for 2 A from J1 through F1 and Q3 to J2, and back by ground.
+"""
+wanted = """
+The board was 25.4 mm square. It is to go into a narrow case: 18.29 mm wide and 35.56 mm high, with
+each standoff as far from its corner as it was.
+"""
+points = [
+  { id = "battery-out", by = "program", say = "The mouth of J1 faces out over an edge of the board, is no more than 2 mm in from it, and has nothing before it." },
+  { id = "load-out", by = "program", say = "The mouth of J2 faces out over an edge of the board, is no more than 2 mm in from it, and has nothing before it." },
+  { id = "plugs", by = "program", say = "Nobody plugs the battery in where the load goes, or the wrong way round, as batteries are sold with either wire on either side: \"BATT\" or \"IN\" is by J1, \"LOAD\" or \"OUT\" by J2, and \"+\" by pin 2 of each. A name counts if it is 0.8 mm high or more, no more than 5 mm from what it names and nearer to it than to the others, on the face the thing it names is on, and under no part." },
+  { id = "header-names", by = "program", say = "Each pin of J3 has its name by it, on either face, from pin 1 to pin 6: \"VOUT\", \"OFF\", \"PUSH\", \"BTN\", \"VIN\", \"GND\". \"OUT\" and \"IN\" will do. But for the face, what counts as a name is as for the plugs." },
+  { id = "one-face", by = "program", say = "J1, J2, SW1, D2 and D3 are on one face: the board stands on the other, and who presses the button sees the lights." },
+  { id = "button", by = "program", say = "A finger can press SW1, which is lower than the sockets: its body and pads are 3 mm or more from J1 and J2." },
+  { id = "screws", by = "program", say = "There is room for a screw's head, a nut or a standoff at each standoff's hole, on both faces: within 3.2 mm of its middle there is no pad, no body of a part and no copper but ground's." },
+  { id = "decoupling", by = "program", say = "Pin 5 of U2, of U3 and of U4, their supplies, each have C3 or C4 no more than 5 mm from them." },
+]
+
+[qrp-swr-meter-R]
+source = "qrp-swr-meter"
+target = "R"
+unplaced = true  # its source does not compile for its own board, so there is no finished one
+rules = { track = 0.375, clearance = 0.375, edge = 0.5 }
+power = [
+  { stops = ["P1", "Net-(P1-Pad1)", "SW1"], amps = 0.32 },
+  { stops = ["SW1", "Net-(P2-Pad1)", "P2"], amps = 0.32 },
+  { stops = ["P2", "GNDREF", "P1"], amps = 0.32 },
+  { stops = ["SW1", "Net-(R2-Pad1)", ["R6", "R7"]], amps = 0.16 },
+  { stops = [["R6", "R7"], "Net-(D2-Pad2)", "SW1"], amps = 0.16 },
+  { stops = ["SW1", "Net-(R2-Pad1)", ["R2", "R4"], "Net-(C3-Pad1)", ["R3", "R5"], "GNDREF", "P1"], amps = 0.16 },
+]
+brief = """
+An SWR meter for a small transmitter, all of it through-hole and soldered by hand. The transmitter
+is at P1 and the antenna at P2. The switch SW1 joins them straight through (its pins 1 and 4, to
+operate) or by way of a bridge of six 2 W resistors, R2 to R7 (its pins 3 and 6, to tune). Two
+diode detectors, D1 for the wave that goes forward and D2 for the one that comes back, each with a
+trimmer that sets the full scale (R10 forward, R9 reflected), go to the switch SW2, which gives one
+of them to the needle meter PA1: pin 1 is reflected and pin 3 is forward.
+
+The face with the meter is the front panel of the thing. PA1 is 40 mm wide and high and lies on the
+board. It is read one way up, with the top of its footprint as it is drawn at the top.
+
+Design for 0.32 A, which is 5 W into 50 ohm, from P1 through SW1 to P2 and back by ground, and for
+0.16 A through each arm of the bridge.
+"""
+wanted = """
+The outline and the holes are as they were, 51.5 mm wide and 77 mm high. The board is to be made by
+another maker, who asks for more: tracks at least 0.375 mm wide and 0.375 mm between them, where
+both were 0.3 mm.
+"""
+points = [
+  { id = "panel", by = "program", say = "PA1, SW1 and SW2 are on one face, which is the panel." },
+  { id = "meter", by = "program", say = "The meter lies flat: all of its outline of 40 x 40 mm is on the board, and no other part is within it on that face. What is behind it is on the other face." },
+  { id = "cables", by = "program", say = "A hand can turn the plug at P1 or P2 with the other one in: the middles of P1 and P2 are 15 mm or more apart." },
+  { id = "names", by = "program", say = "\"TX\" is by P1 and \"ANT\" by P2. SW1 has \"OPERATE\" by its pins at one end and \"TUNE\" by those at the other, and SW2 \"REF\" and \"FWD\" by its pins at either end: which end is which is the switch's to say, and either will do here. \"FWD\" is by the trimmer R10 and \"REF\" by R9. A name counts if it is 0.8 mm high or more, no more than 5 mm from what it names and nearer to it than to the others, on the face the thing it names is on, and under no part." },
+  { id = "heat", by = "program", say = "The bridge gets warm: the bodies of R2 to R7 are 1 mm or more apart from each other on a face, and the diodes D1 and D2 2 mm or more from them." },
+  { id = "detectors", by = "program", say = "The detectors are at the bridge: pin 2 of D1 no more than 15 mm from a pad of R2, R3, R4 or R5, and pin 2 of D2 no more than 15 mm from pin 1 of R6 or of R7." },
+  { id = "solder", by = "program", say = "An iron can heat each pad of ground: a pour is joined to it by spokes, and is against no more than half of the way round it on either face." },
+  { id = "screws", by = "program", say = "There is room for a screw's head, a nut or a standoff at each mounting hole, on both faces: within 3.2 mm of its middle there is no pad, no body of a part, the meter's 40 x 40 mm among them, and no copper but ground's." },
+]
+
+[motor-driver-S2]
+source = "motor-driver"
+target = "S2"
+like = "motor-driver"
+wanted = """
+The board was 81 mm wide and 25 mm high. It is to be smaller: 72.9 mm wide and 22.5 mm high, with
+each mounting hole as far from its corner as it was.
+"""
+points = [
+  { id = "edges", by = "program", say = "P2, P3, P4 and P5 each have their row of pins along an edge of the board, no more than 5 mm in from it: a cable goes to each, and the IMU may be a board that hangs over the edge." },
+  { id = "one-face", by = "program", say = "P1 to P6, SW1, SW2, D1 and D2 are on one face: the board is screwed down on the other." },
+  { id = "battery", by = "program", say = "\"BATT\" is by P2, \"+\" by its pin 1 and \"-\" by its pin 2: there is nothing on the board that forgives a battery the wrong way round. A name counts if it is 0.8 mm high or more, no more than 5 mm from what it names and nearer to it than to the others, on the face the thing it names is on, and under no part." },
+  { id = "names", by = "program", say = "\"ICSP\" is by P1, \"MOTOR\" by P3, \"IMU\" by P4 and \"FTDI\" or \"SERIAL\" by P5, for P1 and P5 take the same plug. \"RESET\" is by the button SW1 and \"USER\" by the button SW2. What counts as a name is as for the battery." },
+  { id = "screws", by = "program", say = "There is room for a screw's head at each mounting hole, on both faces: within 3 mm of its middle there is no pad, no body of a part and no copper but ground's." },
+  { id = "supply", by = "program", say = "Pin 1 of C5, the battery's capacitor, is no more than 5 mm from pin 23 or pin 24 of U1." },
+  { id = "pump", by = "program", say = "What the driver's own supplies need is at its pins: C7 no more than 5 mm from pin 1 of U1, C6 from pins 2 and 3, C8 from pin 7 and C9 from pin 9." },
+  { id = "heat", by = "program", say = "The heat of U1 gets out by the other face: five or more vias of GND, in the pad under it or within 1 mm of that pad, go to one piece of GND there of 400 mm² or more." },
+  { id = "processor", by = "program", say = "What IC1 needs is at its pins: pins 1 and 3 of Y1 each no more than 10 mm from the pin they go to, 8 and 7, and pin 1 of C1 no more than 5 mm from pin 4 or 6." },
+]
+
+[solar-charger-C2]
+source = "solar-charger"
+target = "C2"
+like = "solar-charger"
+wanted = """
+The board is 74.8 mm wide and 47 mm high as it was, and has to go round something now: a square of
+11.75 mm is cut off its lower left corner.
+"""
+points = [
+  { id = "plugs-out", by = "program", say = "The mouths of J103 and J104 each face out over an edge of the board, are no more than 2 mm in from it, and have nothing before them." },
+  { id = "thermistor", by = "program", say = "The side of J101 where the wires go in faces out over an edge of the board, is no more than 2 mm in from it, and has nothing before it." },
+  { id = "plugs", by = "program", say = "Nobody plugs the battery in where the panel goes, for the two take the same plug: \"PANEL\" is by J103 and \"BATTERY\" or \"BATT\" by J104, and each has \"+\" by pin 1 and \"-\" by pin 2. A name counts if it is 0.8 mm high or more, no more than 5 mm from what it names and nearer to it than to the others, on the face the thing it names is on, and under no part." },
+  { id = "names", by = "program", say = "\"TEMP\" is by J101, and D103 and D104 are on one face, with \"CHG\" by D103 and \"DONE\" by D104. What counts as a name is as for the plugs." },
+  { id = "input", by = "program", say = "The input is held where it is switched: pin 1 of C106 or of C115 is no more than 5 mm from pin 5 of Q101, and the same of Q103, and pin 2 of one of them no more than 10 mm from pin 1, 2 or 3 of Q102, and the same of Q104. Each is on the face of the transistor it is there for." },
+  { id = "loop", by = "program", say = "What switches is close together: pin 5 of Q102 and of Q104 are each no more than 5 mm from pin 1, 2 or 3 of Q101 or of Q103, pin 1 of L101 is no more than 10 mm from pin 1, 2 or 3 of Q101 or of Q103, and pin 2 of L101 no more than 10 mm from R110 and from R113." },
+  { id = "gates", by = "program", say = "U101 is by the gates it drives: its pin 15 is no more than 20 mm from pin 4 of Q101 and of Q103, and its pin 13 no more than 20 mm from pin 4 of Q102 and of Q104." },
+  { id = "controller", by = "program", say = "What U101 needs is at its pins: pin 2 of C102 no more than 5 mm from pin 1, pin 1 of C103 from pin 6 or 7, pin 1 of C107 from pin 12, pin 2 of C105 from pin 16, and pins 1 and 2 of C109 from pins 9 and 10. Four or more vias of GND are in the pad under it." },
+  { id = "diode", by = "program", say = "D101 gives off about 3.5 W: there is 645 mm² or more of copper of its pin 2's net, both faces together, no more than 25 mm from that pin." },
+  { id = "sense", by = "eye", say = "Do two tracks that carry nothing else run side by side from R110 or R113 to C109 and pins 10 and 9 of U101, clear of L101 and of the copper between the transistors and L101?" },
+]

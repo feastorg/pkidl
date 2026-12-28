@@ -1,0 +1,66 @@
+MASTHEAD WIND SENSOR TO NMEA 2000
+(s) = not looked up.
+
+PURPOSE
+Reads an analogue masthead wind unit on a sailing boat and
+sends wind angle and speed to NMEA 2000. Set up
+over Bluetooth, trimmed once, then left alone.
+
+SUPPLY
+- Bus only (normal): 12 V nominal, 9-16 V (s).
+  3.3 V: 1 A switcher, 6-36 V in, for module and logic.
+  5 V: linear, for the CAN chip and, by choice, sensor.
+  8 V: linear, for the sensor; needs about 10-10.5 V in (s),
+  so cannot hold 8 V on a bus near 9 V.
+- USB only (bench): must not feed the bus.
+- Both: sources must not fight. Seeed asks for a diode
+  where outside 5 V enters the module's 5 V pin.
+- None: CAN lines left free. No battery.
+Currents: module some 30 mA on BLE, 75 mA on WiFi; CAN chip
+up to 70 mA when dominant (s); sensor unknown.
+Regulators must shed heat at 16 V in.
+12 V capacitor: 25 V or more.
+
+CONNECTORS
+Bus, 4-way JST EH, to a drop cable. Micro-C (M12) order:
+1 shield, 2 NET-S +12 V red, 3 NET-C 0 V black,
+4 NET-H white, 5 NET-L blue. Four ways carry no shield;
+pin order must be marked. 250 kbit/s (s).
+Masthead, five quick-fit tabs: GND, VCC, SPEED, COS, SIN,
+labelled. A common type (Raymarine ST60) has red 8 V,
+screen 0 V, blue and green 2-6 V for angle, yellow speed
+(0-5 or 0-8 V; sources differ).
+AUX, 4-way JST EH: GND, 3.3 V, two 3.3 V-only pins. Same
+plug as the bus, whose 12 V would destroy the module:
+tell them apart.
+
+MAIN PARTS
+- XIAO ESP32-C3: pins not 5 V tolerant (s). Analogue on
+  D0-D2 (ADC1), best below about 2.5 V (s). D0, D8, D9 are
+  strapping pins: D0 must be high at reset (s), wherever
+  the cups stop.
+- Trimmers: bring 6 V down to the ADC range; no setting may
+  exceed 3.3 V. Each filtered.
+- Schmitt inverter: on 3.3 V; cleans speed pulses, scaled
+  from 5 or 8 V and debounced. Sheet note: 6.2k at 6 V,
+  4.7k at 7 V, 3.9k at 8 V.
+- MCP2562: VDD 5 V, VIO 3.3 V to suit the module, STBY low
+  to transmit; both supplies decoupled.
+- NUP2105L: at the bus plug, short path to ground.
+- 120 ohm by jumper: only at a trunk end; normally off.
+
+BY HAND
+Reach USB, trimmer screws, jumpers, tabs, plugs. Jumpers
+marked; 8 V and 5 V never joined. SOT parts need generous
+pads. Room for regulators and the module's aerial.
+Damp, salt: enclosure or coating.
+
+LEFT OUT ON PURPOSE: nothing is stated.
+
+TO ASK
+- Which masthead unit; its current, levels, pulse type?
+- What voltage does the resistor note mean?
+- Lowest bus voltage; may 8 V sag?
+- Reverse polarity, surge protection?
+- Module fed from 3.3 or 5 V; USB while on bus?
+- Enclosure, mounting, use of AUX?

@@ -1,0 +1,85 @@
+{
+ "nets": [
+  "GATE",
+  "GND",
+  "LAMP",
+  "LIT",
+  "ON",
+  "VIN"
+ ],
+ "parts": [
+  {
+   "footprint": "Small:Two",
+   "pads": {
+    "1": "VIN",
+    "2": "GND"
+   },
+   "ref": "C1",
+   "value": "1uF"
+  },
+  {
+   "footprint": "Small:Two",
+   "pads": {
+    "1": "GND",
+    "2": "LIT"
+   },
+   "ref": "D1",
+   "value": "GREEN"
+  },
+  {
+   "footprint": "Small:Header",
+   "pads": {
+    "1": "VIN",
+    "2": "GND"
+   },
+   "ref": "J1",
+   "value": "SUPPLY"
+  },
+  {
+   "footprint": "Small:Header",
+   "pads": {
+    "1": "VIN",
+    "2": "LAMP"
+   },
+   "ref": "J2",
+   "value": "LAMP"
+  },
+  {
+   "footprint": "Small:Header",
+   "pads": {
+    "1": "ON",
+    "2": "GND"
+   },
+   "ref": "J3",
+   "value": "CONTROL"
+  },
+  {
+   "footprint": "Small:Three",
+   "pads": {
+    "1": "GATE",
+    "2": "GND",
+    "3": "LAMP"
+   },
+   "ref": "Q1",
+   "value": "NMOS"
+  },
+  {
+   "footprint": "Small:Two",
+   "pads": {
+    "1": "ON",
+    "2": "GATE"
+   },
+   "ref": "R1",
+   "value": "100"
+  },
+  {
+   "footprint": "Small:Two",
+   "pads": {
+    "1": "VIN",
+    "2": "LIT"
+   },
+   "ref": "R2",
+   "value": "1k"
+  }
+ ]
+}

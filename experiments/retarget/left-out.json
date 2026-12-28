@@ -1,0 +1,150 @@
+{
+ "left_out": [
+  {
+   "source": "nextbusclock",
+   "target": "P",
+   "why": [
+    "it has no resistor or capacitor in 0805 or 1206: it would be the board it is"
+   ]
+  },
+  {
+   "source": "BB-PWR-8009",
+   "target": "P",
+   "why": [
+    "it has no resistor or capacitor in 0805 or 1206: it would be the board it is"
+   ]
+  },
+  {
+   "source": "DualLM317BenchSupply",
+   "target": "P",
+   "why": [
+    "it has no resistor or capacitor in 0805 or 1206: it would be the board it is"
+   ]
+  },
+  {
+   "source": "SparkFun",
+   "target": "P",
+   "why": [
+    "it has no resistor or capacitor in 0805 or 1206: it would be the board it is"
+   ]
+  },
+  {
+   "source": "fan",
+   "target": "P",
+   "why": [
+    "it has no resistor or capacitor in 0805 or 1206: it would be the board it is"
+   ]
+  },
+  {
+   "source": "solar-charger",
+   "target": "R",
+   "why": [
+    "U101: no track 0.25 mm wide leaves pins 2, 3, 10, 11, 14, 15 with 0.25 mm to the pads beside them"
+   ]
+  },
+  {
+   "source": "usb-parallel",
+   "target": "W",
+   "why": [
+    "J1 hangs over an edge, its pads take 50.80 mm along it, and the longest straight edge of a board of 61.25 x 45.60 mm is 43.60 mm"
+   ]
+  },
+  {
+   "source": "usb-parallel",
+   "target": "C",
+   "why": [
+    "J1 hangs over an edge, its pads take 50.80 mm along it, and the longest straight edge of a board of 49.00 x 57.00 mm is 46.20 mm"
+   ]
+  },
+  {
+   "source": "usb-serial-card",
+   "target": "H",
+   "why": [
+    "P1: its pads take 2.03 x 100.79 mm, and no place on a board of 83.31 x 41.27 mm has that 0.5 mm from the edge",
+    "P1 hangs over an edge, its pads take 100.79 mm along it, and the longest straight edge of a board of 83.31 x 41.27 mm is 83.31 mm"
+   ]
+  },
+  {
+   "source": "usb-serial-card",
+   "target": "S",
+   "why": [
+    "P1: its pads take 2.03 x 100.79 mm, and no place on a board of 98.93 x 31.37 mm has that 0.5 mm from the edge",
+    "P1 hangs over an edge, its pads take 100.79 mm along it, and the longest straight edge of a board of 98.93 x 31.37 mm is 98.93 mm"
+   ]
+  },
+  {
+   "source": "usb-serial-card",
+   "target": "P",
+   "why": [
+    "it has no resistor or capacitor in 0805 or 1206: it would be the board it is"
+   ]
+  }
+ ],
+ "made": [
+  {
+   "source": "esp12-breakout",
+   "target": "C",
+   "what": "5.33 mm off the lower right corner, with 0 holes in it"
+  },
+  {
+   "source": "esp12-breakout",
+   "target": "P",
+   "what": "5 of Resistors_SMD:R_0805_HandSoldering is Resistors_SMD:R_0603_HandSoldering, from a123-battery-integration_BCM"
+  },
+  {
+   "source": "nextbusclock",
+   "target": "C",
+   "what": "13.72 mm off the lower right corner, with 0 holes in it"
+  },
+  {
+   "source": "BB-PWR-8009",
+   "target": "C",
+   "what": "2.29 mm off the lower right corner, with 0 holes in it"
+  },
+  {
+   "source": "DualLM317BenchSupply",
+   "target": "C",
+   "what": "19.81 mm off the lower right corner, with 1 holes in it"
+  },
+  {
+   "source": "SparkFun",
+   "target": "C",
+   "what": "5.08 mm off the lower right corner, with 1 holes in it"
+  },
+  {
+   "source": "fan",
+   "target": "C",
+   "what": "7.40 mm off the lower right corner, with 1 holes in it"
+  },
+  {
+   "source": "motor-driver",
+   "target": "C",
+   "what": "5.00 mm off the lower right corner, with 1 holes in it"
+  },
+  {
+   "source": "motor-driver",
+   "target": "P",
+   "what": "7 of Capacitors_SMD:C_0805_HandSoldering is Capacitors_SMD:C_0603_HandSoldering, from a123-battery-integration_BCM; 9 of Resistors_SMD:R_0805_HandSoldering is Resistors_SMD:R_0603_HandSoldering, from a123-battery-integration_BCM"
+  },
+  {
+   "source": "solar-charger",
+   "target": "C",
+   "what": "9.40 mm off the lower right corner, with 0 holes in it"
+  },
+  {
+   "source": "solar-charger",
+   "target": "P",
+   "what": "12 of Capacitors_SMD:C_0805 is Capacitors_SMD:C_0603, from usb2serial-CH340G_USB2TTL-CH340G"
+  },
+  {
+   "source": "usb-parallel",
+   "target": "P",
+   "what": "5 of Capacitors_SMD:C_0805_HandSoldering is Capacitors_SMD:C_0603_HandSoldering, from a123-battery-integration_BCM; 11 of Resistors_SMD:R_0805_HandSoldering is Resistors_SMD:R_0603_HandSoldering, from a123-battery-integration_BCM"
+  },
+  {
+   "source": "usb-serial-card",
+   "target": "C",
+   "what": "6.60 mm off the lower right corner, with 0 holes in it"
+  }
+ ]
+}

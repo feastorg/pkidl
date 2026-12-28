@@ -1,0 +1,56 @@
+# A USB to parallel adapter: a USB plug at one end, a DB25 socket at the other.
+
+[[edge]]
+parts = "P1"
+opens = "bottom"
+past = [8, 14]
+why = "it is a plug, and goes into the socket of a computer"
+
+[[edge]]
+parts = "J1"
+opens = "top"
+past = [5, 18]
+why = "the shell of the cable's plug comes over the board's edge"
+
+[[apart]]
+parts = "P1"
+from = "J1"
+by = 10
+why = "a cable's shell and a computer are not to meet"
+
+[[near]]
+pins = ["C2.1", "P1.1"]
+within = 10
+why = "USB's supply is filtered where it comes in"
+
+[screws]
+clear = 3.2
+why = "the head of an M3 screw, or a standoff"
+
+[[current]]
+way = ["P1", "FB1", "P2"]
+amps = 0.5
+
+[[current]]
+way = ["P2", "GND", "P1"]
+amps = 0.5
+
+[rules]
+track = 0.2
+clearance = 0.2
+rise = 20
+
+[names]
+P1 = "USB"
+J1 = "PARALLEL"
+D1 = "PWR"
+"P2.1" = "D0"
+"P2.2" = "D1"
+"P2.3" = "D2"
+"P2.4" = "D3"
+"P2.5" = "D4"
+"P2.6" = "D5"
+"P2.7" = "D6"
+"P2.8" = "D7"
+"P2.9" = "GND"
+"P2.10" = "5V"

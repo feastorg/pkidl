@@ -1,0 +1,70 @@
+VOLLEYBALL SCORE KEEPER, MAIN UNIT
+
+FOR
+Hangs on the net, shows points and sets front and back.
+Players press its buttons or Bluetooth LE remotes.
+Runs on battery, charged by USB-C.
+
+SUPPLY STATES
+Battery alone: one Li-ion cell, 3.0-4.2 V. Off means
+  microamps, for weeks. A press starts it; the controller then holds
+  its supply, and lets go to switch off. The button must
+  stay readable while running, at 3.3 V at most.
+USB alone: 5 V. Runs with no cell.
+Both: USB carries the load; no current
+  into the cell except through the charger.
+USB pulled while running: no reset.
+Neither: only the clock runs, from its coin cell.
+3.3 V: radio peaks near 0.4 A; regulator gives
+  0.6 A, drops up to 0.2 V at 0.3 A, so 3.3 V sags below
+  about 3.5 V of cell. ESP32 needs 3.0 V.
+Display supplies (raw and 3.3 V) must be off at reset and in sleep,
+  and be switched fully by 3.3 V signals.
+
+CONNECTORS
+USB-C: sink, USB 2.0. Separate 5.1k to ground on each CC; both
+  D+ and both D- contacts joined. At the case edge.
+BAT, JST XH 2.5 mm: no standard polarity; match the
+  cell's lead, mark it. Cell minus is not system ground:
+  protection sits between.
+Slots A (bottom), B (top), 2x12, 1.27 mm: display boards. Raw
+  supply, 3.3 V, grounds, 4 row selects, 3 buttons, fitted-detect,
+  and LED-driver signals: grayscale and dot-correction data,
+  shift clock, latch, blank, grayscale clock. Names suit a
+  TI TLC5951: 3-5.5 V, inputs high at 0.7 x VCC, 30 MHz shift
+  clock at most, outputs off while blank is low.
+  Same pin order in both; B is turned 180 degrees.
+  A alone, B alone, or both chained must work: data reaches B
+  directly when A is absent. LEDs dark during boot.
+BUZZER A, B, JST XH: bare piezos, bridge-driven.
+CELL, 1.27 mm: 3 V coin cell, never charged.
+
+MAIN PARTS
+ESP32-S3: enable delay; boot pins 0, 3, 45, 46 right at
+  reset (45, 46 low). Pins 35-37 are free only on modules without
+  octal PSRAM. Antenna clear of copper, cell and displays.
+TP4056: 4.2 V; charge current = 1200 V / R(prog), within
+  cell and USB source ratings; heat path.
+FS312MH: cuts the cell at over-charge, over-discharge, over-current;
+  needs a filtered supply.
+DS3231M: main 3.3 V on VCC, coin cell on VBAT; I2C pull-ups;
+  open-drain interrupt pulled up.
+DRV8833: 2.7-10.8 V, so low cells still work; sleep input
+  needs 2.5 V to wake.
+Battery voltage: divided below 3.1 V, small drain when off.
+
+FIT AND REACH
+102 x 34 mm. 2 and 2.5 mm holes clear.
+Power button and USB reachable, charge lights visible.
+BOOT, RST, clock reset: bench only. Displays
+  seat clear of parts beneath.
+
+LEFT OUT ON PURPOSE
+Nothing stated.
+
+TO ASK
+Cell capacity, charge current, temperature sensing?
+Display current, driver type, pin order, mating height?
+Module: PCB antenna or -1U with cable? PSRAM?
+FS312MH limits (only FS312F-G found: 4.25 V)?
+Buzzer type? Run time? Rain?

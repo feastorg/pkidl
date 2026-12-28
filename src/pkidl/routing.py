@@ -32,7 +32,7 @@ Default's, the branches of those nets among it. It is the routing only where it 
 fewer connections unmade.
 
 ``relieved`` mends what the board that is written is then found to have wrong where it
-can be mended with no connection changed: a pad starved of its pour that a track joins
+can be mended with no connection changed: a pad starved of its pour that something else joins
 to its net is taken off the pour.
 
 ``pkidl.route.Freerouting`` is the first router.
@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -59,33 +59,44 @@ if TYPE_CHECKING:
 Point = tuple[float, float]
 
 POWER, CROSS, POURED, JOIN, PATH = "power", "cross", "poured", "join", "path"
+OPEN, EASED = "open", "eased"
+# How many times its length a track costs on a layer kept for a pour, and then where that
+# leaves connections unmade. Dearer, a track is shorter there; cheaper, a dense board can
+# still be routed (docs/design/board-files.md has what each came to).
+AVOID = (12.0, 3.0)
 TURNS = 5  # the times a board's pours are checked again for pads taken off them
 JOINS = 3  # the times what a run left cut off is joined by track, and checked again
 Plane = tuple[str, str, Sequence[Point]]  # net, layer, hole-free polygon in board mm
 # How a board's pours stand with wires and vias laid and pads off them (``poured``).
 Refill = Callable[[Sequence[Wire], Sequence[Via], Sequence[str]],
-                  tuple[Mapping[str, str], Sequence[Plane], Sequence[Node]]]  # fmt: skip
+                  tuple[Mapping[str, str], Sequence[Plane], Sequence[Node],
+                        Sequence[Via]]]  # fmt: skip
 
 
 @dataclass(frozen=True)
 class Job:
     """One run of a router: what it routes, around what, and how.
 
-    *footprints* are placed board nodes and *outline* the board edge as a closed polygon,
-    in board millimetres, with *cutouts* the closed polygons cut out of the board within
-    it; the router is kept *edge_clearance* from both and
-    *hole_clearance* from an unplated hole, as KiCad is asked to hold them. *netclasses* and
-    their *members* are as ``pkidl.project.write_project`` takes them: the first is
-    Default. With *only*, just those nets are routed and every pin stays an obstacle.
-    *wires* and *vias* are there before routing and kept. *class_clearances* is the
-    clearance between two classes' nets, in mm, over their own. *keepouts* (layer,
-    polygon) hold every track and via out. *planes* (net, layer, hole-free polygon, as
-    ``pkidl.fill.prefill`` makes them) are pours the router may connect through.
+    *footprints* are placed board nodes and *outline* the board edge as a closed
+    polygon, in board millimetres, with *cutouts* the closed polygons cut out of the
+    board within it; the router is kept *edge_clearance* from both and *hole_clearance*
+    from an unplated hole, as KiCad is asked to hold them. *netclasses* and their
+    *members* are as ``pkidl.project.write_project`` takes them: the first is Default.
+    With *only*, just those nets are routed and every pin stays an obstacle. *wires* and
+    *vias* are there before routing and kept; those of *loose* the router starts from,
+    and may move. The planes of the nets of *wired* are areas of a face that a track may
+    be brought to by either face, and *held* are strokes across those, which keep other
+    nets' tracks out and are no copper of the board (``pkidl.around.held``).
+    *class_clearances* is the clearance between two classes' nets, in mm, over their
+    own. *keepouts* (layer, polygon) hold every track and via out. *planes* (net, layer,
+    hole-free polygon, as ``pkidl.fill.prefill`` makes them) are pours the router may
+    connect through.
 
     How: *neck_down* lets a track narrow into a pin; *fan_out* lets the router lead
     each SMD pad out to a via before it routes, which a router may do with a narrower
     track whatever *neck_down* is; *cross_planes* lets another net's track cross a
-    plane; *quick* leaves out the router's fan-out and its optimising passes.
+    plane; *quick* leaves out the router's fan-out and its optimising passes. On each layer
+    of *avoid* a track costs the router that many times its length.
     """
 
     footprints: Sequence[Node]
@@ -99,12 +110,16 @@ class Job:
     vias: Sequence[Via] = ()
     class_clearances: Mapping[tuple[str, str], float] | None = None
     keepouts: Sequence[tuple[str, Sequence[Point]]] = ()
-    planes: Sequence[tuple[str, str, Sequence[Point]]] = ()
+    planes: Sequence[Plane] = ()
     neck_down: bool = True
     fan_out: bool = True
     cross_planes: bool = True
     quick: bool = False
     cutouts: Sequence[Sequence[Point]] = ()
+    avoid: Mapping[str, float] = field(default_factory=dict)
+    loose: tuple[Sequence[Wire], Sequence[Via]] = ((), ())
+    wired: frozenset[str] = frozenset()
+    held: Sequence[Wire] = ()
 
 
 @dataclass(frozen=True)
@@ -143,9 +158,12 @@ class Routed:
     # and what they leave wrong is on the board that is written. Once ``relieved``, what
     # the last check finds of the board that is written, however it was routed.
     left: tuple[Cut, ...] = ()
-    # Each pad taken off its pour (``poured``, ``relieved``), a line a pad: the pad,
-    # its net, the layer of the pour where it starved the pad, and that a track joins it.
+    # Each pad a join took off its pour (``poured``), a line a pad: the pad, its net, and
+    # that a track joins it.
     unjoined: tuple[str, ...] = ()
+    # Each pad whose relief a pour starved and that its net joins by something else, which
+    # is joined to its pours solidly for it (``relieved``), a line a pad.
+    solid: tuple[str, ...] = ()
     # Whose word it is that the pours join what they are left to: ``KiCad``, or
     # ``model`` for pkidl's model of KiCad's fill. Empty where nothing was asked.
     judge: str = ""
@@ -321,6 +339,9 @@ def poured(
     left a connection unmade, by a run that lays nothing, for a net with no pour, or
     where nothing found is cut off but only starved.
 
+    A run told to avoid a layer that leaves a connection unmade is given back as it is,
+    for the board to be routed with the layer open (``opened``).
+
     Otherwise the nets the run left cut off lose their planes, nothing laid to join
     them is kept, and the board is routed again, by ``staged`` once no plane is left:
     what is routed last is the routing, and ``Routed.cut`` has what each earlier check
@@ -332,6 +353,7 @@ def poured(
     own word.
     """
     planes, runs, cuts, turn = list(job.planes), [], [], 0
+    stood: list[Routed] = []  # each board that made every connection but for what was cut off
     while planes:
         turn += 1
         stage = POURED if turn == 1 else f"{POURED}-{turn}"
@@ -343,19 +365,36 @@ def poured(
         if not found and not run.unrouted:
             return Routed(tuple(_with(list(run.wires), list(job.wires))), tuple(run.vias),
                           tuple(runs), tuple(cuts))  # fmt: skip
+        if (job.avoid or job.held) and run.unrouted:
+            # Too dense for a layer to be kept: ``opened`` has it routed with none.
+            return Routed(tuple(_with(list(run.wires), list(job.wires))), tuple(run.vias),
+                          tuple(runs), tuple(cuts), left=tuple(found))  # fmt: skip
         if refill is not None and not run.unrouted:
             mended = _join(router, known, outdir, name, stage, run, found, cut, refill,
                            runs, cuts)  # fmt: skip
-            if mended is not None:
+            if mended is not None and not mended.left:
                 return mended
+            stood += [mended] if mended is not None else []
+        if not run.unrouted:
+            stood.append(Routed(tuple(_with(list(run.wires), list(job.wires))), tuple(run.vias),
+                                ((stage, run),), left=tuple(found)))  # fmt: skip
         # The nets cut off give up their pours. Where none of them has one left to give,
         # a run that left a connection unmade or a net already carried by tracks, there
         # is no net to blame and every pour gives way: each turn has fewer than the last.
         lost = {c.net for c in found} & {net for net, _, _ in planes}
         planes = [p for p in planes if p[0] not in lost] if lost else []
-    rest = staged(router, replace(job, planes=()), outdir, name)
+    rest = staged(router, replace(job, planes=(), held=()), outdir, name)
     left = tuple(cut(rest.wires, rest.vias)) if job.planes else ()
-    return Routed(rest.wires, rest.vias, (*runs, *rest.runs), tuple(cuts), left)
+    last = Routed(rest.wires, rest.vias, (*runs, *rest.runs), tuple(cuts), left)
+    best = min(stood, key=lambda r: r.unmade or 0, default=last)
+    if last.unmade is None or best.unmade is None or best.unmade >= last.unmade:
+        return last
+    its = best.runs[-1]
+    return replace(
+        best, runs=(*(r for r in last.runs if r[1] is not its[1]), its), cut=tuple(cuts),
+        again=f"routed again with its cut pours' nets carried by tracks: {last.unmade} "
+        f"connections unmade, and no fewer than the {best.unmade} it left before",
+    )  # fmt: skip
 
 
 def _join(
@@ -383,7 +422,8 @@ def _join(
         nets = frozenset(c.net for c in found)
         if not nets <= pours or all(c.starved for c in found):
             return None
-        more, pieces, footprints = refill(wires, vias, tuple(off))
+        more, pieces, footprints, stitches = refill(wires, vias, tuple(off))
+        sewn = {(v.net, v.at) for v in stitches}
         off.update((pad, net) for pad, net in more.items() if net in nets)
         named = f"{stage}-{JOIN}" if turn == 1 else f"{stage}-{JOIN}-{turn}"
         join = router.route(
@@ -392,7 +432,12 @@ def _join(
                 footprints=footprints,
                 only=nets,
                 wires=_with(list(wires), list(job.wires)),
-                vias=vias,
+                # The stitches join pieces of pour that are not to be asked for. They are
+                # put in afresh round what is laid, so they are not among it.
+                vias=[*vias, *stitches],
+                # Its tracks are of the nets whose pours are theirs to cut.
+                avoid={},
+                held=(),
                 # The pour of a net not routed here is whole by the check: no track
                 # is laid across as much of it as is its plane. The nets that are
                 # routed here cross each other's, as in the run with the pours known.
@@ -406,12 +451,13 @@ def _join(
             name,
             named,
         )
+        join = replace(join, vias=tuple(v for v in join.vias if (v.net, v.at) not in sewn))
         runs.append((named, join))
         had, holed = {s for w in wires for s in _segments(w)}, {(v.net, v.at) for v in vias}
         new = [s for w in join.wires for s in _segments(w) - had]
         drilled = [v for v in join.vias if (v.net, v.at) not in holed]
         if not (new or drilled):
-            return None
+            break
         for net in sorted(nets & ({of for of, _, _ in new} | {v.net for v in drilled})):
             mm, on, holes = laid.get(net, (0.0, set(), 0))
             laid[net] = (
@@ -426,23 +472,29 @@ def _join(
         found = list(cut(wires, vias, tuple(off)))
         cuts += found
         if found and join.unrouted:
-            return None
+            break
         if not found:
-            said = []
-            for net, (mm, on, holes) in laid.items():
-                by = [f"{round(mm, 3):g} mm of track on {' and '.join(sorted(on))}"] if on else []
-                by += ["1 via"] if holes == 1 else [f"{holes} vias"] if holes else []
-                said.append(f"{net} keeps its pour: {' and '.join(by)} "
-                            f"{'joins' if len(by) == 1 and holes < 2 else 'join'} what was "
-                            f"cut off to the rest of {net}")  # fmt: skip
-            return Routed(
-                tuple(_with(wires, list(job.wires))), tuple(vias), tuple(runs), tuple(cuts),
-                joined=tuple(said), taken_off=tuple(off),
-                unjoined=tuple(f"{pad} is taken off the pour of {net}, which joins it to "
-                               f"nothing: a track joins it to the rest of {net}"
-                               for pad, net in off.items()),
-            )  # fmt: skip
-    return None
+            break
+    # What is still cut off keeps no word of a join: the pads joined are the rest.
+    still = {pad for c in found if not c.starved for pad in c.pads}
+    if not laid or (found and not still):
+        return None
+    said = []
+    for net, (mm, on, holes) in laid.items():
+        by = [f"{round(mm, 3):g} mm of track on {' and '.join(sorted(on))}"] if on else []
+        by += ["1 via"] if holes == 1 else [f"{holes} vias"] if holes else []
+        what = "some of what" if any(c.net == net for c in found) else "what"
+        said.append(f"{net} keeps its pour: {' and '.join(by)} "
+                    f"{'joins' if len(by) == 1 and holes < 2 else 'join'} {what} was "
+                    f"cut off to the rest of {net}")  # fmt: skip
+    return Routed(
+        tuple(_with(wires, list(job.wires))), tuple(vias), ((stage, run),) if found else
+        tuple(runs), tuple(cuts), left=tuple(found),
+        joined=tuple(said), taken_off=tuple(off),
+        unjoined=tuple(f"{pad} is taken off the pour of {net}, which joins it to "
+                       f"nothing: a track joins it to the rest of {net}"
+                       for pad, net in off.items() if pad not in still),
+    )  # fmt: skip
 
 
 def _length(wires: Sequence[Wire], net: str) -> float:
@@ -455,43 +507,39 @@ def relieved(
     routed: Routed,
     found: Sequence[Cut],
     check: Callable[[Sequence[str]], Sequence[Cut]],
-    spare: Callable[[], Collection[str]],
+    otherwise: Callable[[Sequence[Cut], Sequence[str]], Collection[str]],
     turns: int = TURNS,
 ) -> Routed:
-    """*routed* with each pad starved of its pour, and joined to its net without it,
-    taken off the pour (decided 2026-11-14).
+    """*routed* with each pad whose relief a pour starves, and whose net joins it without
+    that relief, joined to its pours solidly.
 
-    *found* is what the check found of the board as routed. A pad it names as starved
-    (``Cut.starved``) that is among *spare*'s, the pads a pour can be spared with no
-    connection changed (``pkidl.fill.spare``), is taken off: *check* is asked what it
-    finds with those pads, as ``C5.1``, off their pours, and of what it finds the same
-    is asked, since a pad off a pour can change what another's relief reaches. It ends
-    when a check names no pad to take off, or after *turns* checks.
+    *found* is what the check found of the board as routed. *otherwise* says which of the
+    pads it names as starved (``Cut.starved``) the net joins by something else, on the
+    board with the pads made solid so far (``pkidl.fill.otherwise``). Those are made solid,
+    *check* is asked what it finds with them so, and of what it finds the same is asked,
+    since a pad joined solidly can change what another's relief reaches. It ends when a
+    check names no pad to change, or after *turns* checks.
 
-    ``Routed.unjoined`` names each pad taken off, and ``Routed.left`` is what the last
-    check found: a starved pad that only the pour joins is there, left as it was. No
-    track or via is changed, and where nothing is taken off *check* is not asked.
-
-    The pads *routed* already has off their pours (``Routed.taken_off``) stay off: each
-    check is asked with them among the pads, none is taken off again, and their lines
-    of ``Routed.unjoined`` are kept, first."""
-    found, off, said = list(found), list(routed.taken_off), []
-    spared: Collection[str] | None = None
+    ``Routed.solid`` names each pad, and ``Routed.left`` is what the last check found: a
+    starved pad that nothing else joins is there, left as it was. No track or via is
+    changed, and where no pad is made solid *check* is not asked. A pad a join took off its
+    pour (``Routed.taken_off``) stays off it."""
+    found, solid, said = list(found), [], []
     for _ in range(turns):
-        starved = {pad: c for c in found if c.starved for pad in c.pads if pad not in off}
-        if starved and spared is None:
-            spared = spare()
-        take = [pad for pad in starved if spared is not None and pad in spared]
+        starved = {pad: c for c in found if c.starved for pad in c.pads
+                   if pad not in solid and pad not in routed.taken_off}  # fmt: skip
+        joined = otherwise(list(starved.values()), tuple(solid)) if starved else ()
+        take = [pad for pad in starved if pad in joined]
         if not take:
             break
         for pad in take:
             c = starved[pad]
             on = f" on {c.layer}" if c.layer else ""
-            said.append(f"{pad} is taken off the pour of {c.net}{on}, which starved its "
-                        f"relief: a track joins it to the rest of {c.net}")  # fmt: skip
-        off += take
-        found = list(check(tuple(off)))
-    return replace(routed, left=tuple(found), unjoined=(*routed.unjoined, *said))
+            said.append(f"{pad} is joined solidly to the pour of {c.net}, which starved its "
+                        f"relief{on}: it takes more heat to solder")  # fmt: skip
+        solid += take
+        found = list(check(tuple(solid)))
+    return replace(routed, left=tuple(found), solid=tuple(said))
 
 
 @dataclass(frozen=True)
@@ -539,7 +587,7 @@ def path_first(
            and f"{_ref(fp)}.{pad[1]}" not in ends[str(n[-1])]}  # fmt: skip
     first = router.route(
         replace(job, footprints=unnet(list(job.footprints), off), only=frozenset(wide),
-                planes=(), neck_down=False),
+                planes=(), held=(), neck_down=False),
         outdir, name, PATH,
     )  # fmt: skip
     if first.unrouted != 0:
@@ -565,6 +613,87 @@ def path_first(
     )  # fmt: skip
 
 
+@dataclass(frozen=True)
+class Sparing:
+    """A router that is held hard to the layers a job avoids, and no harder than makes the
+    connections. A track there costs it the first of its *costs* times its length. What that
+    run leaves unmade it is asked for again with the layers open, from the board as the run
+    left it, whose tracks it may move to make way; where some are still unmade, all of the
+    job is routed at the next cost, and so on. The run is the first that leaves nothing
+    unmade, or the one that leaves the least. Files are named for the stage, with ``eased``
+    for each later cost and ``open`` for what was asked for again. The strokes
+    a job holds its pours by (``Job.held``) are there at each cost, and not for what is
+    asked for again. A job that avoids no layer and holds no pour is the router's as it
+    is."""
+
+    router: Router
+    costs: Sequence[float] = AVOID
+
+    def route(self, job: Job, outdir: Path, name: str, stage: str = "") -> Run:
+        if not (job.avoid or job.held):
+            return self.router.route(job, outdir, name, stage)
+        held = list(job.held)
+        job = replace(job, held=())
+
+        def named(*more: str) -> str:
+            return "-".join(filter(None, (stage, *more)))
+
+        best: Run | None = None
+        for turn, cost in enumerate(self.costs if job.avoid else self.costs[:1]):
+            eased = [EASED] * turn
+            hard = replace(job, avoid=dict.fromkeys(job.avoid, cost),
+                           wires=[*job.wires, *held])  # fmt: skip
+            run = self.router.route(hard, outdir, name, named(*eased))
+            run = replace(run, wires=_less(run.wires, held))
+            if run.unrouted:
+                kept = {(v.net, v.at) for v in job.vias}
+                own = {s for w in job.wires for s in _segments(w)}
+                rest = replace(
+                    job,
+                    avoid={},
+                    loose=([w for w in run.wires if not _segments(w) <= own],
+                           [v for v in run.vias if (v.net, v.at) not in kept]),
+                )  # fmt: skip
+                more = self.router.route(rest, outdir, name, named(*eased, OPEN))
+                if more.unrouted is not None and more.unrouted < run.unrouted:
+                    run = more
+            if best is None or (run.unrouted or 0) < (best.unrouted or 0):
+                best = run
+            if not best.unrouted:
+                break
+        assert best is not None
+        return best
+
+
+def opened(
+    router: Router,
+    job: Job,
+    make: Callable[[Router, Job], Routed],
+    now: Routed,
+) -> Routed:
+    """*now*, what *make* made of *job* with tracks kept off the layers it says to avoid,
+    or what it makes with every layer open, where that leaves fewer connections unmade:
+    an unmade connection is worse than a pour that is cut. It is the last resort, after
+    each run that left some was asked for those alone (``Sparing``). Nothing is run for a board
+    *now* makes whole, or a job that avoids no layer. ``Routed.again`` says what came of
+    it."""
+    if not now.unmade or not (job.avoid or job.held):
+        return now
+    pours = sorted({w.net for w in job.held})
+    of = " and ".join([*sorted(job.avoid), *(f"the pour of {net}" for net in pours)])
+    free = make(_Within(router, f"all-{OPEN}"), replace(job, avoid={}, held=()))
+    said = [now.again] if now.again else []
+    if free.unmade is None or free.unmade >= now.unmade:
+        said.append(f"{now.unmade} connections are unmade, and no fewer with {of} open to every "
+                    f"track: {free.unmade}")  # fmt: skip
+        return replace(now, again="; ".join(said))
+    said.append(f"routed again with {of} open to every track: {free.unmade} connections unmade, "
+                f"where {now.unmade} were")  # fmt: skip
+    runs = tuple((f"all-{OPEN}-{stage or 'rest'}", run) for stage, run in free.runs)
+    return replace(free, runs=(*now.runs, *runs), cut=(*now.cut, *free.cut),
+                   again="; ".join([*said, *([free.again] if free.again else [])]))  # fmt: skip
+
+
 def _ref(fp: Node) -> str:
     return next(str(p[2]) for p in find_all(fp, "property") if p[1] == "Reference")
 
@@ -577,6 +706,35 @@ def lay(board: Board, routed: Routed) -> None:
             board.track(a, b, w.width, w.net, w.layer)
     for v in routed.vias:
         board.via(v.at, *via_size(v.padstack), v.net)
+
+
+def _less(wires: Sequence[Wire], strokes: Sequence[Wire]) -> tuple[Wire, ...]:
+    """*wires* without what of them lies along one of *strokes* of their net, which a router
+    may hand back in pieces, or with a track it brought to one."""
+    if not strokes:
+        return tuple(wires)
+    along: dict[tuple[str, str], list[Wire]] = {}
+    for s in strokes:
+        along.setdefault((s.net, s.layer), []).append(s)
+
+    def on(at: Point, s: Wire) -> bool:
+        (x0, y0), (x1, y1) = s.points[0], s.points[-1]
+        long = math.hypot(x1 - x0, y1 - y0)
+        t = ((at[0] - x0) * (x1 - x0) + (at[1] - y0) * (y1 - y0)) / long
+        off = abs((at[0] - x0) * (y1 - y0) - (at[1] - y0) * (x1 - x0)) / long
+        return off < 0.001 and -0.001 < t < long + 0.001
+
+    left = []
+    for w in wires:
+        own: list[Point] = []
+        for a, b in zip(w.points, w.points[1:], strict=False):
+            if any(on(a, s) and on(b, s) for s in along.get((w.net, w.layer), ())):
+                left += [replace(w, points=own)] if own else []
+                own = []
+            else:
+                own = [*(own or [a]), b]
+        left += [replace(w, points=own)] if own else []
+    return tuple(left)
 
 
 def _with(wires: list[Wire], authored: list[Wire]) -> list[Wire]:

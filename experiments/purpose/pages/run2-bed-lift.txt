@@ -1,0 +1,73 @@
+CAMPER LIFT-BED CONTROLLER
+(M) maker's words, (R) my reasoning; ratings from data sheets
+
+PURPOSE
+Raises and lowers a van bed on two actuators kept in step;
+four steppers extend side spans (M). Used by momentary
+rocker or an I2C host (M). Release, reset, fault or power
+loss must stop all motors (R).
+
+SUPPLY
+12 V DC nominal, external 10 A fuse; 15 A for a few minutes
+should be safe (M). Van battery: about 11-14.8 V plus
+surges (R). Logic regulator: input 16 V max, 3.3 V 150 mA
+out; a 16 V standoff TVS clamps well above 16 V.
+Reversed leads must do no harm (R).
+- 12 V only: everything works without host.
+- Host only: just the isolator's bus side lives; no
+  back-feeding, bus stays usable.
+- Both: grounds stay separate.
+- Idle: drivers asleep.
+Braking returns energy: bulk capacitance.
+
+CONNECTORS
+Supply, JST VH 2-pin: rated 10 A (AWG16), below 15 A.
+Mark polarity.
+Qwiic, JST SH x2: 1 GND, 2 3.3 V, 3 SDA, 4 SCL. Host gives
+the 3.3 V; two sockets chain.
+Actuators, Mini-Fit Jr 2x3 x2: PA-09-HALL, 12 V, 1.5 A
+unloaded, 4 A full load, built-in end switches. Maker's
+guide for sister PA-04-HS: 1 Hall, 2 GND, 3 5 V, 4 and 5
+motor; so 6 other Hall (R). Check against the real plug:
+a swap reverses the sensor supply.
+Steppers, JST XH 4-pin x4: each coil on its own pair; 3 A
+contacts.
+Limit switches, XH 3-pin: common, two inputs.
+Rocker and RGB, XH 6-pin: common, raise, lower, R, G, B.
+Long wires: inputs need pull-ups, filtering, ESD tolerance.
+Tag-Connect: 1 VCC (sensed), 2 SWDIO, 3 nRESET, 4 SWCLK,
+5 GND, 6 SWO.
+6-pin header: 3.3 V UART, reset, BOOT0.
+
+MAIN PARTS
+STM32C031: BOOT0 shares SWCLK: rests low.
+Bootloader on USART1, I2C1. Must count both Halls of each
+actuator for direction and position.
+ISO1640: breaks ground loops. Side 1 3.0-5.5 V, 80 pF max;
+side 2 2.25-5.5 V, 400 pF, suits the cable. Pull-ups and
+100 nF each side; no copper across the gap.
+DRV8874 x2: lift. 4.5-37 V, 6 A peak; current limit between
+4 and 6 A. Sense 450 uA/A, within ADC range.
+DRV8434S x4: spans. SPI, 4.5-48 V, 1.8 A rms. VREF
+0.05-3.3 V sets current. 220 nF VCP-VM, 22 nF CPH-CPL,
+0.47-1 uF DVDD, 10 nF per VM pin, bulk. Stall detection
+needs smart tune ripple decay and a turning motor.
+Drivers: thermal pad to copper; nFAULT pull-up.
+Hall supply: off in sleep, enough for both actuators.
+
+FIT AND REACH
+175 x 40 mm, four M2.5 screws. Plugs and latches clear;
+programming pads reachable, room behind for clip.
+
+ON PURPOSE
+External fuse (M). UART header unfitted.
+
+TO ASK
+- 15 A despite 10 A fuse and connector?
+- Lifts with spans?
+- Stepper type, current, wire order?
+- Halls: work at 3.3 V? Push-pull or open?
+- Limit switches: normally closed?
+- LED: common cathode or anode?
+- Enclosure, cable lengths?
+- What stops a jam?

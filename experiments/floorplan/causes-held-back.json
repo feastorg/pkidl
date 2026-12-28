@@ -1,0 +1,169 @@
+{
+ "esp12-breakout W2": {
+  "cause": "placement found nothing",
+  "evidence": "Not shown to be impossible. U1 is 25.35 mm from its antenna to its last pads, and 0.5 mm more is 25.85 on a board 25.15 high: it goes on with its antenna 0.70 mm over the top edge. pkidl lets a part over an edge only where the source says overhang=."
+ },
+ "SparkFun W2": {
+  "cause": "placement found nothing",
+  "evidence": "Impossible, which I had not seen beforehand: between the outlines of the two standoffs on each side there is 13.21 - 5.58 = 7.63 mm, and J1 and J2 are 8.80 mm along that edge, 8.40 over their pads."
+ },
+ "SparkFun C2": {
+  "cause": "placement found nothing",
+  "evidence": "Impossible, which I had not seen beforehand: the standoff that goes with the cut leaves 8.39 mm of the left edge between two standoffs, and J1 is 8.80 mm, 8.40 over its pads."
+ },
+ "usb-serial-card W2": {
+  "cause": "placement found nothing",
+  "evidence": "Not shown to be impossible. C5 and U2, which it names, have a place together: U2 lying down, C5 at its pin 8, the must of 5 mm held."
+ },
+ "DualLM317BenchSupply S2": {
+  "cause": "placement found nothing",
+  "evidence": "Not shown to be impossible. DS102 and SW201, which it names, fit side by side below the heatsink: 35.3 + 31.0 of 89.2 mm. All the bodies take 4914 of 8000 mm2."
+ },
+ "usb-parallel C2": {
+  "cause": "placement found nothing",
+  "evidence": "Not shown to be impossible. There is a place for the pads of J1 with its mouth up to 2.49 mm over the edge. Its drawn outline is then over the ring of a screw hole and over the corner that is cut off, which pkidl does not allow."
+ },
+ "usb2serial S": {
+  "cause": "placement found nothing",
+  "evidence": "Not shown to be impossible. The pads of P3 need 14.43 mm where the round corners leave 15.73. Its drawn outline, 16.20 mm, is 0.34 mm more than the board there, and pkidl keeps that on the board as well."
+ },
+ "rxadc H": {
+  "cause": "placement found nothing",
+  "evidence": "Not shown to be impossible. The two headers fit above the hole by their pads, which end 37.76 mm down where the hole begins at 39.29. Their drawn outlines take 38.76 and the ring drawn round the hole begins at 37.94, and pkidl keeps the two apart."
+ },
+ "BB-PWR-8009 W2": {
+  "cause": "the router",
+  "evidence": "16 floorplans, none finished; six connections of GND and more are not made. The placement is partly to blame: the coil fills the gap between the headers, and the buck is on the far side of them from its output."
+ },
+ "BB-PWR-8009 C2": {
+  "cause": "the router",
+  "evidence": "16 floorplans, none finished; the ground pin of U1 and three more are cut off. The board is full, 71 of 122 mm2, and I see no better place for much."
+ },
+ "SparkFun S2": {
+  "cause": "the router",
+  "evidence": "Six floorplans, none finished. The placement is to blame: Q3 is 15 mm from the fuse it is to be 8 mm from, so the 2 A goes round the header and the ground on the back falls into pieces."
+ },
+ "solar-charger W2": {
+  "cause": "the router",
+  "evidence": "No board after 900 s: two floorplans, with 4 and 7 connections left at the best. The placement is to blame: 25 small parts in some 15 mm between the capacitors and the transistors, and the right fifth of the board bare."
+ },
+ "solar-charger S2": {
+  "cause": "the router",
+  "evidence": "No board after 900 s: three floorplans, with 4 connections left at the best. The placement is to blame: the parts of the controller are packed below the transistors, and the lower right is bare."
+ },
+ "solar-charger C2": {
+  "cause": "the router",
+  "evidence": "No board after 900 s: five floorplans, four with one or two connections left. The placement is near what the source says, and I do not blame it."
+ },
+ "rxadc R": {
+  "cause": "the router",
+  "evidence": "One floorplan in 900 s, 19 connections not made: the ground pad of the ADC is on no pour, for the capacitors on the back fence it in. pkidl placed it, and it is what the source says; the lower left is bare."
+ },
+ "rxadc P": {
+  "cause": "the router",
+  "evidence": "One floorplan in 900 s, 9 connections not made, the same ground pad among them. One pad has one spoke where KiCad asks two as well."
+ },
+ "motor-driver W2": {
+  "cause": "copper for a current",
+  "evidence": "Phases V and W leave U1 by 0.26 and 0.20 mm of copper where 1.5 A needs 0.308."
+ },
+ "motor-driver S2": {
+  "cause": "copper for a current",
+  "evidence": "Phases U and W leave U1 by 0.30 and 0.20 mm of copper where 1.5 A needs 0.308."
+ },
+ "solar-charger H2": {
+  "cause": "copper for a current",
+  "evidence": "SENSE has 0.2 mm from the coil to the sense resistors where 6 A needs 3.42. The placement is to blame: the coil is 23 mm from the edge it was to be on, and far from the transistors. One pad has one spoke as well."
+ },
+ "fan S2": {
+  "cause": "a fault in pkidl",
+  "evidence": "A pad of Q3 is 0.20 mm from the peg hole of P4 where KiCad asks 0.25. The holes fixed on the board are looked at, and those in the footprint of another part are not."
+ },
+ "usb2serial W": {
+  "cause": "a fault in pkidl",
+  "evidence": "A track of +5V is 0.205 mm from the slot of a shield pin of P1 that is on no net, where KiCad asks 0.25. The router is not told so."
+ },
+ "qrp-swr-meter W": {
+  "cause": "the language cannot say it",
+  "evidence": "The meter stands on posts with parts beneath it on the back, and a part with holes fills both faces for pkidl. It does not compile for its own board either."
+ },
+ "qrp-swr-meter H": {
+  "cause": "the language cannot say it",
+  "evidence": "The meter stands on posts with parts beneath it on the back, and a part with holes fills both faces for pkidl. It does not compile for its own board either."
+ },
+ "qrp-swr-meter S": {
+  "cause": "the language cannot say it",
+  "evidence": "The meter stands on posts with parts beneath it on the back, and a part with holes fills both faces for pkidl. It does not compile for its own board either."
+ },
+ "qrp-swr-meter C": {
+  "cause": "the language cannot say it",
+  "evidence": "The meter stands on posts with parts beneath it on the back, and a part with holes fills both faces for pkidl. It does not compile for its own board either."
+ },
+ "qrp-swr-meter R": {
+  "cause": "the language cannot say it",
+  "evidence": "The meter stands on posts with parts beneath it on the back, and a part with holes fills both faces for pkidl. It does not compile for its own board either."
+ },
+ "esp12-breakout S2": {
+  "accepted": false,
+  "why": "The two headers are at right angles, so it does not go into a breadboard. The source says one down each long edge in a comment; the must that was added for this holds the edge and not the way the header lies, and P2 stands on end at its edge."
+ },
+ "nextbusclock W2": {
+  "accepted": false,
+  "why": "The two digits are 46 mm apart, and are to be read as one number."
+ },
+ "DualLM317BenchSupply W2": {
+  "accepted": false,
+  "why": "The twelve resistors are scattered in no order, and the meters and the knobs are nowhere near each other. 15 wishes given up."
+ },
+ "DualLM317BenchSupply H2": {
+  "accepted": false,
+  "why": "One jack is half way down the board from the other and from the power switch, and the ammeter is 60 mm below the voltmeter."
+ },
+ "DualLM317BenchSupply C2": {
+  "accepted": false,
+  "why": "The power switch is on the other side of the heatsink from the jacks, and the comment has it by them. The current switch is at the top, and its resistors are at the bottom."
+ },
+ "fan W2": {
+  "accepted": false,
+  "why": "C9 is under the head of a screw: its pads are 1.94 mm from the middle of a mounting hole."
+ },
+ "fan H2": {
+  "accepted": false,
+  "why": "C3 is under the head of a screw: its +12V pad is 1.94 mm from the middle of a mounting hole."
+ },
+ "fan C2": {
+  "accepted": false,
+  "why": "A pin of the encoder and the tab of the regulator are 2.09 and 2.01 mm from the middle of a mounting hole, under the head of its screw."
+ },
+ "nextbusclock H2": {
+  "accepted": true,
+  "why": "The middle is bare."
+ },
+ "nextbusclock S2": {
+  "accepted": true
+ },
+ "nextbusclock C2": {
+  "accepted": true
+ },
+ "SparkFun H2": {
+  "accepted": true
+ },
+ "motor-driver C2": {
+  "accepted": true
+ },
+ "motor-driver H2": {
+  "accepted": true,
+  "why": "With a small screw: the + of the battery is 2.69 mm from the middle of a hole of 3 mm."
+ },
+ "usb-parallel H2": {
+  "accepted": true,
+  "why": "Bare above and below, as the outline has it."
+ },
+ "esp12-breakout C2": {
+  "accepted": true
+ },
+ "usb2serial R": {
+  "accepted": true,
+  "why": "None of the labels of its connectors is printed, for want of room. On its own board nine are not."
+ }
+}

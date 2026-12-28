@@ -1,0 +1,76 @@
+BLUETOOTH TYRE SENSOR FOR A RACING KART
+(r) = reasoned, not stated.
+
+PURPOSE
+Inside the rim; sends pressure, temperature and
+motion by Bluetooth LE. Sleeps deeply until the
+motion sensor wakes it. Out of reach once the tyre
+is on: cell life and radio count most (r).
+
+SUPPLY (two builds, one cell at a time)
+- Default: CR2032, 3.0 V fresh, falling, straight
+  to VDD through the 0 ohm link; LiPo parts absent.
+- Bench: LiPo 3.0-4.2 V on JST PH, through P-MOSFET
+  and 3.3 V LDO; 0 ohm link absent. The LiPo must
+  never reach VDD directly.
+- Reversed LiPo: no harm.
+- USB cable alone: board dead. Its 5 V stays
+  unused.
+- Module: 3.0-3.6 V; Bluetooth transmit peaks 100 mA
+  (-15 dBm) to 340 mA (20 dBm); deep sleep 5 uA.
+- CR2032: about 3 mA continuous, tens of
+  mA in pulses, 10-20 ohm. So low transmit power,
+  short bursts, ample capacitance at the module (r).
+  LDO: about 200 mA.
+- Sleep: a few uA above the module's (r); no drain
+  from battery divider, LED or pull-ups.
+
+CONNECTORS
+- Tag-Connect TC2030-USB, no-legs footprint. Cable:
+  1 VBUS 5 V, 2 nc, 3 D-, 4 D+, 5 GND, 6 nc.
+  D- to GPIO18, D+ to GPIO19.
+  Three locating holes, space for the plug.
+- Qwiic / STEMMA QT, JST SH 4-pin: 1 GND, 2 3.3 V,
+  3 SDA, 4 SCL. Board feeds the module.
+  Pull-ups here. On the coin cell the module sees
+  only cell voltage, little current.
+- JST PH 2-pin, 2.0 mm: LiPo. Polarity not
+  standard between makers: mark it.
+
+MAIN PARTS
+- ESP32-C3-MINI-1: antenna at the board edge, no
+  copper or cell under it, clear of rim metal.
+  22 uF and 100 nF at 3V3; EN delayed by RC.
+  At reset GPIO2 and GPIO8 high; GPIO9 high to run,
+  low to download. Wake pin: GPIO0-5.
+- ILPS28QSW: I2C 5Ch, 1.7-3.6 V, absolute; use the
+  4060 hPa range (tyre about 2000 hPa absolute, r).
+  Port open to tyre air; AH1/AH2 to GND.
+- LSM6DS3TR-C: I2C 6Ah or 6Bh, CS high for I2C,
+  interrupt to the wake pin.
+- W25Q128, optional: 2.7-3.6 V SPI, 16 MB log.
+  CS high in sleep; WP and HOLD high.
+- RGB LED: status; blue and green weak on a low
+  cell.
+- Battery sense: divider off in sleep; its tap must
+  stay within the ADC range.
+
+FIT AND HAND ACCESS
+- Holder on the back, 5.4 mm high: cell must slide
+  out. Board 33 x 26 mm, light.
+- Wheel spin gives hundreds of g (r): cell, board
+  and contacts must hold.
+- Jumpers, USB pads and Qwiic reached from the front
+  with the cell fitted (r).
+
+ON PURPOSE
+No power from USB; LiPo parts unfitted by default.
+
+TO ASK
+- Tyre air temperature? Many CR2032 stop at 60-70 C;
+  sensors and module reach 85 C or more.
+- Motion while rolling? IMU ends at
+  16 g.
+- Transmit power, interval, life?
+- Mounting, sealing, clearance?
+- Which Qwiic modules?

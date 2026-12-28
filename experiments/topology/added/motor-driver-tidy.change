@@ -1,0 +1,6 @@
+# The second light goes, a button and a light move with their names, and a line is laid anew.
+remove D2, R7
+place SW1: must moved 2 mm right
+place D1: turned 180
+take out /SDA
+label SW1: above SW1

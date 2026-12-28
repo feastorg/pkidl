@@ -1,0 +1,146 @@
+{
+ "BB-PWR-8009 W": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "at=(1.905 mm, 8.5 mm) puts P1, and P2 in line with it, 1.526 mm past the bottom edge of a board 9.14 mm high (board.py:17, 18)"
+ },
+ "BB-PWR-8009 H": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "at= puts P2 1.281 mm past the right edge of a board 9.14 mm wide (board.py:18)"
+ },
+ "BB-PWR-8009 S": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "at= leaves P1.2 and P2.2 0.19 mm from the bottom edge, and the rules ask 0.5 mm (board.py:17, 18)"
+ },
+ "BB-PWR-8009 C": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "at= puts P2 in the corner that is cut off (board.py:18)"
+ },
+ "DualLM317BenchSupply W": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "at= puts RV101 and SW201 up to 10.7 mm past the bottom edge (board.py:86, 87)"
+ },
+ "DualLM317BenchSupply H": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "at= puts DS102 14.4 mm and RV101 19.3 mm past the right edge (board.py:67, 87)"
+ },
+ "DualLM317BenchSupply S": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "at= puts RV101 4.4 mm past the right edge and SW201 over a hole (board.py:86, 87)"
+ },
+ "DualLM317BenchSupply C": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "at=(88 mm, 80 mm) puts RV101 in the corner that is cut off (board.py:87)"
+ },
+ "SparkFun W": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "inset=7 mm puts J3 on J1 and J2, and the points of at= put C2 and Q1 too near other parts (board.py:23, 41, 42)"
+ },
+ "SparkFun H": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "at= puts C2 and Q1 past the right edge of a board 20.3 mm wide (board.py:41, 42)"
+ },
+ "SparkFun S": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "inset=7 mm for J3 no longer clears J1, half way down the edge (board.py:18, 23)"
+ },
+ "SparkFun C": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "at= puts C2 and U3 over the hole that moved in with the corner; J2 and SW1 are over it too (board.py:40, 41)"
+ },
+ "esp12-breakout W": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "inset=0.075 inch puts the headers on a 0.1 inch grid on the source's own width only: here they are 11.6 steps apart (board.py:14-16)"
+ },
+ "esp12-breakout H": {
+  "cause": "placement found nothing",
+  "evidence": "the module and a header at each side of it, as the source has them, overlap on 21.3 mm (board.py:14-19)"
+ },
+ "esp12-breakout S": {
+  "cause": "placement found nothing",
+  "evidence": "the module and a header at each side of it, as the source has them, overlap on 25.3 mm; the headers are off the grid too (board.py:14-19)"
+ },
+ "fan H": {
+  "cause": "placement found nothing",
+  "evidence": "row(P3..P6, along=Edge.BOTTOM) is 41.2 mm of parts on 36.7 mm of clear edge, and may go nowhere else (board.py:27)"
+ },
+ "fan S": {
+  "cause": "placement found nothing",
+  "evidence": "no place for R19 within 3 mm of D4: the nearest is 3.9 mm off (board.py:21)"
+ },
+ "fan C": {
+  "cause": "placement found nothing",
+  "evidence": "SW1, against the right edge, is put over the hole that moved in, and is not slid along: with along= 0.38 to 0.42 everything holds (board.py:61)"
+ },
+ "nextbusclock H": {
+  "cause": "placement found nothing",
+  "evidence": "IC1, against the bottom edge, overlaps ESP1 in the corner, and C2 has no place by the regulator (board.py:34, 53, 63)"
+ },
+ "nextbusclock S": {
+  "cause": "placement found nothing",
+  "evidence": "IC1, against the bottom edge, is put on ESP1 in the corner, and is not slid along: with along= 0.44 or 0.48 everything holds (board.py:34, 63)"
+ },
+ "nextbusclock C": {
+  "cause": "placement found nothing",
+  "evidence": "against the right and the bottom edge is the corner that is cut off, and nothing else is tried for ESP1 (board.py:63, 64)"
+ },
+ "motor-driver H": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "along= 0.36 and 0.55 kept SW2 and P1 apart, and 0.88 kept P2 off a hole, on the source's own width (board.py:18, 40, 41)"
+ },
+ "motor-driver W": {
+  "cause": "the router could not finish",
+  "evidence": "2 connections of the driver U1, /REG_OUT and /SCL, on a board 20 mm high"
+ },
+ "motor-driver C": {
+  "cause": "the router could not finish",
+  "evidence": "2 connections of the driver U1, by the hole that moved in beside it. Also 3 tracks 0.20 to 0.21 mm from that hole, where KiCad asks 0.25, and a starved pad, U1.5"
+ },
+ "motor-driver R": {
+  "cause": "the router could not finish",
+  "evidence": "1 connection, /REG_OUT to U1.6, after 598 s of trying. Also a starved pad, U1.8"
+ },
+ "solar-charger W": {
+  "cause": "the source has a number for its own outline",
+  "evidence": "inset=18.5 mm puts U101 among the transistors on a board 37.6 mm high, and along= 0.42 and 0.59 put the lights on the connectors (board.py:55, 86)"
+ },
+ "solar-charger H": {
+  "cause": "placement found nothing",
+  "evidence": "no place in the line along the top edge for D101 before the transistors, nor for L101 after them, on 59.8 mm (board.py:42, 43)"
+ },
+ "solar-charger S": {
+  "cause": "placement found nothing",
+  "evidence": "no place for D101 at the top edge before Q101 (board.py:42). Also D104, by along=, is 0.84 mm from J104 (board.py:86)"
+ },
+ "usb-parallel S": {
+  "cause": "a fault in pkidl",
+  "evidence": "overhang=True is as far as the copper may go: pkidl puts P1.5 0.386 mm from the edge, by a rounded corner, then refuses it and names the 8.387 mm that would do (board.py:15); with overhang= 8.38 mm everything holds"
+ },
+ "usb-serial-card W": {
+  "cause": "placement found nothing",
+  "evidence": "no place for C5, JP1 or the row R2 to R4 round U2 and the bus on a board 26.4 mm high (board.py:35, 39, 61)"
+ },
+ "usb-serial-card C": {
+  "cause": "placement found nothing",
+  "evidence": "P1's pads take 100.8 mm along the bottom edge, which is 97.5 mm once cut; the top edge is long enough, and the source does not allow it (board.py:17)"
+ },
+ "BB-PWR-8009 R": {
+  "cause": "the router could not finish",
+  "evidence": "5 connections, 3 of them ground where no pour reaches; VIN from P1 to U1, 1.5 A, is among them"
+ },
+ "DualLM317BenchSupply R": {
+  "cause": "the router could not finish",
+  "evidence": "2 connections, both at D101; three stretches of the stated currents have no copper for it"
+ },
+ "SparkFun R": {
+  "cause": "the router could not finish",
+  "evidence": "12 connections; its own board takes six runs and 593 s to be routed whole"
+ },
+ "usb-parallel R": {
+  "cause": "a fault in pkidl",
+  "evidence": "every connection is made, but the ground pad U1.7 has 1 spoke where KiCad asks 2, and pkidl's model of the fill, which this build was checked by, passed it"
+ },
+ "solar-charger C": {
+  "cause": "the copper for a current",
+  "evidence": "ground from J104 to Q102 and Q104 has a neck of 2.344 mm where 6 A needs 3.424 mm; the build said it was thin too (board.py:95)"
+ }
+}

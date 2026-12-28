@@ -1,0 +1,65 @@
+PURPOSE
+Stand-alone smart microphone: makes a 9600-baud transceiver a digital
+voice radio. The operator plugs in speaker-mic and radio, presses PTT,
+talks; keys and OLED set it up. Early prototype for firmware work.
+
+SUPPLY
+- USB-C 5 V is the only source; no battery. Sink: 5k1 pull-down on
+  each CC pin separately.
+- Estimate: MCU 100 mA, OLED 25, speaker amplifier 100-200 on peaks.
+  Stay below 500 mA.
+- LM1117 gives 3.3 V: MCU, OLED, oscillator, ferrite-filtered analogue.
+  LM386 needs over 4 V, so 5 V.
+- USB absent, radio or debugger attached: must not key the radio nor
+  be harmed. Unkeyed too in reset, boot and DFU.
+
+CONNECTORS
+USB-C: power, full-speed data, firmware loading. ESD-protected. Mouth
+  at board edge; both plug orientations work.
+Speaker-mic, Kenwood 2-pin (published pinout):
+  3.5 mm: tip +V from radio; ring mic +; sleeve mic -/PTT.
+  2.5 mm: tip speaker +; ring data, unused; sleeve ground.
+  PTT joins the two sleeves, and the mic returns through it: 3.5 sleeve
+  needs a pull-up and must read low with mic current flowing.
+  Electret bias: volts through kilohms. Speaker 8-16 ohm, DC-blocked.
+  One moulded plug enters both jacks: centres about 11-12 mm,
+  parallel, faces flush, housing clear of other parts.
+Radio, DE-9 FEMALE on board, male on cable. Order as on RIM-Lite
+  repeater interfaces:
+  1 TX audio out, 5 PTT out, 6 RX audio in (discriminator), 8 ground.
+  2 CTCSS, 3 COS, 9 ground: unneeded.
+  Usual far end, 6-pin mini-DIN: 1 data in, 2 ground, 3 PTT,
+  4 9600 out, 5 1200 out, 6 squelch. Use 4, not 5.
+  Levels, from memory: in 2 Vpp, out 0.5 Vpp, 10k.
+  PTT: open drain to ground; radio may pull up to 13.8 V.
+Debug, TC2030 no-legs: 1 VTref 3.3 V, 2 SWDIO, 3 nRESET, 4 SWCLK,
+  5 GND, 6 SWO. Cable clearance.
+OLED, Adafruit 128x64, SPI: Data, Clk, DC, Rst, CS, 3v3, Vin, Gnd.
+  Feed Vin. Header and four holes must fit.
+
+MAIN PARTS
+- STM32F407: codec, modem; two ADC inputs, two DAC outputs (PA4, PA5).
+  2u2 on each VCAP, clean VDDA/VREF+, BOOT0 low, high for DFU.
+- 8 MHz crystal: CPU, USB. 12 MHz TCXO: accurate baseband sample
+  clock, into a timer-capable pin.
+- MCP6002 pairs: TX, RX filters. 4-level 4800 symbols/s needs flat
+  response from a few Hz past 2.4 kHz: large coupling capacitors,
+  mid-rail bias, no clipping.
+- LMV341: mic preamp to ADC range; shutdown inactive.
+- LM386: speaker, gain 20, input attenuated.
+- IRLML2060, 60 V: PTT from 3.3 V logic, gate held low.
+
+BY HAND
+Six keys, volume wheel, reset; display and LEDs visible. Trimmers (mic
+gain, TX, RX, bias) reachable with plugs in.
+
+LEFT OUT ON PURPOSE
+Enclosure, ease of use. Filter simplified. DE-9 pin 9 may become a
+supply input later.
+
+TO ASK
+- Which radios, cables, levels? Is pin 9 grounded in any cable?
+- Which speaker-mics? Is tip +V needed, what voltage, short-proof?
+- Exact plug spacing; OLED revision.
+- Is the unfitted U4 (flash?) deliberate?
+- RF immunity?

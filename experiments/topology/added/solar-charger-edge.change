@@ -1,0 +1,3 @@
+# The board gets 3 mm shorter on the right, where the thermistor's connector is.
+edge right: moved 3 mm left, with J101
+label J101: left of J101

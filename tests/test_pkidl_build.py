@@ -6,6 +6,7 @@ in ``test_pkidl_route.py``.
 """
 
 import json
+import math
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -17,13 +18,15 @@ from pkidl import Board, Edge, mm
 from pkidl.build import BuildError, Built
 from pkidl.dsn import Via, Wire
 from pkidl.fill import Cut
-from pkidl.footprint import footprint_path, pad_xy
+from pkidl.footprint import board_xy, footprint_path, pad_xy
 from pkidl.importer import circuit, footprints, mechanical
-from pkidl.intent import Route, Rules, route, rules
+from pkidl.intent import Label, Route, Rules, route, rules
 from pkidl.kicad import KicadError
+from pkidl.measure import Kept
 from pkidl.project import NetClass
-from pkidl.routing import Job, Run
+from pkidl.routing import AVOID, Job, Run
 from pkidl.sexpr import Node, dumps, find, find_all, parse
+from pkidl.stitch import Stitched
 from pkidl.units import Length
 
 HERE = "test_pkidl_build.py"
@@ -116,6 +119,17 @@ def _line_no() -> int:
 
 def _ref(footprint: Node) -> str:
     return next(str(p[2]) for p in find_all(footprint, "property") if p[1] == "Reference")
+
+
+def _bare(footprint: Node) -> str:
+    """A placed footprint without its reference, which is put where it can be read last."""
+    return dumps([item for item in footprint if item[:2] != ["property", "Reference"]])
+
+
+def _unlettered(board: Path) -> list[str]:
+    """What is on a board written, without its parts' references."""
+    return [_bare(item) if item[0] == "footprint" else dumps(item)
+            for item in parse(board.read_text())[1:]]  # fmt: skip
 
 
 def _rule_areas(written: Node) -> list[tuple[str, str, list[tuple[float, float]]]]:
@@ -255,7 +269,7 @@ def test_a_board_that_says_route_is_routed_by_the_router_to_its_rules(board, tmp
     written = parse(built.board.read_text())
     # The router is given the board as it is built: every part placed, and the hole.
     on_board = find_all(written, "footprint")
-    assert [dumps(fp) for fp in job.footprints] == [dumps(fp) for fp in on_board]
+    assert [_bare(fp) for fp in job.footprints] == [_bare(fp) for fp in on_board]
     assert [_ref(fp) for fp in job.footprints] == ["REF**", "P1", "R1", "U1"]
     assert list(job.outline) == [(100.0, 50.0), (140.0, 50.0), (140.0, 80.0), (100.0, 80.0)]
     assert list(job.netclasses) == [NetClass("Default", 0.2, 0.25)]
@@ -915,6 +929,13 @@ def _off_the_pour(written: Path) -> list[str]:
             if (own := find(pad, "zone_connect")) is not None and str(own[1]) == "0"]  # fmt: skip
 
 
+def _solid(written: Path) -> list[str]:
+    """The pads of the board at *written* that say they join no pour, as ``C5.1``."""
+    return [f"{_ref(fp)}.{pad[1]}" for fp in find_all(parse(written.read_text()), "footprint")
+            for pad in find_all(fp, "pad")
+            if (own := find(pad, "zone_connect")) is not None and str(own[1]) == "2"]  # fmt: skip
+
+
 def _starved_thermal(spokes: int, pad: str, ref: str) -> dict:
     return {"type": "starved_thermal", "severity": "error",
             "description": f"Thermal relief connection to zone incomplete (layer B.Cu; {spokes} "
@@ -974,48 +995,46 @@ def test_kicads_starved_reliefs_are_read_with_the_layer_and_marked():
     assert (cut.pads, cut.layer, cut.starved) == (("A1.1",), "F.Cu", True)
 
 
-def test_the_pads_kicad_says_are_starved_and_a_track_joins_are_taken_off_the_pour(
+def test_the_pads_kicad_says_are_starved_and_a_track_joins_are_joined_solidly(
     tmp_path, kicad_in_turn
 ):
     board = _clock(tmp_path)
     router = _ground_by_track(board, tmp_path)
-    both = {"violations": [STARVED_C5, STARVED_ESP1]}
-    shown = kicad_in_turn(both, both, {"violations": []})
+    shown = kicad_in_turn({"violations": [STARVED_C5, STARVED_ESP1]}, {"violations": []})
     built = board.build(tmp_path / "out", router=router)
     assert built.routed is not None and built.routed.judge == "KiCad"
-    # KiCad was asked of the run with the pour known, which it did not pass, then of
-    # the board routed again, and then of that board with the two pads off the pour.
-    assert [stage for stage, *_ in router.asked[-2:]] == ["poured", ""]
-    assert [sorted(_off_the_pour(pcb)) for pcb in shown()] == [[], [], ["C5.1", "ESP1.2"]]
-    assert built.routed.unjoined == (
-        "C5.1 is taken off the pour of GND on B.Cu, which starved its relief: a track "
-        "joins it to the rest of GND",
-        "ESP1.2 is taken off the pour of GND on B.Cu, which starved its relief: a track "
-        "joins it to the rest of GND",
+    # KiCad was asked of the run with the pour known, which stands, and then of that
+    # board with the two pads solid. Nothing is routed for them.
+    assert [stage for stage, *_ in router.asked[-1:]] == ["poured"]
+    assert [stage for stage, _ in built.routed.runs] == ["poured"]
+    assert [sorted(_solid(pcb)) for pcb in shown()] == [[], ["C5.1", "ESP1.2"]]
+    assert built.routed.solid == (
+        "C5.1 is joined solidly to the pour of GND, which starved its relief on B.Cu: it "
+        "takes more heat to solder",
+        "ESP1.2 is joined solidly to the pour of GND, which starved its relief on B.Cu: it "
+        "takes more heat to solder",
     )
-    assert built.routed.left == () and len(built.routed.cut) == 2
-    # The board written is the one KiCad passed: the two pads off the pour, and every
-    # track and the pour as routed.
-    assert sorted(_off_the_pour(built.board)) == ["C5.1", "ESP1.2"]
-    assert built.board.read_text() == shown()[-1].read_text()
-    plain = shown()[1].read_text()
-    assert built.board.read_text().replace("\t\t\t(zone_connect 0)\n", "") == plain
+    assert built.routed.left == () and built.routed.cut == () and built.routed.unjoined == ()
+    # The board written is the one KiCad passed: the two pads solid, and every track and
+    # the pour as routed.
+    assert sorted(_solid(built.board)) == ["C5.1", "ESP1.2"]
+    assert _unlettered(built.board) == _unlettered(shown()[-1])
+    plain = shown()[0].read_text()
+    assert shown()[-1].read_text().replace("\t\t\t(zone_connect 2)\n", "") == plain
     assert plain.count("(segment") == 2 and plain.count("(zone") == 1
 
 
-def test_kicad_is_asked_again_of_each_board_with_the_pads_it_named_off(tmp_path, kicad_in_turn):
+def test_kicad_is_asked_again_of_each_board_with_the_pads_it_named_solid(tmp_path, kicad_in_turn):
     board = _clock(tmp_path)
     router = _ground_by_track(board, tmp_path)
-    # With C5's pad off the pour it names ESP1's, and with both off, none.
+    # With C5's pad solid it names ESP1's, and with both, none.
     first, then = {"violations": [STARVED_C5]}, {"violations": [STARVED_ESP1]}
-    shown = kicad_in_turn(first, first, then, {"violations": []})
+    shown = kicad_in_turn(first, then, {"violations": []})
     built = board.build(tmp_path / "out", router=router)
     assert built.routed is not None
-    assert [sorted(_off_the_pour(pcb)) for pcb in shown()] == [
-        [], [], ["C5.1"], ["C5.1", "ESP1.2"],
-    ]  # fmt: skip
-    assert [line.split()[0] for line in built.routed.unjoined] == ["C5.1", "ESP1.2"]
-    assert sorted(_off_the_pour(built.board)) == ["C5.1", "ESP1.2"] and built.routed.left == ()
+    assert [sorted(_solid(pcb)) for pcb in shown()] == [[], ["C5.1"], ["C5.1", "ESP1.2"]]
+    assert [line.split()[0] for line in built.routed.solid] == ["C5.1", "ESP1.2"]
+    assert sorted(_solid(built.board)) == ["C5.1", "ESP1.2"] and built.routed.left == ()
 
 
 def test_a_pad_kicad_says_is_starved_that_no_track_joins_is_left_as_it_is(tmp_path, kicad_in_turn):
@@ -1032,7 +1051,7 @@ def test_a_pad_kicad_says_is_starved_that_no_track_joins_is_left_as_it_is(tmp_pa
 
 
 @pytest.mark.parametrize("said", ["(zone_connect 0)", "(zone_connect 2)"])
-def test_a_pad_that_says_how_it_joins_a_pour_is_not_taken_off_whatever_kicad_says(
+def test_a_pad_that_says_how_it_joins_a_pour_is_not_changed_whatever_kicad_says(
     tmp_path, kicad_in_turn, said
 ):
     board = _clock(tmp_path, said)
@@ -1041,7 +1060,7 @@ def test_a_pad_that_says_how_it_joins_a_pour_is_not_taken_off_whatever_kicad_say
     shown = kicad_in_turn(both, both, {"violations": [STARVED_C5]})
     built = board.build(tmp_path / "out", router=router)
     assert built.routed is not None
-    assert [line.split()[0] for line in built.routed.unjoined] == ["ESP1.2"]
+    assert [line.split()[0] for line in built.routed.solid] == ["ESP1.2"]
     assert [c.pads for c in built.routed.left] == [("C5.1",)]
     # C5's pad is as its footprint has it.
     (c5,) = (fp for fp in find_all(parse(built.board.read_text()), "footprint") if _ref(fp) == "C5")
@@ -1049,7 +1068,7 @@ def test_a_pad_that_says_how_it_joins_a_pour_is_not_taken_off_whatever_kicad_say
     assert len(shown()) == 3
 
 
-def test_where_kicad_is_not_installed_the_model_finds_the_starved_pad_and_it_is_taken_off(
+def test_where_kicad_is_not_installed_the_model_finds_the_starved_pad_and_it_is_joined_solidly(
     board, tmp_path
 ):
     board = _poured(board)
@@ -1061,11 +1080,11 @@ def test_where_kicad_is_not_installed_the_model_finds_the_starved_pad_and_it_is_
     # has nothing else of ground on it, and is an island that pin alone holds.
     assert [stage for stage, *_ in router.asked[-1:]] == ["poured"]
     assert built.routed.cut == () and built.routed.left == ()
-    assert built.routed.unjoined == (
-        "P1.3 is taken off the pour of GND on B.Cu, which starved its relief: a track "
-        "joins it to the rest of GND",
+    assert built.routed.solid == (
+        "P1.3 is joined solidly to the pour of GND, which starved its relief on B.Cu: it "
+        "takes more heat to solder",
     )
-    assert _off_the_pour(built.board) == ["P1.3"]
+    assert _solid(built.board) == ["P1.3"]
     # No track is changed for it, and the pour is still drawn.
     written = parse(built.board.read_text())
     assert len(find_all(written, "segment")) == 2 and len(find_all(written, "zone")) == 1
@@ -1102,8 +1121,65 @@ def test_a_board_whose_pour_starves_no_pad_is_written_as_it_was_and_kicad_asked_
     built = _poured(board).build(tmp_path / "out", router=Scripted())
     assert built.routed is not None
     assert len(shown()) == 1 and built.routed.unjoined == () and built.routed.left == ()
-    assert built.board.read_text() == shown()[0].read_text()
+    assert _unlettered(built.board) == _unlettered(shown()[0])
     assert "zone_connect" not in built.board.read_text()
+
+
+def _whole(board: Board) -> Board:
+    board.rules(track=0.25 * mm, clearance=0.2 * mm)
+    board.pour("GND", layer="B.Cu", whole=True)
+    return board
+
+
+def test_a_pour_kept_whole_has_its_layer_avoided_and_what_is_on_it_said(board, tmp_path, kicad):
+    kicad({"unconnected_items": []})
+    more = Wire("A", "B.Cu", 0.25, [(105.0, 66.0), (109.0, 66.0)])
+    router = Scripted(Run((A_ROUTE, B_ROUTE, more), (B_VIA,), 0))
+    _whole(board).route()
+    built = board.build(tmp_path / "out", router=router)
+    assert [(stage, job.avoid) for stage, job, *_ in router.asked] == [
+        ("poured", {"B.Cu": AVOID[0]})
+    ]
+    # Each net with track on the back, the most first; what is on the front is not said.
+    (left,) = built.whole
+    assert (left.net, left.layer, left.tracks) == ("GND", "B.Cu", (("B", 7.0), ("A", 4.0)))
+    bare = board.build(tmp_path / "bare", router=Scripted(Run((A_ROUTE,), (), 0)))
+    (all_,) = bare.whole
+    assert all_.tracks == () and 0 < left.share < all_.share < 1
+
+
+def test_a_connection_left_unmade_opens_the_layer_kept_for_a_pour(board, tmp_path, kicad):
+    class Closed(Scripted):
+        def route(self, job, outdir, name, stage=""):
+            super().route(job, outdir, name, stage)
+            return Run((), (), 1) if not stage.startswith("all-open") else Run((B_ROUTE,), (), 0)
+
+    kicad({"unconnected_items": []})
+    router = Closed()
+    _whole(board).route()
+    built = board.build(tmp_path / "out", router=router)
+    # Each run for what is left is with the layer open, and the last of the whole board.
+    stages = [stage for stage, *_ in router.asked]
+    assert stages == [
+        "poured", "poured-open", "poured-eased", "poured-eased-open", "all-open-poured",
+    ]  # fmt: skip
+    assert [bool(job.avoid) for _, job, *_ in router.asked[:3]] == [True, False, True]
+    assert router.asked[-1][1].avoid == {}
+    assert built.routed is not None and built.routed.unmade == 0
+    assert built.whole[0].tracks == (("B", 7.0),)
+
+
+def test_what_is_left_of_a_pour_kept_whole_is_said_of_tracks_drawn_by_hand(board, tmp_path):
+    _whole(board).track((105.0, 62.0), (112.0, 62.0), 0.25, "B", "B.Cu")
+    built = board.build(tmp_path / "out")
+    assert built.routed is None and built.whole[0].tracks == (("B", 7.0),)
+
+
+def test_a_board_that_keeps_no_pour_whole_avoids_no_layer(board, tmp_path, kicad):
+    kicad({"unconnected_items": []})
+    router = Scripted()
+    built = _poured(board).build(tmp_path / "out", router=router)
+    assert router.asked[0][1].avoid == {} and built.whole == ()
 
 
 class Fencing:
@@ -1282,32 +1358,28 @@ def test_kicad_is_asked_of_a_join_with_the_pad_off_its_pour_and_its_word_stands(
     assert len(built.routed.cut) == 2 and built.routed.left == ()
     assert built.routed.taken_off == ("C5.1",) and len(built.routed.unjoined) == 1
     assert len(built.routed.joined) == 1
-    assert built.board.read_text() == shown()[-1].read_text()
+    assert _unlettered(built.board) == _unlettered(shown()[-1])
 
 
-def test_a_join_kicad_finds_nothing_unconnected_of_and_a_relief_starved_is_not_kept(
+def test_a_join_is_kept_whose_check_finds_only_a_relief_starved_that_its_track_joins(
     tmp_path, kicad_in_turn
 ):
-    board = _clock(tmp_path)
-    router = Fencing(board, tmp_path)
     apart = {"type": "unconnected_items", "severity": "error",
              "description": "Missing connection between items",
              "items": [{"description": "PTH pad 1 [GND] of C5"},
                        {"description": "Zone [GND] on B.Cu, priority 0"}]}  # fmt: skip
-    # KiCad's second report, of the join, has nothing unconnected and a relief starved
-    # at a pad the join did not touch.
-    shown = kicad_in_turn({"unconnected_items": [apart], "violations": []},
-                          {"unconnected_items": [], "violations": [STARVED_ESP1]})  # fmt: skip
+    first = {"unconnected_items": [apart], "violations": []}
+    # KiCad's second report, of the join, has nothing unconnected and a relief starved: at
+    # the pad the join ends at, which its track joins as well.
+    board = _clock(tmp_path)
+    router = Fencing(board, tmp_path)
+    kicad_in_turn(first, {"violations": [STARVED_ESP1]}, {"violations": []})
     built = board.build(tmp_path / "out", router=router)
     assert built.routed is not None and built.routed.judge == "KiCad"
-    # As with the first run, what KiCad passes has no relief starved either: a track
-    # for ground would not mend that one, so no join is asked for again, nothing of
-    # this one is kept, and ground gives up its pour.
-    assert [stage for stage, _ in router.asked[-3:]] == ["poured", "poured-join", ""]
-    assert [sorted(_off_the_pour(pcb)) for pcb in shown()] == [[], ["C5.1"], []]
-    assert built.routed.joined == () and built.routed.taken_off == ()
-    assert [c.starved for c in built.routed.cut] == [False, True]
-    assert _off_the_pour(built.board) == []
+    assert [stage for stage, _ in router.asked[-2:]] == ["poured", "poured-join"]
+    assert len(built.routed.joined) == 1 and built.routed.taken_off == ("C5.1",)
+    assert [line.split()[0] for line in built.routed.solid] == ["ESP1.2"]
+    assert _off_the_pour(built.board) == ["C5.1"] and _solid(built.board) == ["ESP1.2"]
 
 
 def _isle(ref: str) -> str:
@@ -1450,7 +1522,10 @@ def test_the_corpus_build_says_each_pad_taken_off_its_pour(tmp_path, monkeypatch
     kept = "GND keeps its pour: 1 via joins what was cut off to the rest of GND"
     routed = Routed((), (), (("", Run((), (), 0)),), left=(left,), unjoined=(line,),
                     judge="model", kept_out=(in_it,), joined=(kept,))  # fmt: skip
-    made = SimpleNamespace(routed=routed, solution=SimpleNamespace(poses={}, chosen=()))
+    sewn = Stitched("GND", ((1.0, 2.0),))
+    whole = Kept("GND", "B.Cu", 0.9, (("B", 4.0),))
+    made = SimpleNamespace(routed=routed, solution=SimpleNamespace(poses={}, chosen=()),
+                           stitched=(sewn,), whole=(whole,), unprinted=(), tight=())  # fmt: skip
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "board.py").write_text(
         "from types import SimpleNamespace\n"
@@ -1464,9 +1539,11 @@ def test_the_corpus_build_says_each_pad_taken_off_its_pour(tmp_path, monkeypatch
     assert said["unjoined"] == [line] and said["left"] == [str(left)]
     assert said["kept_out"] == [in_it] and said["joined"] == [kept]
     printed = capsys.readouterr().out.splitlines()
-    assert f"    {kept}" in printed
+    assert f"    {kept}" in printed and f"    {sewn}" in printed
+    assert said["stitched"] == ["1 via stitches the pours of GND"]
     assert f"    {line}" in printed and f"    left on the board as built: {left}" in printed
     assert f"    {in_it}" in printed
+    assert said["whole"] == [str(whole)] and f"    {whole}" in printed
 
 
 def test_the_model_is_asked_again_of_the_board_with_each_pad_it_named_off(
@@ -1479,7 +1556,7 @@ def test_the_model_is_asked_again_of_the_board_with_each_pad_it_named_off(
     seen: list[list[str]] = []
 
     def starved(items, *fill_as):
-        """The model's own word, and with the header's pin off the pour, the
+        """The model's own word, and with the header's pin solid, the
         resistor's pad as well: what it was shown each time is kept."""
         off = [f"{_ref(fp)}.{pad[1]}" for fp in items if fp[0] == "footprint"
                for pad in find_all(fp, "pad") if find(pad, "zone_connect") is not None]  # fmt: skip
@@ -1491,8 +1568,8 @@ def test_the_model_is_asked_again_of_the_board_with_each_pad_it_named_off(
     built = board.build(tmp_path / "out", router=router)
     assert built.routed is not None and built.routed.judge == "model"
     assert seen == [[], ["P1.3"], ["P1.3", "R1.2"]]
-    assert [line.split()[0] for line in built.routed.unjoined] == ["P1.3", "R1.2"]
-    assert sorted(_off_the_pour(built.board)) == ["P1.3", "R1.2"] and built.routed.left == ()
+    assert [line.split()[0] for line in built.routed.solid] == ["P1.3", "R1.2"]
+    assert sorted(_solid(built.board)) == ["P1.3", "R1.2"] and built.routed.left == ()
 
 
 # A heatsink in the mounting hole's place: 12 by 8 mm about (120, 66), from 114 to 126 mm
@@ -1623,13 +1700,14 @@ def test_a_pour_does_not_fill_under_something_fixed_on_the_face_kept_clear(sunk,
         over = {layer: False for layer in ("F.Cu", "B.Cu")}
         for _, layer, piece in fills(items, outline, 0.5):
             over[layer] = over[layer] or piece.contains(At(120, 64))
-        # And the pour the router is told of is the same.
+        # And the pour the router is told of is the same, of the two faces the one with more
+        # copper: the back, where nothing is kept clear and the two are alike.
         told = {layer: False for layer in ("F.Cu", "B.Cu")}
         for _, layer, plane in router.asked[0][1].planes:
             xs, ys = [x for x, _ in plane], [y for _, y in plane]
             told[layer] = told[layer] or (min(xs) < 114 and max(xs) > 126
                                           and min(ys) < 62 and max(ys) > 70)  # fmt: skip
-        assert all(told.values())
+        assert told == {"F.Cu": False, "B.Cu": True}
         return over
 
     assert filled(False) == {"F.Cu": True, "B.Cu": True}
@@ -1767,3 +1845,217 @@ def test_the_router_is_given_the_board_as_it_is_drawn(board, inputs, tmp_path):
     )
     assert job.outline == notched
     assert job.cutouts == [[(132.0, 60.0), (136.0, 60.0), (136.0, 64.0), (132.0, 64.0)]]
+
+
+def _references(built: Built) -> dict[str, Node]:
+    """Each footprint's reference as it is on the board written."""
+    found = {}
+    for part in find_all(parse(built.board.read_text()), "footprint"):
+        text = next(p for p in find_all(part, "property") if p[1] == "Reference")
+        found[str(text[2])] = text
+    return found
+
+
+def _on(text: Node) -> str:
+    layer = find(text, "layer")
+    assert layer is not None
+    return str(layer[1])
+
+
+def test_a_build_moves_each_reference_off_the_pads(board, tmp_path):
+    """Every reference of this board's library is drawn over its part's first pad."""
+    built = board.build(tmp_path / "out")
+    assert built.unprinted == ()
+    written = _references(built)
+    assert {ref: _on(text) for ref, text in written.items()} == {
+        "U1": "F.SilkS", "P1": "F.SilkS", "R1": "F.SilkS", "REF**": "F.Fab"}  # fmt: skip
+    for ref in ("U1", "P1", "R1"):
+        at = find(written[ref], "at")
+        assert at is not None and at[1:3] != ["0", "0"]
+
+
+def test_a_build_puts_no_reference_under_another_part(board, tmp_path):
+    def at(name: str) -> tuple[float, float]:
+        parts = find_all(parse(board.build(tmp_path / name).board.read_text()), "footprint")
+        r1 = next(fp for fp in parts if _ref(fp) == "R1")
+        text = next(p for p in find_all(r1, "property") if p[1] == "Reference")
+        where = find(text, "at")
+        assert where is not None
+        return board_xy(r1, float(where[1]), float(where[2]))
+
+    x, y = at("one")
+    board.footprint(parse(f'(footprint "Case" (layer "F.Cu") (at {x} {y}) '
+                          '(property "Reference" "X1" (at 0 0) (layer "F.Fab")) (fp_rect '
+                          '(start -0.5 -0.5) (end 0.5 0.5) (layer "F.Fab")))'))  # fmt: skip
+    assert math.dist(at("two"), (x, y)) > 1
+
+
+def test_a_reference_with_no_clear_place_is_on_the_fabrication_layer_and_said(board, tmp_path):
+    # Vias with their mask open, all over: nowhere is there room for a text.
+    for x in range(101, 140):
+        for y in range(51, 80):
+            board.via((x, y), 0.8, 0.4, "GND", tented=False)
+    built = board.build(tmp_path / "out")
+    assert "R1's reference has no clear place on the silkscreen: it is on F.Fab, and not " \
+           "printed" in built.unprinted  # fmt: skip
+    assert len(built.unprinted) == 3  # the hole's REF** is no part's, and is not said
+    assert {_on(text) for text in _references(built).values()} == {"F.Fab"}
+
+
+def test_a_reference_nobody_gave_is_not_printed(board, tmp_path):
+    board.hole("Mech:M3", (105, 76), ref="H***")
+    board.hole("Mech:M3", (120, 76), ref="H1")
+    built = board.build(tmp_path / "out")
+    assert {ref: _on(text) for ref, text in _references(built).items() if "H" in ref} == {
+        "H***": "F.Fab", "H1": "F.SilkS"}  # fmt: skip
+    assert built.unprinted == ()
+
+
+def test_a_build_leaves_the_boards_own_holes_as_they_were(board, tmp_path):
+    before = dumps(board.sexpr())
+    first = board.build(tmp_path / "one").board.read_bytes()
+    assert dumps(board.sexpr()) == before
+    assert board.build(tmp_path / "two").board.read_bytes() == first
+
+
+def _texts(built: Built) -> dict[str, Node]:
+    return {str(t[1]): t for t in find_all(parse(built.board.read_text()), "gr_text")}
+
+
+def test_labels_are_printed_where_their_parts_are_and_before_the_references(
+    board, inputs, tmp_path
+):
+    p1 = board["P1"]
+    board.label(p1, {1: "SIG", 2: "BIAS"})
+    board.label(p1.pin(3))
+    board.label(board["R1"], "PULL")
+    built = board.build(tmp_path / "out")
+    texts = _texts(built)
+    assert list(texts) == ["SIG", "BIAS", "GND", "PULL"] and built.unprinted == ()
+    placed = {_ref(fp): fp for fp in find_all(parse(built.board.read_text()), "footprint")}
+    pins = [pad_xy(placed["P1"], n) for n in "123"]
+    run = 0 if pins[0][1] == pins[1][1] else 1
+    at = [[float(v) for v in (find(texts[t], "at") or [])[1:3]] for t in ("SIG", "BIAS", "GND")]
+    assert [a[run] for a in at] == pytest.approx([p[run] for p in pins])
+    assert len({a[1 - run] for a in at}) == 1
+    # The same said the other way about, by hand, is the same board.
+    other = Board.from_inputs(inputs)
+    other.annotate(other["U1"], antenna=((6 * mm, -4 * mm), (9 * mm, -1 * mm)))
+    other.label(other["R1"], "PULL")
+    other.label(other["P1"], {3: "GND", 2: "BIAS"})
+    other.label(other["P1"].pin(1), "SIG")
+    other.add(*(s for s in board.statements() if not isinstance(s, Label)))
+    assert (
+        other.build(tmp_path / "other", "breakout").board.read_bytes() == built.board.read_bytes()
+    )
+
+
+def test_a_label_with_no_clear_place_is_not_printed_and_is_said(board, tmp_path):
+    for x in range(101, 140):
+        for y in range(51, 80):
+            board.via((x, y), 0.8, 0.4, "GND", tented=False)
+    board.label(board["P1"].pin(1), "SIG")
+    at = _line_no() - 1
+    built = board.build(tmp_path / "out")
+    assert built.unprinted[0] == (f'P1.1\'s label "SIG" ({HERE}:{at}) has no clear place by it '
+                                  "on the silkscreen: it is not printed")  # fmt: skip
+    assert _texts(built) == {}
+
+
+def test_a_pin_labelled_two_ways_is_not_built(board, tmp_path):
+    board.label(board["P1"].pin(1), "SIG")
+    board.label(board["P1"], {1: "IN"})
+    with pytest.raises(BuildError, match="P1: label of pin 1 is SIG"):
+        board.build(tmp_path)
+
+
+def _vias(written: Path) -> list[tuple[float, float]]:
+    return [(float(at[1]), float(at[2])) for via in find_all(parse(written.read_text()), "via")
+            if (at := find(via, "at")) is not None]  # fmt: skip
+
+
+def test_a_net_poured_on_both_faces_is_stitched_round_what_was_routed(board, tmp_path):
+    from shapely.geometry import LineString
+    from shapely.geometry import Point as At
+
+    board.stitch("GND", every=4 * mm)  # before its pours are said
+    _poured(board).pour("GND", layer="F.Cu")
+    across = Wire("A", "B.Cu", 0.25, [(101.0, 70.0), (139.0, 70.0)])
+    built = board.build(tmp_path / "one", router=Scripted(Run((across,), (B_VIA,), 0)))
+    (stitched,) = built.stitched
+    assert built.routed is not None and built.routed.vias == (B_VIA,)
+    assert _vias(built.board) == [B_VIA.at, *stitched.vias]
+    assert len(stitched.vias) > 30 and stitched.net == "GND"
+    track = LineString(across.points).buffer(0.125)
+    for p in stitched.vias:
+        assert track.distance(At(p)) >= 0.4 + 0.2
+        assert At(136, 76).distance(At(p)) >= 0.4 + 1.6 + 0.25  # the mounting hole
+        assert At(B_VIA.at).distance(At(p)) >= 0.4 + 0.4 + 0.2
+        assert 100.9 <= p[0] <= 139.1 and 50.9 <= p[1] <= 79.1
+    # The class's via, on the net, and the same files built again.
+    via = find_all(parse(built.board.read_text()), "via")[-1]
+    assert [float(str(find(via, k)[1])) for k in ("size", "drill")] == [0.8, 0.4]  # type: ignore[index]
+    again = board.build(tmp_path / "two", router=Scripted(Run((across,), (B_VIA,), 0)))
+    assert again.board.read_bytes() == built.board.read_bytes()
+
+
+def test_what_kicad_is_shown_has_the_vias_of_the_board_that_is_written(board, tmp_path, kicad):
+    kicad({"unconnected_items": []})
+    board.stitch("GND")
+    _poured(board).pour("GND", layer="F.Cu")
+    built = board.build(tmp_path / "out", router=Scripted(Run((B_ROUTE,), (B_VIA,), 0)))
+    asked = tmp_path / "out" / "breakout-poured-check.kicad_pcb"
+    assert _unlettered(asked) == _unlettered(built.board)
+    assert len(_vias(asked)) > 10
+
+
+def test_a_piece_of_pour_a_via_joins_is_not_routed_again(tmp_path):
+    board, at = _isles(tmp_path)
+    board.pour("GND", layer="F.Cu")
+    # Fenced in on both faces, the two pads are apart from the rest on each. The fence on
+    # the front is further out, so the piece in it lies over the rest of the back.
+    (x0, y0), (x1, y1) = (at["I1"][0] - 4, at["I1"][1] - 4), (at["I2"][0] + 4, at["I2"][1] + 4)
+    out = Wire("A", "F.Cu", 0.25, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
+    fence = [*_fenced(at["I1"], at["I2"], open_left=False), out]
+    asked = InTurns(fence, [])
+    with pytest.raises(IndexError):  # it is asked to join them by a track
+        board.build(tmp_path / "apart", router=asked)
+    board.stitch("GND")
+    router = InTurns(fence, [])
+    built = board.build(tmp_path / "sewn", router=router)
+    assert [stage for stage, _ in router.asked] == ["poured"]
+    assert built.routed is not None and built.routed.cut == ()
+
+
+def test_a_board_that_is_not_routed_is_stitched_round_what_it_has(board, tmp_path):
+    board.rules(track=0.25 * mm, clearance=0.2 * mm)
+    board.pour("GND", layer="B.Cu")
+    board.pour("GND", layer="F.Cu")
+    board.stitch("GND")
+    board.track((120.0, 51.0), (120.0, 79.0), 5, "A", "B.Cu")
+    built = board.build(tmp_path / "out")
+    (stitched,) = built.stitched
+    assert built.routed is None and list(stitched.vias) == _vias(built.board)
+    assert stitched.vias and not [x for x, _ in stitched.vias if 117 < x < 123]
+
+
+def test_a_stitch_that_cannot_be_is_not_built_and_says_its_line(board, tmp_path):
+    board.stitch("GND", every=0.9 * mm)
+    line = _line_no() - 1
+    said = f"stitch(GND, every=0.9 mm) ({HERE}:{line})"
+    with pytest.raises(BuildError) as told:
+        board.build(tmp_path / "out")
+    assert told.value.problems == (
+        "stitch(GND, every=0.9 mm): GND has no pour on F.Cu or B.Cu to stitch: say "
+        f'board.pour("GND", layer="F.Cu") and board.pour("GND", layer="B.Cu") ({HERE}:{line})',
+        f"{said} needs the board's rules: say rules(track=, clearance=)",
+    )
+    board.pour("GND", layer="B.Cu")
+    board.pour("GND", layer="F.Cu")
+    board.rules(track=0.25 * mm, clearance=0.2 * mm)
+    with pytest.raises(BuildError) as told:
+        board.build(tmp_path / "out")
+    assert told.value.problems == (
+        f"{said}: vias 0.8 mm across, kept 0.2 mm from each other, are no nearer than 1 mm",
+    )
+    assert not (tmp_path / "out").exists()

@@ -1,0 +1,193 @@
+{
+ "left_out": [
+  {
+   "source": "usb-parallel",
+   "target": "W2",
+   "why": [
+    "J1 hangs over an edge, its pads take 50.80 mm along it, and the longest straight edge of a board of 68.60 x 41.04 mm is 39.04 mm"
+   ]
+  },
+  {
+   "source": "usb-serial-card",
+   "target": "H2",
+   "why": [
+    "P1: its pads take 2.03 x 100.79 mm, and no place on a board of 74.98 x 46.23 mm has that 0.5 mm from the edge",
+    "P1 hangs over an edge, its pads take 100.79 mm along it, and the longest straight edge of a board of 74.98 x 46.23 mm is 74.98 mm"
+   ]
+  },
+  {
+   "source": "usb-parallel",
+   "target": "S2",
+   "why": [
+    "J1: its pads take 50.80 x 4.21 mm, and no place on a board of 44.10 x 51.30 mm has that 0.5 mm from the edge",
+    "J1 hangs over an edge, its pads take 50.80 mm along it, and the longest straight edge of a board of 44.10 x 51.30 mm is 49.30 mm"
+   ]
+  },
+  {
+   "source": "usb-serial-card",
+   "target": "S2",
+   "why": [
+    "P1: its pads take 2.03 x 100.79 mm, and no place on a board of 93.73 x 29.72 mm has that 0.5 mm from the edge",
+    "P1 hangs over an edge, its pads take 100.79 mm along it, and the longest straight edge of a board of 93.73 x 29.72 mm is 93.73 mm"
+   ]
+  },
+  {
+   "source": "usb2serial",
+   "target": "P",
+   "why": [
+    "it has no resistor or capacitor in 0805 or 1206: it would be the board it is"
+   ]
+  },
+  {
+   "source": "qrp-swr-meter",
+   "target": "P",
+   "why": [
+    "it has no resistor or capacitor in 0805 or 1206: it would be the board it is"
+   ]
+  },
+  {
+   "source": "BB-PWR-8009",
+   "target": "H2",
+   "by": "musts",
+   "why": [
+    "its headers must be 7.62 mm apart across the board, each 1.80 mm wide over its pads, and 7.62 + 1.80 + 2 x 0.5 = 10.42 mm: the board is 8.23 mm wide"
+   ]
+  },
+  {
+   "source": "BB-PWR-8009",
+   "target": "S2",
+   "by": "musts",
+   "why": [
+    "its headers must be 7.62 mm apart across the board, each 1.80 mm wide over its pads, and 7.62 + 1.80 + 2 x 0.5 = 10.42 mm: the board is 10.29 mm wide"
+   ]
+  },
+  {
+   "source": "esp12-breakout",
+   "target": "H2",
+   "by": "musts",
+   "why": [
+    "U1 must face the top edge, and is 18.40 mm across its pads so: 18.40 + 2 x 0.5 = 19.40 mm, and the board is 19.20 mm wide"
+   ]
+  },
+  {
+   "source": "usb-serial-card",
+   "target": "C2",
+   "by": "musts",
+   "why": [
+    "P1 must hang 6.84 mm over the bottom edge, so its pads are 2.79 to 4.83 mm in from it. They are 100.79 mm long, and the corner that is cut off is 8.25 mm high: there the board is 95.89 mm wide"
+   ]
+  },
+  {
+   "source": "rxadc",
+   "target": "W",
+   "by": "musts",
+   "why": [
+    "its two headers must be 22.86 mm apart along the right edge, each 14.40 mm long over its pads: 22.86 + 14.40 + 2 x 0.5 = 38.26 mm, and that edge is 31.29 mm"
+   ]
+  },
+  {
+   "source": "rxadc",
+   "target": "S",
+   "by": "musts",
+   "why": [
+    "its two headers must be 22.86 mm apart along the right edge, each 14.40 mm long over its pads: 22.86 + 14.40 + 2 x 0.5 = 38.26 mm, and that edge is 37.16 mm"
+   ]
+  },
+  {
+   "source": "rxadc",
+   "target": "C",
+   "by": "musts",
+   "why": [
+    "its two headers must be 22.86 mm apart along the right edge, each 14.40 mm long over its pads: 22.86 + 14.40 + 2 x 0.5 = 38.26 mm, and that edge is 39.12 - 6.55 = 32.56 mm. Their pads are no more than 4.99 mm in from it, and the corner cut off is 6.55 mm wide"
+   ]
+  },
+  {
+   "source": "usb2serial",
+   "target": "H",
+   "by": "musts",
+   "why": [
+    "P3 must be along the bottom edge, no more than 2.3 mm in to its pins' middles, and is 14.43 mm long over its pads: 14.43 + 2 x 0.5 = 15.43 mm, and the board is 14.40 mm wide"
+   ]
+  },
+  {
+   "source": "usb2serial",
+   "target": "C",
+   "by": "musts",
+   "why": [
+    "P3 must be along the bottom edge, no more than 2.3 mm in to its pins' middles, and is 14.43 mm long over its pads: 14.43 + 2 x 0.5 = 15.43 mm, and the board is 18.00 - 3.60 = 14.40 mm wide there: the corner cut off is 3.60 mm high, and the pads are no more than 3.32 mm in"
+   ]
+  }
+ ],
+ "made": [
+  {
+   "source": "esp12-breakout",
+   "target": "C2",
+   "what": "6.67 mm off the lower left corner, with 0 holes in it (lower right 0, lower left 0, upper right 0, upper left 0)"
+  },
+  {
+   "source": "nextbusclock",
+   "target": "C2",
+   "what": "17.14 mm off the lower left corner, with 0 holes in it (lower right 0, lower left 0, upper right 0, upper left 0)"
+  },
+  {
+   "source": "BB-PWR-8009",
+   "target": "C2",
+   "what": "2.86 mm off the lower left corner, with 0 holes in it (lower right 0, lower left 0, upper right 0, upper left 0)"
+  },
+  {
+   "source": "DualLM317BenchSupply",
+   "target": "C2",
+   "what": "24.77 mm off the lower left corner, with 1 holes in it (lower right 1, lower left 1, upper right 1, upper left 1)"
+  },
+  {
+   "source": "SparkFun",
+   "target": "C2",
+   "what": "6.35 mm off the lower left corner, with 1 holes in it (lower right 1, lower left 1, upper right 1, upper left 1)"
+  },
+  {
+   "source": "fan",
+   "target": "C2",
+   "what": "9.25 mm off the lower left corner, with 1 holes in it (lower right 1, lower left 1, upper right 1, upper left 1)"
+  },
+  {
+   "source": "motor-driver",
+   "target": "C2",
+   "what": "6.25 mm off the lower left corner, with 1 holes in it (lower right 1, lower left 1, upper right 1, upper left 1)"
+  },
+  {
+   "source": "solar-charger",
+   "target": "C2",
+   "what": "11.75 mm off the lower left corner, with 0 holes in it (lower right 0, lower left 0, upper right 0, upper left 0)"
+  },
+  {
+   "source": "usb-parallel",
+   "target": "C2",
+   "what": "12.25 mm off the upper right corner, with 0 holes in it (lower right 0, upper right 0)"
+  },
+  {
+   "source": "usb-serial-card",
+   "target": "C2",
+   "what": "8.25 mm off the lower left corner, with 0 holes in it (lower right 0, lower left 0, upper right 0, upper left 0)"
+  },
+  {
+   "source": "usb2serial",
+   "target": "C",
+   "what": "3.60 mm off the lower right corner, with 0 holes in it (lower right 0, lower left 0, upper right 0, upper left 0)"
+  },
+  {
+   "source": "qrp-swr-meter",
+   "target": "C",
+   "what": "10.30 mm off the lower right corner, with 0 holes in it (lower right 0, lower left 0, upper right 0, upper left 0)"
+  },
+  {
+   "source": "rxadc",
+   "target": "C",
+   "what": "6.55 mm off the lower right corner, with 0 holes in it (lower right 0, lower left 0, upper right 0, upper left 0)"
+  },
+  {
+   "source": "rxadc",
+   "target": "P",
+   "what": "3 of Capacitors_SMD:C_0805_HandSoldering is Capacitors_SMD:C_0603_HandSoldering, from a123-battery-integration_BCM"
+  }
+ ]
+}

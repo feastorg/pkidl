@@ -1,0 +1,66 @@
+CAMPER VAN LIFT BED CONTROLLER
+
+PURPOSE
+Two PA-09 actuators raise and lower a bed in step; four
+steppers extend and retract its side spans. A person holds a
+momentary rocker; an RGB light shows state. A host may command
+it over I2C. No motion at power-up, reset or with a blank MCU.
+
+SUPPLY
+- 12 V van battery, 9-16 V. External 10 A fuse, 16 AWG.
+  Copper, connector: 15 A for minutes.
+- Survives reversal and surges: parts on 12 V must stand
+  the 16 V TVS's clamp voltage (about 26 V).
+- 3.3 V, 150 mA: MCU, logic, isolator inside, halls.
+- QWIIC 3.3 V comes from the host, feeds only the isolator's
+  outer side. Host alone: board dead, bus not held down.
+  Battery alone: works fully.
+- Debugger must not feed motors.
+
+CONNECTORS
+- QWIIC x2 (JST SH, chained): 1 GND, 2 3.3V, 3 SDA, 4 SCL.
+  Its GND must not meet board GND, screws included.
+- Power (JST VH): 1 GND, 2 12V.
+- Lift x2, to plug 39-01-2065, per PA-09 data sheet: 1 hall 2,
+  2 GND, 3 +5V, 4 M+ (extend), 5 M- (retract), 6 hall 1. Plug
+  front, latch up: 4 5 6 over 1 2 3. Match by cavity; header
+  numbering may differ. Motor 1.2-1.5 A idle, 4 A full load.
+  Hall levels must be safe for the MCU.
+- Span x4 (JST XH): A1 A2 B2 B1; one coil per pair.
+- Limit (XH): GND, A, B.
+- Control (XH): GND, RAISE, LOWER, LED R, G, B.
+- SWD, TC2030-NL: 1 VCC, 2 SWDIO, 3 nRESET, 4 SWCLK, 5 GND,
+  6 SWO.
+- Serial header (unfitted): GND 3V3 RST BT0 RX TX, 3.3 V.
+Switch inputs need pull-ups, filtering, ESD tolerance.
+
+MAIN PARTS
+- STM32C031: decoupling, reset, boot choice; UART and I2C on
+  ROM bootloader pins; halls on interrupt or timer
+  pins.
+- ISO1640: side 1 (3.0-5.5 V, max 80 pF, 3.5 mA) inside; side
+  2 (max 400 pF) to the cable. Pull-ups on both. Side 1 low is
+  0.65 V; the MCU must read that as low.
+- DRV8874 x2: PWM mode; asleep until firmware runs; limit
+  3.2 A (470 ohm, 3.3 V); fault to the MCU; charge pump
+  parts; bulk capacitor.
+- DRV8434S x4: SPI, max 2.5 A peak, 1.8 A rms. Chip select
+  must go high between 16-bit frames. Stall sensing needs
+  smart tune ripple decay and a moving motor.
+- Driver thermal pads: vias, wide copper.
+
+FIT AND REACH
+175 x 40 mm, four M2.5 holes. Latches and plugs need room at
+the edges; debug pads, clear space above.
+
+ON PURPOSE
+STEP/DIR unused. Lift limit (3.2 A) below the actuator's
+4 A full load: confirm.
+
+TO ASK
+- Bed weight, actuator force version (sets pulses per inch);
+  do its halls work at 3.3 V?
+- Stepper type; do lifts and spans run together?
+- Which limit is A? If a hall fails? Manual lowering?
+- LED common to GND or 3.3 V? Standby drain?
+- Enclosure, heat?

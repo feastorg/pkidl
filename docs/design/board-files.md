@@ -70,6 +70,10 @@ Under thirty lines, blank ones counted; no coordinates except the outline's (fro
 | `3 * mm`, `0.1 * inch` | lengths with their unit | yes (`pkidl.units`); the calls that draw copper directly still take millimetres as numbers |
 | `board.rules(...)` | design rules from intent | yes: a statement, said once; the build writes them into the project and routes to them. `assembly="hand"` keeps parts far enough apart to solder, which placement holds |
 | `board.pour("GND", layer=)` | whole-layer pour | yes: a statement, drawn when it is said; its net and layer are ones the board has |
+| `board.stitch("GND", every=5 * mm)` | vias that join a net's pours on the two faces | yes: a statement about a net poured on both faces; the vias go in once the board is routed (`pkidl.stitch`), and the build's result says how many |
+
+| `board.pour("GND", layer=, whole=True)` | a layer kept for its pour | yes: other nets' tracks cost the router many times their length there, and the build's result has what is on the layer all the same and how much of the pour is left |
+| `board.pour("VIN", layer=, around=[q1, q3, c115.pin(1)])` | a pour round some parts | yes: a statement, drawn when the parts are placed; two of different nets share the room between them, and a path both ends of which it takes in is carried by it |
 | `board.route()` | staged routing | yes: a statement; the build has a router (`pkidl.route.Freerouting` unless given another) route the board, with its pours known and checked (`pkidl.routing`) |
 | the build and the scorecard | KiCad files, refill, DRC, measures | yes: `board.build(dir)` writes the board and its project; `just corpus` builds each `board.py`, has KiCad refill and check it, and scores it under its reference |
 
@@ -136,6 +140,8 @@ the board is the build's.
   or the part is as far in as keeps its copper the distance the board's `rules(edge=)`
   say from it, whichever is further, and the choices say which. Along the edge it is
   centred. Two edges are a corner.
+- `overhang=` with `against=` an edge, in place of `inset=`: past the edge ("As built, a
+  part past the edge", below).
 - `facing=` an edge: the side that is up in the library footprint is turned to it.
 - `outward=` a side of the part, with `against=` an edge: that side is the one at the
   edge. A side is named once, by where it is on the footprint as it is drawn:
@@ -232,8 +238,9 @@ the board is the build's.
   drawing. A footprint with neither a courtyard nor a fabrication drawing has its body
   on the silk, as older libraries draw it, and its outline takes that in: seven of the
   fan controller's ten footprints are such, its fan headers among them, whose housing
-  reaches 2.4 mm past their pads. What follows from it and is not settled: a connector
-  drawn to overhang the board's edge is now off the board (#34), a through-hole part's
+  reaches 2.4 mm past their pads. A connector
+  drawn to overhang the board's edge is off the board unless it is said to (`overhang=`,
+  below). What follows from it and is not settled: a through-hole part's
   housing on the front keeps parts off the back beneath it (#35), and a row moved in
   for its copper can meet a hole it cleared (#36).
 - `align`: the parts' first pins are a whole number of grid steps apart. Checked, not
@@ -800,6 +807,44 @@ a thickness that is not more than nothing is refused.
   it at `rules(track=)`, and that is the board where it leaves fewer unmade
   (`docs/design/path-widths.md`). The path's tracks are then a KiCad group the rules file
   holds to the width, in place of a class.
+- **A pin with no room for it is said** (#156, `pkidl.reach`). A track ends at the middle of
+  a pad. The widest that can leave it by one of its sides is twice the distance from that way
+  out to the nearest copper of another net, less the clearance. That is worked out for each
+  pin a path goes to before the router is run, and `Built.tight` has each that comes to less
+  than the path's width. Freerouting 2.5.0 keeps a hair more than the clearance: in 0.5 mm
+  of room between two pads it brought in a track of 0.496 mm and not one of 0.498 mm
+  (2026-12-22), so 4 µm are taken off.
+- **The way in to such a pin is narrower, and nothing else is.** The nets with one are
+  routed first, by a run let narrow a track into a pin. Freerouting does that where it need
+  not and for longer than it must, and to every net it lays, so no other run is let. Each
+  stretch it hands back narrower than its class is made the class's width wherever there is
+  room for that, and as wide as there is room for where there is not. One still narrow more
+  than 2 mm from the copper of a pin with no room has the run thrown away. A stub drawn
+  from the pin and given as fixed copper was tried first: Freerouting did not reliably take
+  a wide track up from the end of one. That run is made once in a build for a net. What it
+  laid from a pin to where there is 0.1 mm to spare each side of the track is fixed in every
+  later run; the rest is what the next run starts from, and may be moved.
+
+  What is left narrow is a group in KiCad for each pin,
+  `in to U1.17`, with a rule after the class's that holds it to the width it was laid.
+  `Built.tight` and the path's reading say how narrow and how long. Nothing here reckons
+  what that stretch warms by: only that it is short, and between a pad and wide copper.
+
+  On `bldc-gimbal-1d`, laid out by relation, four paths of 1.5 A at the default 10 °C need
+  0.562 mm, and go to a TSSOP with room for 0.496 mm. Eight connections were unmade and
+  none of the paths was made. Now one is, on another net, which is what `rise=20 * degC`
+  leaves at 0.308 mm, and all four paths are made: 0.034, 0.081, 0.081 and 0.726 mm narrow
+  at the path's own pins, 0.176 mm of the last past its pad. KiCad 10.0.8 has the same four
+  errors of both boards, holes with no ring, and with the groups taken out nine more, one
+  for each stretch in them (2026-12-22).
+
+  The same board with ground poured on both faces and stitched, the back kept `whole`, is why
+  only the way in is fixed. The run for what was left unmade was given the narrowed nets'
+  track twice, fixed and loose, and did not finish a pass in 50 s. With it once, and all of
+  it fixed, two connections were unmade after every run: one phase's track shut in two pins
+  of the driver. With only the narrow stretches fixed, a phase that was moved was not brought
+  back to its pin. With the way in fixed nothing is unmade, in 2 minutes. That is so with
+  0.1 mm to spare and with 0.2; with 0.05 some were left.
 - **Never narrower than a track.** A net whose current needs no more than
   `rules(track=)` is laid at that, in the Default class, as a net no path goes
   through is.
@@ -1046,6 +1091,35 @@ Open after this:
 - **A cut-out left unfinished is ignored**, as a stub is: three sides of a slot drawn
   inside a closed outline leave the board whole, with nothing said.
 
+**As built, a part past the edge** (#34): a USB plug or a DB25 is drawn with a body that
+has to stand past the edge to be of use. `place(j1, against=Edge.RIGHT,
+outward="socket", overhang=7 * mm)` puts its outline 7 mm past that edge, and
+`overhang=True` as far past it as its copper allows: until a pad, or a hole of it, is as
+near the edge as `rules(edge=)` let copper be. The choices say how far that is. It goes
+with `along=`, `after=` and `before=` as any part against an edge does. With nothing said,
+a part past the edge is off the board, as it was.
+
+The edge is a side of the box around the outline, as it is for `against=`, and `overhang=`
+is measured from there on an outline of any shape. The part may be past that side, and
+over what is cut out of it: a rounded corner, or a notch that opens on it. Past any other
+edge, or over a slot inside the board, it does not fit. Its pads are held to the outline
+as it is drawn, notches and all, and `overhang=True` does not look for a notch: it is
+reported where its pads are too near one. A problem says the most there is:
+
+```
+P1.5 is on or past the board's edge, and the rules keep copper 0.5 mm from it: overhang= can be 8.53525 mm at the most
+```
+
+Which way round the part is has to be said, by `outward=` or `facing=`: turned for its
+shortest connections, a plug could as well open onto the board. What of a part is past the
+edge is not counted against an `inside`.
+
+On `pcb-usb-ft245r-parallel-adapter`, whose edge narrows to a tab with rounded corners, the USB
+plug is 8.535 mm past the left edge and the DB25 14.74 mm past the right, both by
+`overhang=True`. Placed, routed and checked by KiCad 10.0.8 (2026-12-22): no error,
+nothing unconnected, and six `silk_edge_clearance` warnings, where the silk of the two
+bodies crosses the edge. That silk is the footprints' own and is left as it is.
+
 **As built, the centre and a side:** `place(u1, centre=True)` puts the middle of the
 part's outline at the middle of the board. It is one place, so an edge or `between=`
 beside it is held to it and reported where they are apart.
@@ -1207,7 +1281,19 @@ track for the net would not mend what was found (a net with no pour, a first run
 left connections unmade, a relief that is only starved), nothing laid for the join is
 kept, no pad is taken off, and the board is routed again with that net carried by
 tracks and its pour beside them, as a board was before. `Routed.cut` has what each
-check found, in order, so what a join did not mend is there twice.
+check found, in order, so what a join did not mend is there twice. Which of the two is
+the board is by what each leaves unmade: where the one with the net on tracks leaves
+more than the first had pads cut off, the first stands, with what a join did mend, and
+`Routed.again` says so.
+
+**A pour on both faces** is told to the router on one: the face kept whole, or else the
+one with more copper (`pkidl.fill.grounded`). Told of both, it takes each surface-mounted
+pad of the net as joined where it lies and then cuts the pour round it to pieces. On the
+benchmark's motor board (30 parts, 2026-12-22) that left 9 ground pads cut off on a run
+that said it had made everything, and a join asked for 14 connections: those 9, and 5
+between pieces of pour that the stitching vias joined, of which it was not told. Told of
+the back alone the router takes each pad down by a via and nothing is cut off. A join is
+told of both faces, as they then fill, and of the stitches.
 
 The board routed again is asked the same question. Each check asks KiCad afresh, so
 one can be KiCad's and the next the model's, and `Routed.judge` names who answered
@@ -1217,38 +1303,121 @@ whose relief joins a piece of pour that joins nothing else. What the check finds
 that board is in the result apart (`Routed.left`), since it is of the board that is
 written. The pour stays, and no track is changed for what is found (decided 2026-11-13).
 
-One thing is mended (decided 2026-11-14, `pkidl.routing.relieved`). A pad starved of its
-pour, and joined to its net without the pour, is taken off the pour: `(zone_connect 0)`
-on that pad in the board that is written. The piece of pour it held, now joined to
-nothing, is not filled, and no connection of the board changes. This is of the board the
-build writes, whichever way it was routed. The pours are then filled and checked again,
-by KiCad where KiCad is the judge, since a pad off a pour can change what another pad's
-relief reaches, and again until a check names no pad to take off, five checks at most.
-Each pad taken off is a line of `Routed.unjoined`:
+The router is not given a pour's every corner. The fill goes round each pad and track by
+fine arcs, and Freerouting 2.5.0 took ten times as long over a plane with all of them, a
+pass of its autorouter 20 to 30 s where it now takes 2. `write_dsn` leaves out what a
+curve can spare within 0.01 mm. The check is of the fill itself, as before.
+
+**A pour kept whole** (#46): `board.pour("GND", layer="B.Cu", whole=True)`. A track on that
+layer costs the router 12 times its length (`pkidl.routing.AVOID`), so it goes round on
+the other face, and where it must cross it does so in a short hop. An unmade connection is
+worse than a cut pour, so where a run leaves some unmade (`pkidl.routing.Sparing`):
+
+1. the router starts again from what it laid, with the layer open, and may move any of it
+   (`Job.loose`);
+2. the run is made again at 3 times the length, and what that leaves is asked for so too;
+3. where that still has connections unmade, the whole board is routed from nothing with
+   the layer open, and that is the board where it leaves fewer (`pkidl.routing.opened`),
+   which `Routed.again` says.
+
+A run that joins what a pour left cut off is not held off any layer: its tracks are of the
+pour's own net.
+
+`Built.whole` has, for each such pour, the share of it that is copper by pkidl's model and
+the track each other net has on the layer, whatever laid it. Copies of the six corpus board
+files that pour the back, as they are and with `whole=True` (2026-12-22, checked by KiCad
+10's DRC, whose fill the share is of; Freerouting on a machine shared with other work):
+
+| Board | Unmade | Other nets' track on the back, mm | Back that is copper | Vias | Track, mm | Build, s |
+|---|---|---|---|---|---|---|
+| ESP-12E breakout | 0, 0 | 69.5, 22.4 | 52%, 72% | 1, 6 | 142, 135 | 6, 7 |
+| Bus clock | 0, 0 | 599.5, 31.8 | 77%, 90% | 2, 8 | 1110, 1267 | 42, 68 |
+| Bench supply | 0, 0 | 636.4, 143.2 | 75%, 83% | 3, 24 | 1236, 1491 | 39, 44 |
+| BB-PWR-8009 | 0, 0 | 18.7, 18.7 | 59%, 59% | 6, 6 | 54, 54 | 6, 58 |
+| Mk2 power switch | 0, 0 | 167.4, 167.4 | 57%, 57% | 11, 11 | 378, 378 | 515, 1014 |
+| Fan controller | 0, 0 | 216.5, 30.9 | 80%, 86% | 42, 40 | 864, 850 | 44, 46 |
+
+The BB-PWR-8009 and the Mk2 were not made whole with the back held at either cost: each
+is the board it was, and takes longer to come to. Since #157 a path on a net with a
+layer kept whole asks no wide track of it, and the BB-PWR-8009 is routed at the first
+cost, in 9 s, to much the same: 18.9 mm of other nets' track on the back, 4 vias. What I
+tried beside it, on the ESP-12E breakout: the layer closed outright leaves 9 connections
+unmade; Freerouting's optimiser and other via costs change nothing worth having. On the
+motor board: Freerouting stops after 10 passes with no gain, which is no setting of
+2.5.0, and a limit of 8 or 14 on the passes of the first run leaves twice the track on
+the back (196 and 163 mm, for 83). The cost is not one the boards rise or fall by in
+order (the bench supply is made whole at 12 and at 2, and not at 5, 8 or 30), so 12 is
+the best of eight tried across them and no law. Freerouting 2.5.0 has to be told of the
+cost before the planes: after one it reads neither the cost nor the nets, routes nothing
+and says nothing is unrouted.
+
+**A pour round some parts** (#157): `board.pour("VIN", layer="F.Cu", around=[q1, q3, c115])`
+(`pkidl.around`). It takes parts and pins, is drawn once they are placed, and is worked
+out again at each build, so it is where they are.
+
+- **Its outline** is the hull of the net's pads on what is named, each grown by the
+  clearance. Its pads join it solidly: a relief of four half-millimetre spokes would be
+  the neck of a pour that is there to carry a current. They take more heat to solder.
+- **It fills where a pour over the whole layer would**: its priority is above the highest
+  of those.
+- **Two of different nets share the room** where their outlines come within the clearance
+  of each other: each part of it goes to the one whose pads are nearer, whatever order
+  they are said in. What each gives up, in square millimetres, is a line of
+  `Built.shared`, and so is one that other nets' pads or pours leave in pieces, with the
+  pads on each.
+- **The router** is told of it, so a pin of the net in it is joined by it. It is written as
+  an area of wiring and not as a plane, which Freerouting 2.5.0 can reach from its own
+  face only, never from the other by a via. Other nets' tracks are kept out of it by
+  strokes laid across it for the router alone (`pkidl.around.held`), which leave room by
+  each pad of another net for a via to the other face: free to cross, the router fenced
+  the solar charger's sense and battery pours into pieces with signals. A connection that
+  is left for it is asked for again with the pours open, as for a layer kept `whole`.
+- **A `path`** with both ends of a stretch in one piece of it is carried by it, and so is
+  one on a net with a layer kept `whole` for its pour. A net all of whose stretches are
+  carried has tracks as wide as any net's, not as wide as the current asks. The reading
+  has the neck of the stretch through its pour, as before, and says where it is narrower
+  than a track for the current would be: `a neck of 2 mm where 8 A needs 5.647 mm`. That
+  is a long track's width, and a neck a millimetre long is cooled by what it joins, so it
+  is said and fails nothing.
+
+The motor driver's battery and three phases are four such lines. Its driver is a TSSOP,
+and no wide track is asked for at it: the phases have necks of 0.61 to 0.79 mm, and the
+battery one of 1.92 mm, where 1.5 A needs 0.308 mm.
+
+One thing is mended (decided 2026-11-14, and as it is now 2026-12-22,
+`pkidl.routing.relieved`). A pad whose relief a pour starves, and that its net joins by
+something else, the pour on the other face, a via or a track, is joined to its pours
+solidly: `(zone_connect 2)` on that pad in the board that is written. No connection of the
+board changes, and nothing is routed again for it, whoever judges. What it costs is said:
+the pad takes more heat to solder. The pours are then filled and checked again, by KiCad
+where KiCad is the judge, since a pad joined solidly can change what another's relief
+reaches, and again until a check names no pad to change, five checks at most. Each pad is
+a line of `Routed.solid`:
 
 ```
-C5.1 is taken off the pour of GND on B.Cu, which starved its relief: a track joins it to the rest of GND
+P5.5 is joined solidly to the pour of GND, which starved its relief on F.Cu: it takes more heat to solder
 ```
 
-`Routed.left` is what the last check found. A starved pad that only the pour joins is
-there, left exactly as it was, and so is one still starved after the fifth check.
+`Routed.left` is what the last check found. A starved pad that nothing else joins is
+there, left exactly as it was, and so is one still starved after the fifth check. Named
+by KiCad of a run with the pours known, such a pad still sends the board to be routed
+again.
 
-A pad is joined to its net without the pour where the pads, tracks and vias of its net,
-as routed, are one piece with no pour among them (`pkidl.fill.spare`): the whole net,
-not the one pad, so that taking the pad off can part nothing that was joined through
-it. A net the pour partly carries has no pad taken off. A pad that says how it joins a
-pour, itself or by its footprint, is not overridden where it says none, which leaves
-nothing to take off, or solid, which has no relief to starve. Nothing in a board file
-asks for any of this: `board.pour` and `board.route` are as they were. A board with no
-pour, and one whose pours starve no pad, is written byte for byte as before.
+Whether something else joins it is asked of pkidl's model, with that relief on that face
+taken to join nothing (`pkidl.fill.otherwise`): the pad has to be with the most of its
+net's pads all the same. A pad that says how it joins a pour, itself or by its footprint,
+is not overridden. Until 2026-12-22 a pad a track joined was taken off its pour instead,
+which left a pad starved on one face and joined on the other an error by KiCad's DRC.
+Nothing in a board file asks for any of this. A board with no pour, and one whose pours
+starve no pad, is written byte for byte as before.
 
 Where the model is the judge it finds the starved pads itself, of the board that is
 written (`pkidl.fill.starved`): a pad with a relief of which a spoke has its copper,
 and fewer than two spokes reach a piece of the fill that another pad of the net is
 joined to or a via of the net is on. A piece that only the pad holds is an island, and
-spokes into it do not count. It is not asked this of a run with the pours known, where
-a starved relief by KiCad's word sends the board to be routed again and by the model's
-does not.
+spokes into it do not count. A track of the net that leads out of the pad on that face
+counts as a spoke beside one into the pour, as KiCad's does. It is not asked this of a run
+with the pours known.
 
 Who checks: KiCad, where it is installed. A build writes the board with what was
 proposed laid, has `kicad-cli pcb drc --refill-zones` fill it to the board's own rules,
@@ -1365,6 +1534,183 @@ nothing is written. A router that leaves connections unmade does not stop the bu
 its number is in the result, and KiCad's DRC judges the board. The `Board` is not
 changed by building it, so it can be built again.
 
+**As built, the silkscreen:** the last thing a build does is put each part's reference
+where it can be read (`pkidl.silk`): above, below or beside the part, off pads, holes,
+other text, the bodies of other parts and the board's edge, at the size its footprint
+gives it and then at 0.8 mm. It is no nearer to another part than to its own. One with no such place is on the fabrication layer, where
+the assembly drawing still has it, and is not printed; `Built.unprinted` says so. A
+mounting hole's `REF**` names nothing and is not printed. It is done after the board is
+routed, and moves no copper, part or via.
+
+**As built, labels:** `label` is a statement about what is printed by a pin or a part.
+
+```python
+board.label(header, {1: "5V", 2: "GND", 3: "SDA", 4: "SCL"})
+board.label(header.pin(1), "5V")  # the same, a pin at a time
+board.label(header)               # each pin by its net's name
+board.label(led, "PWR")
+```
+
+It is said of the part and not of a place, so it moves with the part. Two texts for one
+pin are a conflict with both lines. With no text it is the net's name as it is when that
+is said, the last of it where the net is on a sheet (`/power/5V` is `5V`); a net KiCad
+named itself, `Net-(P1-Pad2)`, is refused, and wants a text or `name_nets`.
+
+A line of pins has its labels in one line on one side of it, beyond the part's body: the
+side nearest the pins that has room for all of them, toward the middle of the board where
+both do. They are level where the pitch lets them be, and otherwise turned to read
+upwards. A header of two rows has each row on its own side, or by the board's edge both
+on the other, the far row's beyond the near one's. No label is past another pin that has
+none, whose it would seem, nor past another part. Where one line does not fit, as many as
+do are in one and the rest in another. A part's label is by the middle of a side of it,
+and nearer to it than to any other part.
+
+A label is 1 mm high with a 0.15 mm line, what JLCPCB asks for at the least, and 0.9 or
+0.8 mm where that fits more of a part's pins or fits them in one line: 0.8 mm is the
+least PCBWay prints legibly (both from their capability pages, 2026-12-22). There is no
+option for it. Labels are placed after routing, off the holes of vias, and before the
+references.
+
+The placement keeps room for them: on the part's face, a box beside its line of pins as
+deep as the longest label, and one for a part's own label. Where that is comes from the
+function that prints them (`pkidl.silk.place_labels`), asked with only the parts there
+that are given their place or are placed before it, so on the side away from the board's
+edge. What is `near=` something, or in a row beside a part, looks for its place outside
+that room, and `within=` is measured as it was. Where it has none there, or another part
+is then left with none, it is placed as if there were no label, and the label it covers
+is in `Built.unprinted`: a label does not fail a board that builds without it. A part
+whose place is given does not move for a label. Tracks and vias may be in the room. On a
+board with a layout a new label moves what is in its room, where that has a place
+outside it that leaves what is placed by it holding, and `Solution.changes` names the
+label.
+
+Not done: a label under a part that stands over the board on a socket, where the space
+beside its pins is, is not offered, and is said to have no place.
+
+**As built, stitching** (`pkidl.stitch`): `board.stitch("GND", every=5 * mm)` joins a
+net's pours on the two faces with vias. A pour may be said after it, so what it needs is
+asked when the board is solved: a net with no pour on one of the faces is a problem with
+the line of the `stitch`. The vias are on a grid of that pitch, and where the grid is
+taken others go in beside it: no place with room for a via is further than 0.8 of
+`every` from one. A piece of pour that no pad is on, which the fill would drop, or whose
+pads are cut off from the rest, gets a via wherever one fits. They are not the router's.
+Each time a board is tried they are worked out from the copper it has and put in, before
+KiCad or the model is asked what the pours leave cut off, so the board that is checked
+has the vias of the one that is written, and pads that a via joins are not routed again.
+The size is the net's class's, and nothing in a board file says another. `REACH`, the
+0.8, is a choice: at 0.71, what a square grid itself leaves, a via moved a little off the
+grid had others put in beside it.
+
+SparkFun's soft power switch, and the fan controller with ground poured on the front as
+well, each on the same tracks with `board.stitch("GND")` and without (2026-12-22, KiCad
+10's fill and DRC). The fan controller's tracks are those of its own board file, routed
+with the one pour on the back. Its error is a starved relief of C7, whichever way:
+
+```
+                      vias   uncon   errors   split pours   pieces of ground apart
+soft power switch       11       0        0             1        3
+  stitched              32       0        0             0        1
+fan controller          41       0        1             1        2
+  stitched             119       0        1             0        1
+```
+
+On what the router first made of the fan controller with both pours known, before
+anything is joined by track, KiCad finds three unconnected without and one with.
+
+Working out where the vias go took 0.4 to 1.7 s on the first and 2.6 s on the second,
+once for each routing the build tries: five on the first.
+
+**As built, a layout that is kept** (`pkidl.keep`, `pkidl.layout`, #154): solved from
+nothing, a small change moves nearly everything. `Board.from_inputs(__file__,
+layout="layout.json")` names a file beside the board file. A build that succeeds writes in
+it where each part is, and the next starts from it. It is an input, committed with the
+board file: a part to a line, so that a diff of it is what moved. Deleting it lays the
+board out from nothing.
+
+A part stays where what is said of it holds, not where it would be chosen again: anywhere
+within its `within=`, anywhere along the edge it is `against=`, either way round where
+nothing says. An even row, `centre=True`, `between=` and `along=` are places, and follow
+the board. A row stays or moves whole, and one beside a part follows that part away. Where
+a part whose place is given comes down on another, the other makes way, to the nearest place
+that holds. Where one that looks for its place has none, the fewest near it make way, and
+never a part held to an edge or a point. Only where that does not do, and laying it
+out from nothing does better, is it laid out from nothing. `Solution.changes` says it:
+
+```
+P1 moved 3.756 mm: its footprint is Connect:USB_Micro-B, and was Connect:USB_A
+C1 moved 1.4 mm: where it was, C1 and P1 overlap (board.py:16, board.py:10)
+R1 moved 2 mm: it makes way for R2, which had no place with it where it was (board.py:25)
+```
+
+On the benchmark's `usb-parallel` written by relation, `usb-parallel-revised` moves 20 of
+the 23 parts from nothing, and 7 from the layout: the new connector, the processor at the
+centre of a narrower board, and five by them that one or the other now overlaps. The solve
+is 0.1 s for 1.2 s (2026-12-22). A placement that goes round several from nothing does not
+from its layout, where nothing is placed again.
+
+**As built, the copper that is kept** (`pkidl.copper`, #154): the file has the router's
+tracks and vias as well, one to a line by net. A stretch of track stays where its net is
+as wide as it has to be now, and it is as far as the rules say from every pad, hole, area
+kept clear, edge and other net. What hangs then is dropped, back to a pad that did not
+move, a via, a pour or another track. A net whose path is wider now keeps none of its thin
+track, and a layer newly said to be `whole=True` keeps no track. The router has the rest as
+fixed, and is not run where nothing is left to join: built again with nothing changed, the
+board and the file are the same bytes, and no router is run.
+
+Where that leaves a connection unmade, the kept copper near it is let go, a little further
+each time (`TURNS`), and the board is routed again. The router is run four times round
+kept copper at the most (`RUNS`), and then once from nothing, which is the board only where
+it leaves fewer unmade. Where less than a quarter of the track could stay (`LEAST`), or
+where the first run leaves more than four connections unmade (`FEW`), it is routed from
+nothing at once. `Built.kept` says it:
+
+```
+125.0 of 410.3 mm of track and 2 of 22 vias stay as they were
+Net-(D1-Pad2): C3.1 is in its way
+Net-(R8-Pad2): U1, which it joins, moved
+```
+
+A build that leaves a connection unmade does not write the file (`Built.unsaved`): the next
+starts from the last that was whole. Pads taken off their pours, or joined to them
+solidly, stay so, and paths that were laid first are known as that. A track narrowed into
+a pin with no room for it stays as narrow, with its group and its rule; a net that has
+lost one is laid whole again, narrowed as in a first build. The strokes that keep other
+nets out of a pour round parts are no copper and not in the file, and leave room for the
+kept tracks that cross it. Stitching vias, labels and references
+are worked out each time. The grid of the vias is the sheet's and not the outline's, so
+that an edge that moves takes none with it; a reference moves only beside a via that did.
+
+What is not as it was, of the board's track and of its vias, as the benchmark counts it
+(`bench.differences`), with the board routed by Freerouting 2.5.0 (2026-12-22). A cell
+with a dash is a change whose parts have no place from nothing:
+
+| change | from nothing | from the layout |
+| --- | --- | --- |
+| `usb-parallel` to `usb-parallel-revised` | 98 %, 100 % | 72 %, 92 % |
+| the same, with ground on both faces, one kept whole, and stitched | 98 %, 57 % | 71 %, 45 % |
+| `motor-driver` to `motor-driver-revised`, poured as that is and round its power parts | 99 %, 88 % | 98 %, 87 % |
+| `fan_controller`, a capacitor half as large again | 84 %, 100 % | 3 %, 2 % |
+| `fan_controller`, a resistor nearer its pin | — | 6 %, 11 % |
+| `fan_controller`, the right edge 2 mm in | 93 %, 100 % | 88 %, 98 % |
+| `fan_controller`, a part added | 61 %, 54 % | 1 %, 1 % |
+| `nextbusclock`, a regulator half as large again | 43 %, 100 % | 14 %, 0 % |
+| `nextbusclock`, a resistor nearer its pin | — | 7 %, 0 % |
+| `nextbusclock`, a part added | — | 20 %, 0 % |
+
+Every one of them is whole. Where the part most of the nets end on moves, as the processor
+at the centre of a board that is narrower does, most of the track is laid again. On
+`motor-driver-revised` 148 of 901 mm could stay, and it is routed from nothing at once. A
+revision can take longer than from nothing: by the runs round kept copper where one or two
+turns are needed, and where parts that stay where they were are harder to route between.
+
+A run of Freerouting 2.5.0 for some of the nets knows nothing of a via on any other, and
+passes over it. Every such run, a join of what a pour left cut off among them, is given
+the copper on the other nets as areas kept clear (`pkidl.route.alone`).
+
+Copper is not moved with the parts it joins. On `usb-parallel-revised` no net is wholly
+between parts that moved by one shift, and on `motor-driver-revised` 57 of 901 mm of track
+is.
+
 The T0 board file above is `corpus/t0/esp12-breakout_ESP12Breakout/board.py`, and a
 test holds the two to the same text. Built, refilled and checked by KiCad 10.0.6, then
 scored (`scripts/corpus.py build`, `kicad-cli pcb drc --refill-zones --save-board
@@ -1408,13 +1754,14 @@ On T0 the pour does carry ground, by KiCad's word: one via and 142 mm of track, 
 with ground routed by track it had 157 mm. Its
 pour is one piece by the count, with about a fifth of the back bare under the module:
 tracks on the back fence it off, no pad of ground is in it, and KiCad removes it.
-Nothing in a board file says which layer to keep for a pour, and nothing in the
-scorecard says how much of a pour is left.
+Nothing in a board file said then which layer to keep for a pour, and nothing in the
+scorecard how much of a pour is left. Since #46 `whole=True` does, and the scorecard has
+the share of each pour that is copper.
 
 Open after this:
 
 - **Reference text is where the footprint has it**, which on this board is over pads:
-  the 13 warnings. `pkidl.silk` moves references clear, and the build does not call it.
+  the 13 warnings. (Since #26 a build moves them clear, "As built, the silkscreen".)
 - **The pour is not a statement.** `board.pour("GND", layer=)` draws a zone when it is
   called, as `Board.pour` always has, and has no line of its own. (Since #19 it is one,
   with its line, and is still drawn when it is called.) A build does tell
@@ -1742,8 +2089,7 @@ board.route()
 ```
 
 **Needs:** a stackup and impedance-driven width and gap; `diff_pair` with skew and a
-reference plane that must be unbroken under it (checked); `overhang`; keepouts relative
-to a part.
+reference plane that must be unbroken under it (checked); keepouts relative to a part.
 
 **Question:** on two layers, a 90 Ohm pair over a 1.6 mm board is wide; pkidl should say
 so ("the pair needs 1.9 mm width at this stackup") rather than silently route it narrow.

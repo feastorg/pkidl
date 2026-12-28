@@ -90,6 +90,27 @@ def test_a_pour_said_twice_with_other_settings_is_a_conflict():
     ]
 
 
+def test_a_pour_kept_whole_says_so_and_is_the_only_one_its_layer_is_kept_for():
+    board = _with_nets()
+    ground = board.pour("GND", "B.Cu", whole=True)
+    assert ground is not None and str(ground) == 'pour(GND, layer="B.Cu", whole=True)'
+    assert ground.data() == {"pour": "GND", "layer": "B.Cu", "whole": True}
+    plain = _with_nets()
+    plain.pour("GND", "B.Cu")
+    assert board.items == plain.items  # it is the same zone
+    board.pour("VOUT", "F.Cu", whole=True)
+    assert board.conflicts() == ()
+    vs = board.pour("VS", "B.Cu", whole=True, priority=1)
+    assert vs is not None
+    assert [str(c) for c in board.conflicts()] == [
+        f"the board: the pour B.Cu is kept whole for is GND ({ground.source}) and VS ({vs.source})"
+    ]
+    with pytest.raises(TypeError, match="whole= 1 is not True or False"):
+        board.pour("GND", "B.Cu", whole=1)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="whole= keeps a layer"):
+        board.pour("GND", "B.Cu", around=[], whole=True)
+
+
 def test_a_pour_is_of_a_net_of_the_circuit_by_either_of_its_names():
     board = _with_nets()
     with pytest.raises(LookupError, match="no net 'GDN'"):
@@ -210,3 +231,58 @@ def test_an_outline_with_no_radius_has_square_corners_and_no_arcs():
     assert [str(item[0]) for item in board.items] == ["gr_line"] * 4
     edge = board.edge()
     assert edge is not None and edge.area == 70 * 30
+
+
+def test_a_stitch_is_a_statement_said_once_with_5_mm_where_nothing_says():
+    board = _with_nets()
+    said = board.stitch("GND")
+    assert board.stitch("GND", every="5mm") == said and board.statements() == (said,)
+    assert str(said) == "stitch(GND)" and str(board.stitch("VS", every=2 * mm)) == (
+        "stitch(VS, every=2 mm)"
+    )
+    assert said.data() == {"stitch": "GND", "every": 5_000_000}
+    assert said.source is not None and said.source.file == __file__
+    other = board.stitch("GND", every=3 * mm)
+    assert [str(c) for c in board.conflicts()] == [
+        "the board: distance between the vias that stitch GND is "
+        f"5 mm ({said.source}) and 3 mm ({other.source})"
+    ]
+
+
+def test_a_stitch_is_of_a_net_of_the_circuit_and_every_is_a_length():
+    board = _with_nets()
+    with pytest.raises(LookupError, match="no net 'GDN'"):
+        board.stitch("GDN")
+    with pytest.raises(TypeError, match="has no unit"):
+        board.stitch("GND", every=5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="is not a distance between vias"):
+        board.stitch("GND", every=0 * mm)
+    assert board.statements() == ()
+    other = Board()  # no circuit: its net has only the name it was given
+    board.add(other.stitch("VOUT"))
+    (said,) = board.statements()
+    assert said.data()["stitch"] == "Net-(C2-Pad1)"
+    assert board.stitch("VOUT") == said
+
+
+def test_a_stitch_of_a_net_not_poured_on_both_faces_is_a_problem_with_its_line():
+    board = Board()
+    board.outline_rounded_rect(0, 0, 40, 30, 0)
+    said = board.stitch("GND")
+
+    def ours() -> list[str]:
+        return [str(p) for p in board.solve().problems]
+
+    assert ours() == [
+        "stitch(GND): GND has no pour on F.Cu or B.Cu to stitch: say "
+        f'board.pour("GND", layer="F.Cu") and board.pour("GND", layer="B.Cu") ({said.source})'
+    ]
+    board.pour("VS", "F.Cu")
+    board.pour("GND", "B.Cu")
+    assert ours() == [
+        "stitch(GND): GND has no pour on F.Cu to stitch: say "
+        f'board.pour("GND", layer="F.Cu") ({said.source})'
+    ]
+    # A pour may be said after, and one around parts is a pour.
+    board.pour("GND", "F.Cu", around=[parse(PART.format(x=10, y=10, ref="R1"))])
+    assert ours() == []

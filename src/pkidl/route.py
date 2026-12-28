@@ -22,17 +22,23 @@ What the router says of its own work is read from its log: the last
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shlex
 import shutil
 import subprocess
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import pairwise
 from pathlib import Path
 
-from pkidl.dsn import read_ses, write_dsn
-from pkidl.routing import Job, Run
+from shapely.geometry import LineString, Polygon
+from shapely.geometry import Point as SPoint
+from shapely.geometry.base import BaseGeometry
+
+from pkidl.dsn import read_ses, via_size, write_dsn
+from pkidl.routing import Job, Point, Run
 
 
 class RouterError(RuntimeError):
@@ -85,6 +91,7 @@ class Freerouting:
     passes: int = 100
 
     def route(self, job: Job, outdir: Path, name: str, stage: str = "") -> Run:
+        job = alone(job)
         suffix = f"-{stage}" if stage else ""
         dsn = write_dsn(
             outdir / f"{name}{suffix}.dsn",
@@ -100,12 +107,45 @@ class Freerouting:
             areas=[(layer, list(poly)) for layer, poly in job.keepouts],
             planes=[(net, layer, list(poly)) for net, layer, poly in job.planes],
             cutouts=job.cutouts,
+            avoid=dict(job.avoid),
+            loose=job.loose,
+            wired=job.wired,
         )
         log = outdir / f"freerouting{suffix}.log"
         ses = freerouting(dsn, outdir / f"{name}{suffix}.ses", passes=self.passes, log=log,
                           options=options(job))  # fmt: skip
         wires, vias = read_ses(ses)
+        if job.only is not None:  # it can hand back the vias of a pour's net all the same
+            wires = [w for w in wires if w.net in job.only]
+            vias = [v for v in vias if v.net in job.only]
         return Run(tuple(wires), tuple(vias), unrouted(log.read_text()))
+
+
+def alone(job: Job) -> Job:
+    """*job*, or where it routes some nets only, with the copper there is on any other as
+    areas kept clear. It is on no net Freerouting 2.5.0 is told of: it passes over a via of
+    one, and round tracks of them with a pour beside it can lay track without end."""
+    if job.only is None:
+        return job
+    only = job.only
+    wires, vias = [*job.wires, *job.loose[0]], [*job.vias, *job.loose[1]]
+    others = [(w.layer, _ring(LineString([a, b]), w.width / 2)) for w in wires
+              if w.net not in only for a, b in pairwise(w.points) if a != b]  # fmt: skip
+    others += [(layer, _ring(SPoint(v.at), via_size(v.padstack)[0] / 2)) for v in vias
+               if v.net not in only for layer in ("F.Cu", "B.Cu")]  # fmt: skip
+    return replace(
+        job, keepouts=[*job.keepouts, *others], planes=[p for p in job.planes if p[0] in only],
+        wires=[w for w in job.wires if w.net in only],
+        vias=[v for v in job.vias if v.net in only],
+        loose=([w for w in job.loose[0] if w.net in only],
+               [v for v in job.loose[1] if v.net in only]))  # fmt: skip
+
+
+def _ring(line: BaseGeometry, r: float) -> list[Point]:
+    """The corners of an area that holds all that is within *r* of *line*, and little more."""
+    grown = line.buffer(r / math.cos(math.pi / 16), quad_segs=4)
+    assert isinstance(grown, Polygon)
+    return [(x, y) for x, y in grown.exterior.coords[:-1]]
 
 
 def options(job: Job) -> list[str]:

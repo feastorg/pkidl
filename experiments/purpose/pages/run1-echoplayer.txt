@@ -1,0 +1,63 @@
+PORTABLE MUSIC PLAYER, MAIN BOARD   (?) = reasoned, unconfirmed
+
+USE
+Pocket player worked by feel. Owner swaps card and
+battery and can reflash it.
+
+SUPPLY
+Battery: BL-5C Li-ion, 3.7 V, 1 Ah, 4.2 V full, about 3 V empty.
+USB: 5 V, sink only.
+- Battery alone: all runs, to a nearly empty cell.
+- USB alone: runs with no cell.
+- Both: USB carries the load and charges; no current into the cell
+  except through the charger, none back to USB.
+- Changeover must not reset the player.
+- Off: only a uA-class 3.3 V LDO, for clock, alarm, power button.
+Charge 100 mA by default, 450 mA when firmware allows; with the load,
+within what the host grants (500 mA).
+3.3 V and 1.8 V, 1 A each. Power button, alarm or USB starts
+them; firmware holds them on.
+
+CONNECTORS
+USB-C: separate 5.1k to ground on each CC; D+/D- joined for both plug
+  ways; 90 ohm pair.
+Battery: 3 blades: plus, BSI (identity), minus; order and pitch to
+  match the cell as it lies. Reversal must be impossible.
+microSD: 1 DAT2, 2 DAT3, 3 CMD, 4 VDD, 5 CLK, 6 VSS, 7 DAT0, 8 DAT1.
+  3.3 V, pull-ups on CMD and DAT, card detect, 100 mA or more.
+Headphones, CTIA: tip left, ring 1 right, ring 2 common, sleeve mic.
+  Codec drives common at about 1.35 V: never ground it. Mic bias
+  about 3.3 V; remote keys read as mic levels.
+Line out: tip left, ring right, sleeve ground; AC-coupled; plug
+  detect. A 3-pole plug shorts ring 2 to sleeve: must be harmless.
+LCD: 35-way FPC, ILI9342, 18-bit RGB plus SPI setup, 3.3 V. Pin 1 end
+  and contact side must suit the folded tail. Backlight about 20 mA (?).
+Debug: straight cable to STLINK-V3SET CN6, board front up: 1 VCC
+  (sense only), 2 SWCLK, 3 GND, 4 SWDIO, 5 NRST, 6 SWO.
+
+MAIN PARTS
+STM32H743, SDRAM on a short bus. 480 MHz needs revision V; decoupling
+  at each supply pin; 24 MHz and 32.768 kHz crystals. BOOT0 low, high
+  with SELECT for DFU over the same USB port.
+USB3320: high-speed ULPI PHY; 24 MHz reference; 1.8 V before
+  VDDIO; VBUS sensing.
+AIC3104: clean 3.3 V analogue. IOVDD, then AVDD/DRVDD, then DVDD
+  (1.8 V), then reset released. I2S; I2C with pull-ups.
+SY7200A: LED boost, PWM dimming.
+
+FIT AND HAND
+Board 55 x 95 x 1 mm, case about 60 x 100 x 15 mm.
+Pad, buttons (rubber contacts) and LCD in front; volume, power, hold
+at the edges. Jacks, USB, card at the bottom, usable together
+with fat plugs. Battery behind.
+
+EXCEEDED OR LEFT OUT
+SDRAM at 120 MHz; ST's data sheet gives 100 MHz. Not said to be
+deliberate. No cell temperature sensing named.
+
+TO ASK
+- SDRAM overclock accepted, tested hot?
+- Battery blade height (4.6 or 6.0 mm)? Contact order on a real cell?
+- LCD tail drawing, LED current?
+- OMTP headsets? Time kept through a battery swap?
+- Battery cut-off, standby life?

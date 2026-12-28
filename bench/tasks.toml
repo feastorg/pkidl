@@ -1,0 +1,344 @@
+# The benchmark's tasks: corpus boards no pkidl board file was written for when the task
+# was made. Every current here is this benchmark's own figure. Neither board's author
+# states one (corpus/PROVENANCE.md).
+#
+# `power` is where the finished board's copper is measured: the stops of a current, as
+# `pkidl.path` takes them, and its amperes. The brief says each of them in words. Where
+# `currents` names them, that is the one place their figures are.
+
+[usb-parallel]
+board = "t3/pcb-usb-ft245r-parallel-adapter_pcb-usb-ft245r-parallel-adapter"
+rules = { track = 0.2, clearance = 0.2, edge = 0.5 }
+power = [
+  { stops = ["P1", "FB1", "P2"], amps = 0.5 },
+  { stops = ["P2", "GND", "P1"], amps = 0.5 },
+]
+brief = """
+A USB to parallel adapter. An FT245RL (U1) takes USB from a type A plug (P1) and drives
+eight data lines, each through a 100 ohm resistor, to a DB25 connector (J1) and to a
+10-pin header (P2). The board plugs into a computer's USB port at one end and into the
+parallel device at the other.
+
+The header also hands on the USB port's 5 V: design for 500 mA from P1 through the
+ferrite bead FB1 to P2, and back by ground. USB_D+ and USB_D- are a full-speed pair.
+"""
+
+[motor-driver]
+board = "t2/bldc-gimbal-1d_gimbal-board"
+refill = false
+rules = { track = 0.2, clearance = 0.2, edge = 0.5 }
+power = [
+  { stops = ["P2", "+BATT", "U1"], amps = 1.5 },
+  { stops = ["U1", "/M_PHASE_U", "P3"], amps = 1.5 },
+  { stops = ["U1", "/M_PHASE_V", "P3"], amps = 1.5 },
+  { stops = ["U1", "/M_PHASE_W", "P3"], amps = 1.5 },
+  { stops = ["U1", "GND", "P2"], amps = 1.5 },
+]
+brief = """
+A driver for one brushless motor. A battery comes in at P2 to a DRV10975 three-phase
+motor driver (U1), which drives the motor at P3 and makes 3.3 V with its own buck
+converter (L1, C11) for an ATmega328 (IC1). An IMU plugs in at P4, a serial adapter at P5
+and a programmer at P1.
+
+Design for 1.5 A from the battery, 1.5 A in each motor phase, and the return to the
+battery by ground. U1 gets rid of its heat through the pad under it.
+"""
+
+[usb-serial-card]
+board = "t3/NRC2016_usb_sio"
+rules = { track = 0.2, clearance = 0.2, edge = 0.5 }
+power = [
+  { stops = ["P1", "VCC", ["U1", "U2"]], amps = 0.25 },
+  { stops = [["U1", "U2"], "GND", "P1"], amps = 0.25 },
+]
+brief = """
+A serial card for a Z80 computer, all but U1 through-hole. An MC68B50 (U2) sits on the
+computer's bus at P1, a 40-pin header whose pins reach out over the bottom edge, and talks to
+an MCP2200 USB converter (U1), which goes to USB at CON1. P2, at the bottom edge too, and
+the jumpers P3 and P4 choose the card's address and its handshake lines. U4 is the serial
+clock, Y1 the USB clock, and D1 to D3 are lights a user looks at.
+
+The card is powered by the bus: design for 250 mA of VCC from P1 to U1 and U2, and back by
+ground. CON1's two lines are a full-speed USB pair.
+"""
+
+[solar-charger]
+board = "t1/OpenMPPT_OpenMPPT"
+refill = false
+rules = { track = 0.2, clearance = 0.2, edge = 0.5 }
+currents = { panel = 5, battery = 6 }  # said here alone, in amperes
+power = [
+  { stops = ["J103", "D101", ["Q101", "Q103"]], amps = "panel" },
+  { stops = [["Q101", "Q103"], "L101"], amps = "battery" },
+  { stops = ["L101", ["R110", "R113"], "J104"], amps = "battery" },
+  { stops = [["Q102", "Q104"], "L101"], amps = "battery" },
+  { stops = ["J104", "GND", ["Q102", "Q104"]], amps = "battery" },
+  { stops = ["J104", "GND", "J103"], amps = "panel" },
+]
+brief = """
+A charger for a battery from a solar panel. The panel comes in at J103 and passes the diode
+D101. A BQ24650 (U101) switches it with four transistors, Q101 and Q103 side by side above
+and Q102 and Q104 side by side below, through the inductor L101 and the sense resistors R110
+and R113, side by side too, to the battery at J104. A thermistor on the battery comes in at
+J101. D103 and D104 are lights a user looks at.
+
+Design for {panel} A from the panel to the upper transistors, {battery} A from there and from the lower
+ones through L101 and the sense resistors to the battery, and the same back by ground: {battery} A
+from J104 to the lower transistors and {panel} A to J103. The loop of the input capacitors and the
+transistors switches fast. These currents are the design's, and this benchmark's own: U101
+regulates to 40 mV across R110 and R113, which would let more through.
+"""
+
+# A revision: a board that is finished, and what has to change on it. It has the rules, the
+# power and the brief of the board it `revises`, which bench/revisions/<name>/board.py lays
+# out. `parts` are the parts that change or are new, whole. `from` is the corpus board a
+# footprint is taken from, where the board itself has none of it: all are under the MIT
+# licence (corpus/manifest.json, and the LICENSE there). `moves` shifts each point of the
+# outline, and each hole, whose x is in the range. `power` is given again where a current
+# changes. `start` is how its board.py says the board, by bench/points.py: the test that
+# holds that file to the language says what to write here.
+
+[usb-parallel-revised]
+revises = "usb-parallel"
+moves = { x = [0, 152], by = 4 }
+power = [
+  { stops = ["P1", "FB1", "P2"], amps = 1.5 },
+  { stops = ["P2", "GND", "P1"], amps = 1.5 },
+]
+changes = """
+- P1 is a micro USB socket now, no longer a type A plug: the adapter is to be used with a
+  cable. Its opening faces out over the left edge.
+- U2 is new, a USBLC6-2SC6 that protects the USB port against static, with its own 100 nF
+  capacitor C6. USB_D+ and USB_D- each pass through two pins of it. It belongs close to
+  P1, between P1 and U1.
+- The header P2 is to hand on 1.5 A at 5 V, no longer 500 mA: the adapter will be used on
+  charging ports that give that much. Design for it from P1 through FB1 to P2, and back by
+  ground.
+- The board is 4 mm shorter: the left edge moves in, from x = 149 to x = 153. The rest of
+  the outline and both mounting holes stay.
+"""
+
+[usb-parallel-revised.start]
+parts = 21
+at_a_point = 0
+pinned_on_an_edge = 0
+tracks = 0
+vias = 0
+zones = 0
+
+[usb-parallel-revised.start.says]
+decouple = 1
+label = 4
+"label.pins" = 1
+"label.text" = 3
+layout = 1
+path = 2
+place = 10
+"place.against" = 2
+"place.at_least" = 2
+"place.between" = 1
+"place.facing" = 2
+"place.near" = 7
+"place.outward" = 2
+"place.overhang" = 2
+"place.toward" = 4
+"place.within" = 7
+pour = 2
+"pour.whole" = 1
+route = 1
+row = 1
+"row.beside" = 1
+"row.pitch" = 1
+"row.toward" = 1
+rules = 1
+"rules.rise" = 1
+stitch = 1
+"stitch.every" = 1
+
+[usb-parallel-revised.parts.P1]
+value = "USB_MICRO_B"
+footprint = "Connect:USB_Micro-B"
+from = "t2/UProgrammer-Hardware_Programmer"
+pads = { 1 = "Net-(C2-Pad1)", 2 = "USB_D-", 3 = "USB_D+", 5 = "GND", 6 = "Net-(C1-Pad2)" }
+
+[usb-parallel-revised.parts.U2]
+value = "USBLC6-2SC6"
+footprint = "Housings_SOT-23_SOT-143_TSOT-6:SOT-23-6"
+from = "t4/a123-battery-integration_BCM"
+pads = { 1 = "USB_D-", 2 = "GND", 3 = "USB_D+", 4 = "USB_D+", 5 = "Net-(C2-Pad1)", 6 = "USB_D-" }
+
+[usb-parallel-revised.parts.C6]
+value = "100nF"
+footprint = "Capacitors_SMD:C_0805_HandSoldering"
+pads = { 1 = "Net-(C2-Pad1)", 2 = "GND" }
+
+[motor-driver-revised]
+revises = "motor-driver"
+moves = { x = [170, 180], by = -4 }
+changes = """
+- P2, where the battery comes in, is a screw terminal now, no longer a pin header. Its
+  wires have to reach it from outside the board.
+- C5 is a 100 uF, 25 V electrolytic now, much larger than the 10 uF tantalum it was, to
+  take what the motor gives back when it brakes. C12 is new, a 10 uF ceramic on the same
+  supply, and does what C5 did: it belongs at U1's supply pins.
+- The board is 4 mm shorter: the right edge moves in, from x = 175 to x = 171, and the two
+  mounting holes at that end, H2 and H4, move with it, from x = 171.6 to x = 167.6.
+"""
+
+[motor-driver-revised.start]
+parts = 30
+at_a_point = 0
+pinned_on_an_edge = 5
+tracks = 0
+vias = 0
+zones = 0
+
+[motor-driver-revised.start.says]
+decouple = 1
+label = 8
+"label.pins" = 5
+"label.text" = 3
+layout = 1
+path = 5
+place = 29
+"place.after" = 2
+"place.against" = 8
+"place.along" = 5
+"place.at_least" = 4
+"place.between" = 1
+"place.facing" = 11
+"place.inset" = 1
+"place.near" = 21
+"place.toward" = 9
+"place.within" = 21
+pour = 6
+"pour.around" = 4
+"pour.whole" = 1
+route = 1
+rules = 1
+"rules.rise" = 1
+stitch = 1
+"stitch.every" = 1
+
+[motor-driver-revised.parts.P2]
+value = "BATT"
+footprint = "Connectors_Terminal_Blocks:TerminalBlock_Pheonix_MPT-2.54mm_2pol"
+from = "t1/OpenMPPT_OpenMPPT"
+pads = { 1 = "+BATT", 2 = "GND" }
+
+[motor-driver-revised.parts.C5]
+value = "100uF"
+footprint = "Capacitors_SMD:CP_Elec_6.3x7.7"
+from = "t1/OpenMPPT_OpenMPPT"
+pads = { 1 = "+BATT", 2 = "GND" }
+
+[motor-driver-revised.parts.C12]
+value = "10uF"
+footprint = "Capacitors_SMD:C_0805_HandSoldering"
+pads = { 1 = "+BATT", 2 = "GND" }
+
+[usb-serial-card-revised]
+revises = "usb-serial-card"
+moves = { y = [70, 80], by = 2 }
+changes = """
+- CON1 is a micro USB socket now, no longer two pins to a cable. It opens out over the top
+  edge, away from the bus. Its 5 V is not used: the card is powered by the bus as before.
+- Y1 is a low crystal soldered to the surface now, no longer a tall one in holes: the card
+  has to go in a narrow slot. Its two capacitors stay by it, and it by U1.
+- The card is 2 mm less high: the top edge moves in, from y = 76.2 to y = 78.2. The bus
+  header P1 and P2 stay where they are.
+"""
+
+[usb-serial-card-revised.start]
+parts = 26
+at_a_point = 0
+pinned_on_an_edge = 7
+tracks = 0
+vias = 0
+zones = 0
+says = { decouple = 2, label = 11, "label.pins" = 6, "label.text" = 5, layout = 1, path = 2, place = 18, "place.against" = 8, "place.along" = 7, "place.at_least" = 1, "place.facing" = 9, "place.inset" = 4, "place.near" = 10, "place.overhang" = 1, "place.toward" = 8, "place.within" = 10, pour = 3, "pour.around" = 1, "pour.whole" = 1, route = 1, row = 2, "row.beside" = 2, "row.pitch" = 1, "row.toward" = 2, rules = 1, stitch = 1, "stitch.every" = 1 }
+
+[usb-serial-card-revised.parts.CON1]
+value = "USB_MICRO_B"
+footprint = "Connect:USB_Micro-B"
+from = "t2/UProgrammer-Hardware_Programmer"
+pads = { 2 = "Net-(CON1-Pad2)", 3 = "Net-(CON1-Pad1)", 5 = "GND", 6 = "GND" }
+
+[usb-serial-card-revised.parts.Y1]
+value = "12MHz"
+footprint = "Crystals:Crystal_HC49-SD_SMD"
+from = "t2/UProgrammer-Hardware_Programmer"
+pads = { 1 = "Net-(C2-Pad1)", 2 = "Net-(C3-Pad1)" }
+
+[solar-charger-revised]
+revises = "solar-charger"
+moves = { x = [160, 170], by = -4 }
+changes = """
+- J101 is a 4-pin header now, no longer a screw terminal: it takes the thermistor on pins 1
+  and 2 as before, and hands on U101's two status lines, STAT1 and STAT2, on pins 3 and 4.
+  It is used from the right edge.
+- C117 is new, a third 6.3 mm can on the input, beside C108 and C114, with C118, a 1 uF
+  ceramic. They are there for the ripple of {battery} A: C118 belongs at the upper transistors.
+- The board is 4 mm shorter: the right edge moves in, from x = 160.4 to x = 156.4. The two
+  power connectors at the left edge stay.
+"""
+
+[solar-charger-revised.start]
+parts = 42
+at_a_point = 0
+pinned_on_an_edge = 6
+tracks = 0
+vias = 0
+zones = 0
+
+[solar-charger-revised.start.says]
+label = 7
+"label.pins" = 2
+"label.text" = 5
+layout = 1
+path = 5
+place = 42
+"place.after" = 1
+"place.against" = 9
+"place.along" = 6
+"place.at_least" = 8
+"place.before" = 1
+"place.between" = 1
+"place.facing" = 35
+"place.inset" = 1
+"place.near" = 29
+"place.outward" = 3
+"place.toward" = 29
+"place.within" = 29
+pour = 8
+"pour.around" = 6
+"pour.thermal_bridge" = 1
+"pour.whole" = 1
+route = 1
+row = 2
+"row.along" = 1
+"row.beside" = 1
+"row.inset" = 1
+"row.pitch" = 1
+"row.toward" = 1
+rules = 1
+"rules.bodies_apart" = 1
+"rules.pads_apart" = 1
+"rules.rise" = 1
+stitch = 1
+
+[solar-charger-revised.parts.J101]
+value = "THERM_STAT"
+footprint = "Pin_Headers:Pin_Header_Straight_1x04"
+from = "t4/a123-battery-integration_BCM"
+pads = { 1 = "Net-(C101-Pad1)", 2 = "GND", 3 = "/STAT1", 4 = "/STAT2" }
+
+[solar-charger-revised.parts.C117]
+value = "CP"
+footprint = "Capacitors_SMD:CP_Elec_6.3x7.7"
+pads = { 1 = "Net-(C106-Pad1)", 2 = "GND" }
+
+[solar-charger-revised.parts.C118]
+value = "1.0uF"
+footprint = "Capacitors_SMD:C_0805"
+pads = { 1 = "Net-(C106-Pad1)", 2 = "GND" }

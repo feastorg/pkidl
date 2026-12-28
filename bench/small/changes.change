@@ -1,0 +1,4 @@
+# A capacitor from the line in to the ground.
+part C1, 100nF, Small:Two: 1 /IN, 2 GND
+place C1: must below R1, near R1.1 within 6 mm
+/IN: C1.1 to R1.1, front

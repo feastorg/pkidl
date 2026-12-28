@@ -1,0 +1,110 @@
+--- corpus/t1/BB-PWR-8009_BB-PWR-8009_revA/board.py
++++ experiments/floorplan/sources/BB-PWR-8009.py
+@@ -3,0 +4,2 @@
++
++from strength import must
+@@ -17,2 +19,7 @@
+-board.place(supply, at=(1.905 * mm, 8.5 * mm), facing=Edge.RIGHT)
+-board.place(load, at=(1.905 * mm + 0.3 * inch, 8.5 * mm), facing=Edge.RIGHT)
++must(board.place(supply, at=(1.905 * mm, 8.5 * mm), facing=Edge.RIGHT), "facing")
++must(
++    board.place(load, at=(1.905 * mm + 0.3 * inch, 8.5 * mm), facing=Edge.RIGHT),
++    "at",
++    "facing",
++    to=supply,
++)
+--- corpus/t1/DualLM317BenchSupply_DualLM317BenchSupply/board.py
++++ experiments/floorplan/sources/DualLM317BenchSupply.py
+@@ -6,0 +7,2 @@
++
++from strength import must
+@@ -89 +91 @@
+-board.row(posts, along=Edge.BOTTOM, pitch=0.75 * inch)
++must(board.row(posts, along=Edge.BOTTOM, pitch=0.75 * inch), "along", "pitch")
+--- corpus/t0/esp12-breakout_ESP12Breakout/board.py
++++ experiments/floorplan/sources/esp12-breakout.py
+@@ -1,6 +1,8 @@
+ """ESP-12E breakout: the module, its boot straps, and two headers that sit in a
+ breadboard."""
+ 
++from strength import must
++
+ from pkidl import Board, Edge, inch, mm
+ 
+ board = Board.from_inputs(__file__)  # the circuit, outline, holes and footprints beside it
+@@ -11,12 +13,12 @@
+ 
+ # The headers plug into a breadboard: one down each long edge, their rows 0.9 inch
+ # apart on the 1.05 inch board, an exact number of 0.1-inch grid steps.
+-board.place(p1, against=Edge.LEFT, inset=0.075 * inch)
+-board.place(p2, against=Edge.RIGHT, inset=0.075 * inch)
++must(board.place(p1, against=Edge.LEFT, inset=0.075 * inch), "against")
++must(board.place(p2, against=Edge.RIGHT, inset=0.075 * inch), "against")
+ board.align(p1, p2, grid=0.1 * inch)
+ 
+ # The module between them, its antenna end on the top edge with no copper under it.
+-board.place(u1, between=(p1, p2), against=Edge.TOP, facing=Edge.TOP)
++must(board.place(u1, between=(p1, p2), against=Edge.TOP, facing=Edge.TOP), "against", "facing")
+ board.keepout(u1.area("antenna"), copper=True, both_sides=True)
+ 
+ # Each strap sits by the module pin it biases, on the back: the module and the headers
+--- corpus/t2/fan_controller_fan_controller/board.py
++++ experiments/floorplan/sources/fan.py
+@@ -2,0 +3,2 @@
++
++from strength import must
+@@ -27 +29 @@
+-board.row(fans, along=Edge.BOTTOM)
++must(board.row(fans, along=Edge.BOTTOM), "along")
+@@ -52 +54 @@
+-board.row([p1, board["P2"]], along=Edge.TOP)
++must(board.row([p1, board["P2"]], along=Edge.TOP), "along")
+--- bench/revisions/motor-driver-revised/board.py
++++ experiments/floorplan/sources/motor-driver.py
+@@ -2,0 +3,2 @@
++
++from strength import must
+@@ -15 +17 @@
+-board.place(motor, against=Edge.RIGHT, along=0.5, facing=Edge.BOTTOM)
++must(board.place(motor, against=Edge.RIGHT, along=0.5, facing=Edge.BOTTOM), "against")
+@@ -18 +20 @@
+-board.place(batt, against=Edge.TOP, along=0.88, facing=Edge.LEFT)
++must(board.place(batt, against=Edge.TOP, along=0.88, facing=Edge.LEFT), "against")
+@@ -38,2 +40,2 @@
+-board.place(ftdi, against=Edge.TOP, along=0.32, facing=Edge.LEFT)
+-board.place(imu, against=Edge.TOP, after=ftdi, facing=Edge.RIGHT)
++must(board.place(ftdi, against=Edge.TOP, along=0.32, facing=Edge.LEFT), "against")
++must(board.place(imu, against=Edge.TOP, after=ftdi, facing=Edge.RIGHT), "against")
+@@ -41 +43 @@
+-board.place(icsp, against=Edge.BOTTOM, along=0.55, facing=Edge.LEFT)
++must(board.place(icsp, against=Edge.BOTTOM, along=0.55, facing=Edge.LEFT), "against")
+--- corpus/t0/nextbusclock_NextBusClockV1/board.py
++++ experiments/floorplan/sources/nextbusclock.py
+@@ -3,0 +4,2 @@
++
++from strength import must
+@@ -24 +26 @@
+-board.row(digits, along=Edge.TOP)
++must(board.row(digits, along=Edge.TOP), "order")
+--- bench/revisions/usb-serial-card-revised/board.py
++++ experiments/floorplan/sources/usb-serial-card.py
+@@ -2,0 +3,2 @@
++
++from strength import must
+@@ -17,2 +19,7 @@
+-board.place(bus, against=Edge.BOTTOM, facing=Edge.LEFT, overhang=6.84 * mm)
+-board.place(bus2, against=Edge.BOTTOM, facing=Edge.LEFT, inset=6.9 * mm, along=16.5 * mm)
++must(board.place(bus, against=Edge.BOTTOM, facing=Edge.LEFT, overhang=6.84 * mm))
++must(
++    board.place(bus2, against=Edge.BOTTOM, facing=Edge.LEFT, inset=6.9 * mm, along=16.5 * mm),
++    "against",
++    "facing",
++    "inset",
++)
+@@ -24 +31,5 @@
+-board.place(usb, against=Edge.RIGHT, facing=Edge.BOTTOM, along=0.6, inset=4.3 * mm)
++must(
++    board.place(usb, against=Edge.RIGHT, facing=Edge.BOTTOM, along=0.6, inset=4.3 * mm),
++    "against",
++    "facing",
++)

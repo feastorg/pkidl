@@ -9,6 +9,82 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Added
 
+- `board.pour("VIN", layer="F.Cu", around=[q1, q3, c115])` pours a net round its pads on
+  parts and pins, as a statement: it is drawn when they are placed and is where they are at
+  each build. It fills where a pour over the whole layer would; two of different nets that
+  would overlap share the room, each part of it to the one whose pads are nearer, and
+  `Built.shared` says what each gave up and which pour is in pieces. Its pads join it
+  solidly. The router keeps other nets' tracks out of it unless a connection is left for
+  it. A `path` it takes in both ends of is carried by it, as is one on a net with a
+  layer kept `whole`: the tracks of the net are not made as wide as the current asks, and
+  the reading says where the neck is narrower than that. Given placed footprints,
+  `around=` draws a pour there and then, as it did. (#157)
+- Placement leaves room for labels. A part with labelled pins keeps a strip clear beside
+  them, as deep as the longest, and one with a label of its own keeps room for that. A part
+  `near=` something, or a row beside a part, goes outside that room where its `within=` lets
+  it, and where not it is placed as before and the label is in `Built.unprinted`. On a board
+  with a `layout=` a new label moves what is in its way, and `Solution.changes` says so. A
+  board with no labels is placed as it was. (#155)
+- A `path`'s track comes to a pin that has no room for its width, by being narrower for the
+  last of the way in and nowhere else. Such pins are found before the router is run, their
+  nets are routed first, once in a build, and each is narrow only where the copper round
+  it leaves no room.
+  `Built.tight` has each with both widths and what was laid: `U1.17 has room for a track
+  0.496 mm wide at the most, and the path on /M_PHASE_U needs 0.562 mm: the track is
+  0.496 mm wide for the last 0.034 mm in to U1.17, and 0.562 mm from there on`. The reading
+  of the path says it too, and the rules file lets those stretches alone be so narrow. The
+  router tried such a pin to the end and left it unmade, and nothing said why. A board
+  whose paths fit is routed as it was. (#156)
+- `Board.from_inputs(__file__, layout="layout.json")`: a build that starts from the layout
+  it gave last time. A build that succeeds writes the file beside the board file, and the
+  next keeps each part where it was, turned as it was, where what is said of it still holds
+  there. What does not hold, is new or has another footprint is placed round the
+  rest, and where it has no place the fewest parts near it make way. `Solution.changes`
+  says each part that moved, how far and why, with its line. Built again with nothing
+  changed, the board and the file are the same bytes, and no router is run. Deleting the
+  file lays the board out from nothing. A board with no `layout=` is built as it was.
+  `pkidl.layout` reads and writes the file. (#154)
+- The layout keeps the router's tracks and vias too. A track stays that is as wide as its
+  net has to be and that nothing is too near, back to where it still joins something, and
+  the router lays the rest round it. `Built.kept` says how much stayed, and for each net
+  that was laid again, why. A build that leaves a connection unmade does not write the file,
+  and `Built.unsaved` says so. The file is version 2; one of version 1, with parts alone,
+  still reads. (#154)
+- `place(..., against=, overhang=)`: a part that stands past the board's edge, a USB plug
+  or a DB25. `overhang=7 * mm` puts its outline that far past the edge, and
+  `overhang=True` as far as leaves its pads where `rules(edge=)` let copper be. It takes
+  the place of `inset=`. A distance that puts a pad too near the edge, or off the board, is
+  a problem that says the most it can be, and so is an overhang with neither `outward=` nor
+  `facing=` to say which side is out. A part with nothing said is reported as before. (#34)
+- `board.label(header.pin(1), "5V")` and `board.label(led, "PWR")` print a text on the
+  board by a pin or a part, wherever it is placed. A connector's pins are labelled
+  together with `board.label(header, {1: "5V", 2: "GND"})`, and `board.label(header)`
+  has each pin by its net's name. The labels of a line of pins are in a line on one side
+  of it, each by its own pin, off pads, holes, other text, other parts and the edge.
+  They are 1 mm high, or down to 0.8 mm where that is what fits, and are placed before
+  the references. One with no clear place is not printed and is in `Built.unprinted`.
+  `pkidl.label` makes the statement (`pkidl.intent.Label`) without a board, and
+  `Board.text` takes `justify=`. (#151)
+- `Built.unprinted`: each text a build found no clear place for on the silkscreen, as a
+  sentence. `scripts/corpus.py build` prints them. (#26)
+- `board.stitch("GND", every=5 * mm)`: vias that join a net's pours on the two faces, a
+  statement. A net not poured on both is a problem of the solve with its line, wherever
+  the pours are said. The vias go in once the board is routed, on a grid and beside it
+  where it is taken (a grid of the sheet, which stays where the outline changes), clear of
+  all other copper, holes, areas kept clear and the edge by
+  the board's `rules`; a piece of pour that only a via would join gets one where one
+  fits. What the pours leave cut off is asked of the board with them in.
+  `Built.stitched` has them for each net and says how many. Said with no `every=` it is
+  5 mm. A board that does not say it is built as it was. (#150)
+- `board.pour("GND", layer="B.Cu", whole=True)` keeps a layer for its pour: the router
+  keeps other nets' tracks off it but where it must cross, and there in short hops. It
+  is held hard and is no promise, since an unmade connection is worse than a cut pour.
+  `Built.whole` says of each such pour the share of it that is copper and the track each
+  other net has on its layer, on a board whose tracks were drawn by hand as well:
+  `GND is copper over 72.9% of its pour on B.Cu, kept whole but for 22.5 mm of track:
+  VCC 8 mm, …`. A board that does not say it is routed as it was. (#46)
+- The scorecard has the share of each pour's outline that is copper, of a reference and
+  of the board built beside it (`pour_shares`, from `pkidl.measure.shares`). (#46)
 - `Board.via(..., tented=)`: whether solder mask covers a via, on both faces (`True`),
   neither (`False`) or the one it names (`"front"`, `"back"`). A via that does not say is
   written as it was, and has the board's default, which KiCad takes to be covered.
@@ -434,6 +510,25 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Changed
 
+- A pad whose thermal relief a pour starves, and that its net joins by something else, the
+  pour on the other face, a via or a track, is joined to the pour solidly
+  (`(zone_connect 2)`), and `Routed.solid` says so and that it takes more heat to solder.
+  Where a track joined it, it was taken off the pour; where the other face did, KiCad's
+  DRC had an error (`starved_thermal`). Such a pad is no longer a reason to route the
+  board again where KiCad is the judge. `pkidl.fill.otherwise` and `pkidl.fill.solidly`
+  take the place of `pkidl.fill.spare`. (#46)
+- A build puts each part's reference where it can be read: off pads, holes, other text,
+  the bodies of other parts and the board's edge, and no nearer to another part than to
+  its own. One with no clear place is on the
+  fabrication layer, not printed, and in `Built.unprinted`; a mounting hole's `REF**` is
+  not printed. Every built board's silkscreen changes and nothing else on it does.
+  `pkidl.silk.place_references` takes the outline as a polygon as well as a box, and
+  `legible=`. (#26)
+- A router is told of a pour with the corners its curves need and no more, to 0.01 mm,
+  where it had every corner of the fill: 27 000 on the bus clock. Freerouting's first run
+  over the fan controller takes 33 s where it took 306 s, and over the Mk2 about 50 s
+  where it took 585 s. A board with a pour can be routed otherwise than before: of the six
+  with a board file, the fan controller and the bus clock are. (#46)
 - `Board.pour` over the whole board is a statement (`pkidl.intent.Pour`): it is given
   back, is in `board.statements()` with its line, and can be added to another board. It
   is still drawn when it is said, after the outline. Said twice it is one pour, where it
@@ -611,6 +706,27 @@ Unreleased. History before this file was reconstructed from the git log.
 
 ### Fixed
 
+- A run of the router for some of the nets, a join of what a pour left cut off say, keeps
+  off the vias of the others, which Freerouting 2.5.0 passed over. A board with such a join
+  can come out routed otherwise. (#154)
+- A net poured on both faces is no longer left cut off by its own router run, and then
+  carried by tracks. The router is told of the pour on one face, the one kept whole or the
+  one with more copper, and takes each pad to it, where it was told of both and took pads
+  as joined that it went on to cut off. The benchmark's motor board, poured on both faces
+  and stitched, is routed in one stage with nothing unconnected. A run that joins what was
+  cut off is told of the stitching vias. (#46)
+- A board whose pour left pads cut off is not given up for one that leaves more
+  connections unmade: `Routed.again` says which of the two it is. (#46)
+- A connection left unmade with a layer kept for its pour is routed from where the run
+  ended, with leave to move its tracks, where it was routed round them. (#46)
+- `pkidl.silk` keeps text off a pad's copper where the drill is offset from it, and off a
+  hole with no copper. (#70)
+- `pkidl.stitch.stitch_points()` keeps off a pad where its copper is, by its shape, and off
+  its hole. It took the copper to be round the hole, so a pad with its copper drawn off
+  its hole (a drill with an `offset`) had vias put on it, and it kept half a diagonal off
+  every pad, whatever its shape, so more places are found than were. The same is so of the
+  pour it takes to be there. A rectangle's corner and a circle are now kept the clearance
+  asked, and no more. (#70)
 - What Freerouting left unmade is read from a log that ends on `1 violation`, in the
   singular. It was read as not said, so `Run.unrouted` was `None`, and a build could keep
   a run with its pours known, connections missing, and not route the board again.

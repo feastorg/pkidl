@@ -1,0 +1,69 @@
+SMART MICROPHONE FOR DIGITAL VOICE
+(*) = general knowledge, not confirmed in a source.
+
+PURPOSE
+Turns any 9600-baud transceiver into a digital voice radio. User
+holds a speaker-mic, presses PTT, talks; board encodes, keys the
+radio, sends baseband; on receive, decodes to the speaker.
+Early prototype to prove firmware and concept.
+
+SUPPLY
+USB-C only, 5 V; no battery. Each CC pin: own 5k1 to GND.
+Estimate: MCU 100 mA, OLED 40, speaker peaks 200; under 500 total.
+LM1117: 5 to 3.3 V, 1.2 V dropout*, needs output capacitor.
+Analogue 3.3 V filtered from digital.
+USB on, radio off or absent: harmless.
+USB off, radio on: must not key the radio or be fed by it.
+Reset, boot, blank flash: PTT released.
+
+CONNECTORS
+Speaker-mic, Kenwood 2-pin, sockets here:
+  3.5 mm: tip unused in basic scheme (some carry a supply*);
+          ring mic, AC coupled;
+          sleeve PTT, grounded when pressed, else floating.
+  2.5 mm: tip speaker, ring and sleeve ground.
+  Sleeve is also mic return*: PTT needs a pull-up, and the mic
+  must work while it is low. Electret needs bias via about 2k*.
+  One moulded plug body: jack spacing (about 11 mm*), order,
+  depth and height must match, at the board edge.
+Radio, DE-9 female, male on cable: audio out, audio in, PTT, GND.
+  No universal order; publish the pin table.
+  Pin 9 reserved for a possible future supply.
+  Far end often 6-pin mini-DIN*: 1 data in, 2 GND, 3 PTT,
+  4 9600 out, 5 1200 out, 6 squelch.
+  Levels*: in about 2 Vpp, out about 0.5 Vpp, 10k; radios vary.
+  PTT: open drain to ground, off when gate undriven.
+USB-C: full-speed data, both orientations, ESD protected.
+SWD, Tag-Connect TC2030-NL: 1 VCC, 2 SWDIO, 3 nRESET, 4 SWCLK,
+  5 GND, 6 SWO. Bare pads, clear space.
+OLED, Adafruit SSD1306, SPI: Data, Clk, DC, Rst, CS, 3V3 (output),
+  Vin, GND*. Feed Vin, not 3V3.
+
+MAIN PARTS
+STM32F407: modem, codec, USB. ADCs for mic and radio, DACs for
+  speaker and radio, biased mid-supply within 0-3.3 V.
+  VCAP 2u2 each; all supplies decoupled; boot mode defined.
+8 MHz crystal: CPU and USB clock.
+12 MHz TCXO: accurate timing reference, on a timer input.
+MCP6002 (two): baseband filters; flat from a few Hz to about
+  5 kHz*, low phase distortion, correct polarity.
+LMV341: mic preamp, adjustable gain, enabled.
+LM386: speaker, 5 V (4-12 V*), gain 20; small input, AC-coupled
+  output, Zobel.
+IRLML2060: PTT switch; must turn on fully from 3.3 V.
+USBLC6-2: beside USB, in line with data.
+
+FIT AND REACH
+Volume, six buttons, OLED used from the front. Mic gain and radio
+level trimmers reachable by screwdriver, reset by finger. USB, DE-9
+and jacks at edges, plugs not colliding. OLED must cover nothing
+needing access. Four M3 holes clear. LEDs visible: power, PTT,
+sync, error.
+
+LEFT OUT ON PURPOSE
+Enclosure, easy use; filter simplified. Unfitted, reason not said:
+U4 (probably flash), C28, R21, R22.
+
+TO ASK
+Which radios, pin table, levels? Which speaker-mics; any needing
+tip power? Speaker impedance? TCXO tolerance? Boot entry? U4?

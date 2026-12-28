@@ -17,8 +17,8 @@ from shapely.ops import unary_union
 from pkidl.board import Board
 from pkidl.dsn import Via, Wire, write_dsn
 from pkidl.project import NetClass
-from pkidl.route import Freerouting, RouterError, freerouting, router_command, unrouted
-from pkidl.routing import Job, lay, staged
+from pkidl.route import Freerouting, RouterError, alone, freerouting, router_command, unrouted
+from pkidl.routing import AVOID, Job, lay, staged
 from pkidl.sexpr import find, find_all, parse
 
 STUB = """import sys
@@ -162,7 +162,8 @@ def test_the_job_is_written_as_the_dsn_writer_writes_it(tmp_path, stub):
         direct = write_dsn(tmp_path / "direct" / "b.dsn", FOOTPRINTS, OUTLINE, CLASSES,
                            {"Wide": ["B"]}, edge_clearance=0.3,
                            only=None if only is None else set(only), fixed=fixed,
-                           class_clearances=gaps, areas=WALLS, planes=plane)  # fmt: skip
+                           class_clearances=gaps, areas=WALLS,
+                           planes=plane if only is None else [])  # fmt: skip
         written[only] = (tmp_path / "b.dsn").read_text()
         assert written[only] == direct.read_text()
     # And each of them is in it: the test is not of two empty files.
@@ -375,3 +376,63 @@ def test_freerouting_routes_on_board_closed_in_by_a_slot(tmp_path, router):
     assert run.unrouted == 1 and any(w.net == "A" for w in run.wires)
     copper = unary_union([LineString(w.points).buffer(w.width / 2) for w in run.wires])
     assert copper.distance(Polygon(slot)) >= 0.5
+
+
+def test_freerouting_crosses_a_layer_it_is_to_avoid_in_a_short_hop(tmp_path, router):
+    """A track of another net runs the height of the board on the front between the two
+    resistors, and the back is ground's pour. The settings stand before the plane: after
+    it, Freerouting 2.5.0 would lay nothing and say nothing was left."""
+    fence = Wire("C", "F.Cu", 0.5, [(16.0, 0.5), (16.0, 19.5)])
+    job = Job(
+        FOOTPRINTS,
+        OUTLINE,
+        CLASSES[:1],
+        {},
+        wires=[fence],
+        fan_out=False,
+        quick=True,
+        planes=[("GND", "B.Cu", [(0.5, 0.5), (39.5, 0.5), (39.5, 19.5), (0.5, 19.5)])],
+    )
+
+    def back(run) -> float:
+        assert run.unrouted == 0 and joined(run.wires, "A") and joined(run.wires, "B")
+        return sum(math.dist(a, b) for w in run.wires if w.layer == "B.Cu"
+                   for a, b in zip(w.points, w.points[1:], strict=False))  # fmt: skip
+
+    open_ = back(router.route(job, tmp_path, "b"))
+    kept = back(router.route(replace(job, avoid={"B.Cu": AVOID[0]}), tmp_path, "b", "kept"))
+    assert kept < 6 and kept < open_ / 2
+
+
+def test_freerouting_brings_a_track_to_a_pour_on_the_front_by_way_of_the_back(tmp_path, router):
+    """A wall across the front between a pour with a pad in it and the pad to join. As a
+    plane, Freerouting 2.5.0 leaves the one connection unmade."""
+    pad = ('(footprint "R" (at {x} 10) (property "Reference" "{ref}") '
+           '(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "C")))')  # fmt: skip
+    pour = [(3.0, 5.0), (10.0, 5.0), (10.0, 15.0), (3.0, 15.0)]
+    job = Job([parse(pad.format(x=x, ref=ref)) for x, ref in ((5, "C1"), (8, "C2"), (25, "C3"))],
+              OUTLINE, CLASSES[:1], {}, keepouts=[("F.Cu", WALL)], planes=[("C", "F.Cu", pour)],
+              fan_out=False, quick=True, wired=frozenset({"C"}))  # fmt: skip
+    run = router.route(job, tmp_path, "b")
+    assert run.unrouted == 0 and len(run.vias) == 2
+    assert {w.layer for w in run.wires} == {"F.Cu", "B.Cu"}
+
+
+def test_a_run_of_some_nets_is_told_of_the_others_copper_as_areas():
+    vias = (Via("A", "Via[0-1]_800:400_um", (10.0, 5.0)),
+            Via("B", "Via[0-1]_800:400_um", (10.0, 15.0)))  # fmt: skip
+    wires = (Wire("A", "F.Cu", 0.2, [(5.0, 5.0), (25.0, 5.0)]),
+             Wire("B", "F.Cu", 0.2, [(5.0, 15.0), (25.0, 15.0)]))  # fmt: skip
+    square = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]
+    job = Job([], [], [NetClass("Default", 0.2, 0.2)], {}, wires=wires, vias=vias,
+              planes=[("A", "B.Cu", square), ("B", "B.Cu", square)])  # fmt: skip
+    assert alone(job) is job
+    asked = alone(replace(job, only=frozenset({"B"})))
+    assert list(asked.wires) == [wires[1]] and list(asked.vias) == [vias[1]]
+    assert [net for net, _, _ in asked.planes] == ["B"]
+    track, front, back = asked.keepouts
+    assert [track[0], front[0], back[0]] == ["F.Cu", "F.Cu", "B.Cu"]
+    assert Polygon(front[1]).buffer(1e-6).covers(Point(10, 5).buffer(0.4))
+    line = LineString([(5, 5), (25, 5)])
+    assert Polygon(track[1]).buffer(1e-6).covers(line.buffer(0.1))
+    assert line.buffer(0.11).covers(Polygon(track[1]))

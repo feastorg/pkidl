@@ -1,0 +1,76 @@
+PORTABLE MUSIC PLAYER: REQUIREMENTS
+(R) = reasoned, not stated.
+
+USE
+Pocket player, open firmware, case ~60x100x15 mm.
+Plays from a card to headphones and line out at once;
+records from a headset microphone; wakes by alarm.
+
+SUPPLY
+Cell: Li-ion, 3.0-4.2 V, about 1000 mAh. USB: 5 V.
+- Cell alone: everything runs.
+- USB alone: runs with no cell fitted (R).
+- Both: USB carries the load and charges the cell;
+  USB reaches the cell only through the charger.
+- Neither: off, clock lost unless backed up.
+- Switched off, cell in: only clock, alarm and power
+  key live, some uA (R).
+Changeover must not reset it, nor the cell feed
+the USB socket.
+Charge: 4.2 V, 0.5 A at most. Charge plus load stays
+within USB's 100 mA before enumeration, 500 mA after;
+firmware can stop charging.
+Rails: 3.3 V, 1.8 V (codec core, USB PHY), always-on
+3.3 V (clock, power key). 3.3 V sags as the cell nears
+3.4 V: set a cut-off.
+Power key, alarm or USB starts it; firmware holds on.
+
+CONNECTORS
+Battery, BL-5C: minus, BSI (size resistor, middle; from
+the sister BL-4C), plus. Polarity must match the cell
+as it lies in the case.
+USB-C: sink, 5.1k to ground on each CC, D+/D- in both
+plug orientations, 90 ohm pair, low-capacitance ESD
+clamps (480 Mbit/s).
+microSD: 1 DAT2, 2 DAT3, 3 CMD, 4 VDD, 5 CLK, 6 VSS,
+7 DAT0, 8 DAT1. 3.3 V, pull-ups on CMD and DAT,
+card detect.
+Headphones, CTIA (R): tip left, ring 1 right, ring 2
+common, sleeve microphone with bias. 16-32 ohm. Remote
+keys put 0 to some hundred ohms from microphone to
+common. A driven common must never touch ground.
+Line out: tip left, ring right, sleeve ground; into
+10k or more, no DC. Plug detect.
+Screen: 35-way flex, 18-bit RGB, sync, DE, clock, serial
+setup, 3.3 V, LEDs. Order, contact side and fold come
+from the panel's drawing.
+Debug, 6-way 2.54 mm, ST-Link order: VDD, SWCLK, GND,
+SWDIO, NRST, SWO. 3.3 V.
+
+MAIN PARTS
+STM32H743: 480 MHz needs top core voltage and revision
+V; core capacitors, bypass at each supply pin; 24 MHz
+and 32.768 kHz crystals with matched loads; boot loader
+reachable by key and USB.
+SDRAM, 16 bit, 120 MHz: short even traces, solid ground.
+TLV320AIC3104: analogue 2.7-3.6 V, core 1.525-1.95 V,
+quiet supply, reset, audio clock.
+USB3320: high-speed PHY; 3.3 V, 1.8 V, 24 MHz reference,
+60 MHz ULPI. No back-feeding when unpowered.
+Backlight: boost, constant current, PWM dimming.
+
+FIT AND REACH
+Pad and A/B/X/Y in front, conductive domes on clean
+bare contacts; volume, power, hold at the edges; start
+and select pressable. Pivots and M2 screws clear of
+copper. Jacks, USB and card at the edge, usable
+together. Battery changed by hand; tall parts clear it.
+
+LEFT OUT ON PURPOSE
+Nothing is said.
+
+TO ASK
+Which panel: pinout, LED current and voltage?
+Clock kept during a battery change?
+Charge temperature sensing? OMTP headsets? USB host?
+Debug reached with the case closed?

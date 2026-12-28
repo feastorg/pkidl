@@ -1,0 +1,66 @@
+STEREO DIGITAL DELAY, EURORACK, 12 HP
+(e) = my estimate.
+
+USE
+A musician patches it in a rack: stereo audio, clock and CVs in,
+stereo out. USB only for upgrades
+and set-up.
+
+SUPPLY
+- Rack +12 V (e: 150-250 mA): analogue and the 5 V buck.
+  Rack -12 V (e: under 50 mA): analogue only.
+- 5 V: LEDs and LDO. 3.3 V (e: 300-400 mA): MCU, SDRAM, DAC.
+  Filtered 3.3 V: ADC reference, pots, op-amps.
+- LDO loses about 0.6 W (e): needs copper.
+- Reversed cable or one rail missing: no damage.
+- Rack and USB: normal; neither feeds the other.
+- USB alone: stays off; 5 V VBUS must not harm the unpowered MCU
+  (its pins then stand about 4 V).
+
+CONNECTORS
+- Power 2x5, 2.54 mm: 1-2 -12 V, 3-8 GND, 9-10 +12 V. Red stripe
+  is -12 V; mark that end.
+- Jacks, 3.5 mm mono: tip signal, sleeve ground, switch contact.
+  Unpatched CV reads zero; unpatched right input takes left.
+  Audio about 10 Vpp. CV +/-5 or 0-8 V, scaled for 6.4 V full
+  scale. Clock 0/5 V, high above 3 V, up to 12 V.
+  Inputs survive +/-12 V, module on or off.
+  Outputs about 1k, short-proof, 7 V full scale, no DC.
+- Micro USB device, full speed: 1 VBUS, 2 D-, 3 D+, 4 ID (open),
+  5 GND.
+- SWD: 3.3 V, GND, SWDIO, SWCLK, marked.
+- Four 1x8 headers to the control board: same signal on the same
+  pin when stacked, mirroring included.
+
+MAIN PARTS
+- STM32H743: every supply pin decoupled, VCAP capacitors, 8 MHz
+  crystal with matching load, reset, defined BOOT0, a way into the
+  USB loader. ADC pins within 0-3.3 V.
+- SDRAM 8M x 16, 3.3 V: holds the delay. Short, even bus; clock,
+  enable and select of one FMC bank.
+- PCM5100: I2S; ground-centred 2.1 Vrms. SCK low for its own PLL;
+  charge-pump capacitors; defined unmute.
+- AS3364D: linear wet/dry VCA. 0-2 V is 0-100 %; +/-12 V supply at
+  most; current in and out, so resistors and summing amps.
+- MCP6004: brings +/- signals into 0-3.3 V. TL07x: +/-12 V audio.
+- LM2675-5: 8-40 V in, 1 A; tight diode and input loop, boost
+  capacitor, inductor rated for the peak.
+- TB62781: LED current by resistors; logic high is 0.7 VCC, so
+  run it at 3.3 V; fixed address.
+
+FIT
+- Panel 128.5 mm high, 60.6 wide (60.96 at most). Boards 110 mm,
+  clear of the rails.
+- Pots, toggles, jacks, buttons, LEDs meet their panel holes at one
+  height; fingers fit between. Lettering matches switch direction.
+- Power, USB, SWD reachable with the stack assembled.
+
+ON PURPOSE
+- DAC filter: more latency, less ringing.
+- SSI2164 (exponential) fits if the marked R and C are removed.
+
+TO ASK
+- Real currents, LED current, total depth.
+- USB used in the rack? How is the loader entered?
+- Negative CV wanted? Is 7 V enough against 10 Vpp?
+- Longest delay, sample rate.

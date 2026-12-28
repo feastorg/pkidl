@@ -38,6 +38,7 @@ from pkidl.intent import (
     Rules,
     Side,
     Statement,
+    Stitch,
 )
 from pkidl.placement import Problem, Solution, _listed, solve
 from pkidl.sexpr import Node, Sym, dumps, find, find_all, num, parse
@@ -183,6 +184,8 @@ class Board:
     # Each pour whose clearance or thermal gap was not said, by its zone's UUID: a build
     # takes them from the board's rules.
     _unsized: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False)
+    # The file of the layout a build starts from where it is there, and writes.
+    layout: Path | None = None
 
     def __setattr__(self, name: str, value: Any) -> None:
         # A plain list given for what is fixed is still had by name.
@@ -191,7 +194,7 @@ class Board:
         super().__setattr__(name, value)
 
     @classmethod
-    def from_inputs(cls, where: Path | str) -> Board:
+    def from_inputs(cls, where: Path | str, *, layout: Path | str | None = None) -> Board:
         """A board from its inputs: the directory holding ``circuit.json`` (the parts, their
         footprints and pad nets), ``mechanical.json`` (the outline and the mounting holes)
         and ``footprints/`` (laid out as KiCad libraries), or a file in that directory, so
@@ -202,11 +205,22 @@ class Board:
         there (``hole``). The other parts are not placed: where they go is the board
         file's to say. A footprint that pkidl ships an annotation for has its named areas
         (``pkidl.annotations``).
+
+        *layout* is a file in the directory, ``layout="layout.json"``, that keeps the
+        layout from one build to the next (``pkidl.layout``). Where it is there, what still
+        holds where it has it stays there, and a build that succeeds writes it. Deleting
+        it lays the board out from nothing, as a board with no *layout* always is.
         """
         d = Path(where)
         if not d.is_dir():
             d = d.parent
         board = cls(name=d.resolve().name)
+        if layout is not None:
+            board.layout = d / layout
+            if not Path(layout).name or not board.layout.parent.is_dir():
+                raise ValueError(
+                    f"layout= {str(layout)!r} is not a file in a directory that is there"
+                )
         circuit = json.loads((d / "circuit.json").read_text())
         mech = json.loads((d / "mechanical.json").read_text())
         uses = [(p["ref"], p["footprint"]) for p in circuit["parts"]]
@@ -321,13 +335,14 @@ class Board:
                 there = _listed([f.label for f in self.fixed]) if self.fixed else "nothing"
                 raise LookupError(f"{statement}: {on} is not fixed on this board, which "
                                   f"has {there}")  # fmt: skip
-            if isinstance(statement, Pour) and self.extent is None:
+            if isinstance(statement, Pour) and not statement.around and self.extent is None:
                 raise ValueError("pour over the whole board before its outline is drawn")
-        # A pour made for another board may have its net by the name it goes by here.
-        statements = tuple(replace(s, net=self._net(s.net)) if isinstance(s, Pour) else s
+        # One made for another board may have its net by the name it goes by here.
+        statements = tuple(replace(s, net=self._net(s.net)) if isinstance(s, Pour | Stitch) else s
                            for s in statements)  # fmt: skip
         for statement in statements:
-            if isinstance(statement, Pour) and statement not in self._statements:
+            if (isinstance(statement, Pour) and not statement.around
+                    and statement not in self._statements):  # fmt: skip
                 self._draw(statement)
             self._statements.setdefault(statement)
         return statements
@@ -353,13 +368,14 @@ class Board:
         at: tuple[Length | str, Length | str] | None = None,
         of: Pin | None = None,
         on: Fixed | None = None,
+        overhang: Length | str | bool = False,
     ) -> Place:
         """Say where *part* goes, and get the statement back. See ``pkidl.place``."""
         statement = intent.place(part, against=against, inset=inset, between=between,
                                  facing=facing, near=near, within=within, side=side,
                                  toward=toward, centre=centre, outward=outward, along=along,
                                  after=after, before=before, at_least=at_least, at=at, of=of,
-                                 on=on)  # fmt: skip
+                                 on=on, overhang=overhang)  # fmt: skip
         self.add(statement)
         return statement
 
@@ -466,6 +482,15 @@ class Board:
         self.add(statement)
         return statement
 
+    def label(
+        self, what: Part | Pin, text: str | Mapping[int | str, str] | None = None
+    ) -> intent.Label:
+        """Say what is printed on the board by a pin or a part, and get the statement
+        back. See ``pkidl.label``."""
+        statement = intent.label(what, text)
+        self.add(statement)
+        return statement
+
     def path(
         self, *stops: Part | Pin | Net | str | Iterable[Part | Pin], current: Current
     ) -> intent.Path:
@@ -513,13 +538,35 @@ class Board:
     def solve(self) -> Solution:
         """Where everything said puts each part: a pose for each part placed, the parts
         nothing places, and what was said that does not hold, with its lines. Nothing
-        on the board moves. See ``pkidl.placement``."""
+        on the board moves. A board with a layout (``from_inputs``) starts from that, and
+        ``Solution.changes`` says what is not where it was. See ``pkidl.placement``."""
         try:
             edge = self.edge()
         except ValueError as e:  # an outline that is not one board: nothing is placed on it
             return Solution({}, (), (Problem((), str(e)),), ())
-        return solve(self.circuit, self.library, self.extent, self._statements,
-                     edge=edge, fixed=self.fixed, held=self.held)  # fmt: skip
+        from pkidl import layout as layouts  # it holds tracks, which are written from a board
+
+        there = self.layout is not None and self.layout.exists()
+        was = layouts.read(self.layout) if self.layout and there else None
+        solution = solve(self.circuit, self.library, self.extent, self._statements,
+                         edge=edge, fixed=self.fixed, held=self.held, layout=was)  # fmt: skip
+        return replace(solution, problems=(*solution.problems, *self._unpoured()))
+
+    def _unpoured(self) -> list[Problem]:
+        """Each net said to be stitched that has no pour on one of the faces, however its
+        pours were drawn. Asked once everything is said: a pour may be said after."""
+        poured = {(str(net[1]), str(layer[1])) for item in self.items
+                  if item[0] == "zone" and find(item, "keepout") is None
+                  and (net := find(item, "net")) and (layer := find(item, "layer"))}  # fmt: skip
+        found = []
+        for s in intent.canonical(self._statements):
+            if isinstance(s, Stitch) and (
+                bare := [f for f in intent.COPPER if (s.net.name, f) not in poured]
+            ):
+                say = " and ".join(f'board.pour("{s.net}", layer="{face}")' for face in bare)
+                found.append(Problem((), f"{s}: {s.net} has no pour on {' or '.join(bare)} to "
+                                     f"stitch: say {say}", (s,)))  # fmt: skip
+        return found
 
     def edge(self) -> Polygon | None:
         """The area inside the board's outline, in board millimetres, or None for a
@@ -689,36 +736,84 @@ class Board:
         net: Net | str,
         layer: str,
         *,
-        around: Iterable[Node] | None = None,
+        around: Iterable[Part | Pin] | Iterable[Node] | None = None,
         margin: float = 0.0,
+        whole: bool = False,
         **zone: Any,
     ) -> Pour | None:
-        """Pour *net* on *layer*: over the whole board, or around its pads on the parts
-        *around* (their convex hull, each pad grown by *margin*), which follows the
-        placement, so a block placed twice gets its pour twice. Where the pour meets other
-        copper the fill keeps its clearance; where it meets another pour, priorities
-        decide. *zone* is as for ``zone``.
+        """Pour *net* on *layer*: over the whole board, or *around* some parts and pins,
+        ``around=[q1, q3, c115]``. Where the pour meets other copper the fill keeps its
+        clearance. *zone* is as for ``zone``.
+
+        Around parts and pins it takes in the pads of *net* on those and the board
+        between them, wherever they are placed: it is a statement, drawn when the board
+        is built, and again at each build. It fills where a pour over the whole layer
+        would, and two of different nets that would overlap share the room, each part of
+        it to the one whose pads are nearer; what one loses is in the build's result
+        (``Built.shared``). Its pads join it solidly, which takes more heat to solder: a
+        relief would be the neck of it. A ``path`` whose stretch it takes in, both ends
+        in one piece, is carried by it: the tracks of the net need not be as wide as the
+        current asks, and the reading says where the pour's neck is narrower than that.
+        See ``pkidl.around``.
 
         Over the whole board it is a statement, and given back: said twice it is one
         pour, and said twice with other settings it is a conflict, with both lines. The
         net is one of the circuit's, by its name there or the one ``name_nets`` gave it;
         a board with no circuit takes any name. It is drawn when it is said, so the
         outline is drawn first, and a board that is written and not built has it. Around
-        parts that are placed already it is no statement: it is drawn, and that is all.
+        placed footprints, as nodes, it is no statement: it is drawn there and then, the
+        convex hull of the net's pads on them, each grown by *margin*.
 
         A pour whose ``clearance`` or ``thermal_gap`` is not said has them from the
         board's ``rules`` when the board is built: both the rules' clearance, so the
         pour is as near other copper, and as near the pads it joins, as a track may
         be. The thermal gap is never made wider than ``zone``'s own. On a board with
-        no rules, and until it is built, both are ``zone``'s own."""
+        no rules, and until it is built, both are ``zone``'s own.
+
+        *whole* keeps the layer for the pour: the router keeps other nets' tracks off it
+        but where it must cross, and there in hops as short as it can make them. An
+        unmade connection is worse than a cut pour, so it is no promise: what is on the
+        layer all the same, and how much of the pour is left, is in the build's result
+        (``Built.whole``). It is said of a pour over the whole board."""
         intent.poured_on(layer)
+        if whole and around is not None:
+            raise ValueError("pour(): whole= keeps a layer for a pour over the whole board, "
+                             "not for one around= parts")  # fmt: skip
         net = self._net(net)
-        if around is None:
-            statement = Pour(net, layer, **zone, source=intent._written_at())
+        placed: list[Any] = [] if around is None else list(around)
+        parts = tuple(of for of in placed if isinstance(of, Part | Pin))
+        if parts and len(parts) < len(placed):
+            raise TypeError("pour(): around= takes parts and pins, or placed footprints, not both")
+        if parts and margin:
+            raise TypeError("pour(): margin= is for around= placed footprints, not parts and pins")
+        if around is None or parts:
+            statement = Pour(net, layer, **zone, whole=whole, around=parts,
+                             source=intent._written_at())  # fmt: skip
             self.add(statement)
             return statement
-        self._pour(net.name, layer, pad_hull(around, net.name, margin), zone)
+        self._pour(net.name, layer, pad_hull(placed, net.name, margin), zone)
         return None
+
+    def stitch(self, net: Net | str, *, every: Length | str = intent.EVERY) -> Stitch:
+        """Say that *net*'s pours on the two faces are joined by vias, and get the
+        statement back. The net has to be poured on both, before this is said or after:
+        a board where it is not has a problem, with this line.
+
+        *every* is how far apart the vias are at the most where there is room. They go
+        in on a grid of that pitch; where something is in the way of the grid, others go
+        in beside it, so that no place with room for a via is further than 0.8 of *every*
+        from one. A piece of pour that only a via joins to its net gets one,
+        however small, where one fits. Where nothing says, it is 5 mm: a twentieth of a
+        wavelength in FR-4 at 1.4 GHz, under which the two pours are one conductor to
+        the edges of ordinary logic.
+
+        The vias go in when the board is built, once it is routed: each with its copper
+        in both pours, clear of every pad, hole, area kept clear and other net's copper
+        by the board's ``rules``, which it needs. Their size is the net's class's.
+        ``Built.stitched`` says how many there are."""
+        statement = Stitch(self._net(net), length(every), source=intent._written_at())
+        self.add(statement)
+        return statement
 
     def _net(self, net: Net | str) -> Net:
         """The circuit's net of that name, or any net on a board with no circuit."""
@@ -726,16 +821,22 @@ class Board:
             return self.circuit.net(net)
         return net if isinstance(net, Net) else Net(net, self.circuit)
 
-    def _draw(self, pour: Pour) -> None:
-        """The zone of a pour over the whole board."""
-        assert self.extent is not None  # ``add`` asks
-        x0, y0, x1, y1 = self.extent
+    def _draw(self, pour: Pour, pieces: Iterable[list[Point]] | None = None, over: int = 0
+              ) -> None:  # fmt: skip
+        """The zone of a pour over the whole board, or one for each of *pieces*, filled
+        before what has a priority under *over*."""
+        if pieces is None:
+            assert self.extent is not None  # ``add`` asks
+            x0, y0, x1, y1 = self.extent
+            pieces = [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]]
         said = {"min_thickness": pour.min_thickness, "thermal_bridge": pour.thermal_bridge,
-                "priority": pour.priority, "solid": pour.solid}  # fmt: skip
+                "priority": pour.priority + over,
+                "solid": pour.solid or bool(pour.around)}  # fmt: skip
         for key in ("clearance", "thermal_gap"):
             if (value := getattr(pour, key)) is not None:
                 said[key] = value
-        self._pour(pour.net.name, pour.layer, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], said)
+        for outline in pieces:
+            self._pour(pour.net.name, pour.layer, outline, said)
 
     def _pour(self, net: str, layer: str, outline: list[Point], zone: Mapping[str, Any]) -> None:
         """Draw a pour as a zone, and keep what its board's rules are to size of it."""
@@ -782,14 +883,19 @@ class Board:
         size: float = 1.0,
         thickness: float = 0.15,
         angle: float = 0.0,
+        justify: str = "",
     ) -> None:
+        """A text with its middle at *at*, or the end of it *justify* names, ``"left"`` or
+        ``"right"`` as it is read."""
         pos = _xy(at, "at")
         if angle:
             pos.append(num(angle))
         effects: Node = [Sym("effects"), [Sym("font"), [Sym("size"), num(size), num(size)],
                                           [Sym("thickness"), num(thickness)]]]  # fmt: skip
-        if layer.startswith("B."):
-            effects.append([Sym("justify"), Sym("mirror")])  # read from the back
+        # On the back it is read from the back.
+        how = [Sym(j) for j in (justify, "mirror" if layer.startswith("B.") else "") if j]
+        if how:
+            effects.append([Sym("justify"), *how])
         self.items.append(
             [Sym("gr_text"), text, pos, [Sym("layer"), layer],
              [Sym("uuid"), self._uuid("text", text, layer)], effects]

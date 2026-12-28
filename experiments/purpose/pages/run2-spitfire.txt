@@ -1,0 +1,67 @@
+JOYSTICK, MOUSE AND SPI ADAPTER, ACORN MASTER COMPACT
+(*) = my reasoning, not the maker's words.
+
+PURPOSE
+Gives a Compact, which has no ADC, two BBC analogue joystick
+ports, and keeps a mouse port. Adds SD card, clock, four spare SPI
+places. Other BBC models connect by User Port.
+
+SUPPLY
+5 V from the computer, by DE-9 or User Port.
+- Both hosts: must not join two supplies.(*)
+- USBasp: may supply 5 V; must not feed a computer.(*)
+- None: nothing powered through signal pins.(*)
+- Clock battery alone: feeds the clock only.
+Budget(*): AVR 20 mA, LED 5, SD writes 100 or more, plus
+mouse, sticks, expansion.
+
+CONNECTORS
+J1 female DE-9, to Compact port, 6522 TTL levels:
+ 1 PB3  2 PB2  3 PB1  4 PB4  5 CB1
+ 6 PB0  7 +5V  8 0V   9 CB2
+ Seven signals carry clock, data both ways and select.
+J13 male DE-9: same order as the Compact's own port. Acorn
+ mouse: CB1/CB2 X/Y edges, PB3/PB4 X/Y direction, PB0-2
+ buttons. Mouse and SPI must not drive against each other.
+J2, J14 20-way User Port, J3 pass-through:
+ 1,3 +5V; 2 CB1; 4 CB2; 6,8..20 PB0..PB7; 5,7..19 0V.
+J11, J12 female DA-15, BBC analogue port:
+ 1 +5V; 2,3,6 0V; 4 CH3; 5,8 AGND; 7 CH1; 9 LPSTB;
+ 10 PB1; 11,14 VREF; 12 CH2; 13 PB0; 15 CH0.
+ Pots from VREF to AGND, 1.8 V on a BBC. Buttons close
+ to 0V, need pull-ups. Voltmace Delta 3b and 14b must
+ work; the 14b has a key matrix.
+J4 Adafruit MicroSD breakout+: 5V 3V GND CLK DO DI CS CD.
+ Takes 5 V, shifts levels itself; 3V is its output.
+J5 DeadOn RTC: GND VCC SQW CLK MISO MOSI SS. 2.0-5.5 V.
+ SPI mode 1 or 3; SD usually mode 0.
+J6-J9: SCK +5V MISO GND MOSI /SS, 5 V logic.
+J10 ISP: 1 MISO 2 VCC 3 SCK 4 MOSI 5 /RESET 6 GND.
+ A 10-way USBasp needs an adapter.
+
+MAIN PARTS
+U2 ATmega1284P: 8 ADC inputs for 2x4 channels, pins for buttons
+ and matrix. SPI clock below a quarter of its own. MISO
+ released when not selected. Filtered AVCC (L1), AREF capacitor,
+ decoupling at each supply pin, reset pull-up. ADC full scale
+ must suit the pot voltage.
+Y1: at most 20 MHz; load capacitors to suit.
+U1 74HC138: one active-low select at a time, and an idle state
+ selecting nothing. HC input high is 3.5 V at 5 V; an NMOS 6522
+ promises only 2.4 V.
+R3-R6 1K: isolate or limit shared lines.(*)
+Programming must not be disturbed by host or modules.
+
+FIT AND REACH
+114.3 x 83.8 mm, M2 holes. D-sub faces at board edges, clear
+of the computer's case. Room for modules,
+card and battery changes, ISP plug, ribbon latches.
+
+
+LEFT OUT
+Nothing is stated as left out or exceeded.
+
+TO ASK
+Port current limit? Crystal frequency? VREF value? Idle and AVR
+select codes? Mouse and SPI together? Both hosts ever connected?
+Is light pen or SQW used? Enclosure?

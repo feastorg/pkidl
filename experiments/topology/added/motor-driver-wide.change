@@ -1,0 +1,2 @@
+# The regulator is to give 3 A: from its coil by way of the jumper to the header.
+flow L1, P6, P4: 3 A

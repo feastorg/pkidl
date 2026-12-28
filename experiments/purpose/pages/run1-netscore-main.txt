@@ -1,0 +1,67 @@
+PURPOSE
+Main unit of a volleyball score keeper (points, sets).
+Hangs on the net, shows the score front and back. Players
+press its buttons or Bluetooth remotes; likely outdoors.
+
+SUPPLY
+Cell: one Li-ion, 3.0-4.2 V. USB-C: 5 V, sink only.
+- Cell alone: everything runs. Off: microamps only.
+- USB alone: runs, on or off by the button.
+- Both: USB carries the load and charges the cell, reaching
+  it only through the charger.
+- Neither: only the clock runs, from the coin cell.
+Changeover must not reset the unit or feed back into USB.
+3.3 V rail (AP2112K, 600 mA): radio peaks near 0.5 A, so
+little is left for displays. ESP32-S3 needs 3.0 V;
+firmware warns, then switches off before that.
+Displays: raw supply (3.0-5 V) and 3.3 V, each switched,
+both off at reset.
+
+CONNECTORS
+USB-C: VBUS A4/B4/A9/B9, GND A1/A12/B1/B12, CC A5 and B5,
+each its own 5.1k to GND; D+ A6/B6, D- A7/B7 to the ESP32
+(D- IO19, D+ IO20). Charging, programming. Board edge.
+BAT, JST XH 2.5 mm: no standard polarity; mark it and
+match the pack lead. Carries full load and charge.
+BUZZER A, B, JST XH: bare piezos, driven both ways for
+loudness; neither side is ground.
+CELL, 1.27 mm: 3 V lithium coin cell, never charged.
+Slots A, B, 2x12 pins 1.27 mm: display boards. Raw supply,
+3.3 V, grounds, four row selects, three buttons back,
+"fitted" signal, LED-driver data, latch, clocks, blank.
+Names suggest TI TLC5951 (reasoned): VCC 3-5.5 V, input
+high 0.7 VCC, so 3.3 V logic needs VCC of 4.7 V or less.
+Pin order must match the display's, in both slots.
+Data must reach B through A, or directly if A is absent.
+Blank must hold LEDs dark until firmware runs.
+
+MAIN PARTS
+ESP32-S3: score, BLE, scanning. Clean 3.3 V, reset delay,
+strap pins (IO0, 3, 45, 46) right at reset, antenna clear
+of copper, cell and metal. IO35-37 are used, so no
+octal-PSRAM version.
+TP4056: charges to 4.2 V; resistor sets current (1.2k =
+1 A) to suit cell and source; heat pad to copper.
+FS312MH: cuts off on over-charge, over-discharge, short;
+load and charger return through it.
+DS3231M: keeps time; 2.3-5.5 V; I2C, interrupt pulled up.
+DRV8833: drives the piezos; 2.7-10.8 V; asleep when quiet.
+74LVC1G3157 (two): route data round an empty slot A.
+Power button: starts the unit; the ESP32 holds power on,
+reads the button, lets go to switch off.
+ADC inputs: cell and USB divided below 3.3 V.
+
+FIT AND REACH
+102 x 34 mm, M2 holes. Power button through the case;
+USB open; BOOT, RESET reached with case open. Displays
+clear XH plugs, cell and module.
+
+LEFT OUT ON PURPOSE
+Nothing is said.
+
+TO ASK
+Cell capacity, own protection? Charge current (resistor
+has no value)? Display current; full brightness on USB?
+FS312MH thresholds, current limit? Module -1 (own antenna)
+or -1U (external)? Run time, rain? Start by itself on USB?
+Slot mating height and sex?

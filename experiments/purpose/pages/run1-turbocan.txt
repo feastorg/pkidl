@@ -1,0 +1,77 @@
+TOOL HEAD CONTROLLER, 43 x 43 mm
+
+PURPOSE
+Rides on a Voron AfterBurner (or similar NEMA17) head.
+Four wires replace the loom: CANH, CANL, +24 V, GND.
+Runs Klipper; host talks by CAN or USB-C.
+Moves, and runs warm.
+
+SUPPLY
+24 V only: normal use. Heater to 3 A plus motor, fans,
+  logic: allow about 5 A in port and ground.
+  Reversed 24 V must do no harm.
+  Buck (28 V max in) makes 5 V, 3 A; LDO makes 3.3 V,
+  300 mA max, input 6 V max.
+USB only (5 V): logic runs, for flashing and bench.
+  Must not feed the 24 V side; loads dead.
+Both: neither source pushes current into the other.
+None: off. No battery.
+Reset, boot, blank chip: heater, fans, motor off.
+
+CONNECTORS (JST XH 2.5 mm, 3 A per contact)
+CAN port, 4 way: 24 V, GND, CANH, CANL; order marked.
+  Bus has 120 ohm at each end only; the head is
+  usually an end.
+USB-C: USB 2.0 device. 5.1k to ground on each CC;
+  data works with the plug either way up.
+Motor, 4 way: bipolar, one coil per adjacent pair.
+StepStick socket, 2 x 8, 2.54 mm. Usual order:
+  EN MS1 MS2 (UART/spread, varies) .. STEP DIR;
+  facing: VM GND 2B 2A 1A 1B VIO GND, VM opposite EN.
+  VIO 3.3 V. EN low = on. Orientation marked:
+  reversed, it dies.
+FAN0, FAN1, HEAT, 2 way: +24 V and switched low side;
+  fan polarity marked.
+X, Y, 3 way: 5 V, GND, signal.
+Z probe, 3 way: 24 V, GND, signal. Inductive, NPN;
+  output may rise to 24 V.
+Thermistor, 2 way: no polarity.
+Debug, 2 x 3: 3.3 V, GND, SWDIO, SWCLK, BOOT0, RESET.
+
+MAIN PARTS
+STM32F072: has CAN and USB. Every supply pin decoupled,
+  quiet VDDA. BOOT0 low by default; high at reset gives
+  the USB bootloader. CAN, USB, ADC, SWD on pins that
+  offer them.
+Crystal: exact CAN timing; matching load capacitors.
+SN65HVD230: 3.3 V transceiver; Rs low for full speed.
+TPS54331: catch Schottky, boot capacitor, compensation,
+  short hot loop.
+TMC2209 module: 100 uF near VM, above 24 V rated;
+  one-wire UART sets current; airflow.
+AO3400A (fans), AON7400A (heater): 30 V; must switch
+  their load from a 3.3 V gate; gate pulled down;
+  copper for heat. Fan flyback path.
+BAT42: probe pulls low through it; blocks 24 V.
+4.7k: thermistor pull-up to the ADC supply, Klipper's
+  default; filter at the pin.
+ADXL345: 3.3 V, SPI; rigidly held near a screw,
+  axes known.
+
+BY HAND
+M3 at four corners, heads clear of parts and copper.
+USB, BOOT0/RESET, all plugs reachable when mounted.
+Driver, heat sink and 100 uF clear the head.
+LEDs and plug labels visible.
+
+ON PURPOSE
+Three resistors unfitted. Outputs limited to 3 A.
+No fuse mentioned: the supply side must protect.
+
+TO ASK
+CAN port order? 120 ohm removable?
+Mounting place, height allowed?
+Which StepStick makes, which UART pin?
+Fan voltage and current? Heater power?
+Probe NO or NC? Crystal frequency?
+Air temperature? Unfitted resistors: why?

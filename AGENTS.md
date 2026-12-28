@@ -15,6 +15,7 @@ what pkidl is, its four layers, its design principles and the order of work.
 src/pkidl/       # the library. Imports nothing from spike/.
 tests/           # its tests; tests/fixtures/ holds public boards, each with its licence
 docs/            # charter and survey
+bench/           # the agent benchmark: an agent with pkidl against one without
 spike/           # the BREAD boards written with pkidl: a separate project, its own
                  # pyproject, justfile, AGENTS.md and GPL-3.0-or-later licence
 ```

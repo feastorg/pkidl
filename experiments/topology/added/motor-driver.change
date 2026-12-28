@@ -1,0 +1,5 @@
+# A resistor in series with what the chip sends, at the header.
+part R20, 1k, Resistors_SMD:R_0805_HandSoldering: 1 /USART_TX, 2 /TX_OUT
+pad P5.2: /TX_OUT
+place R20: near P5.2 within 6 mm, must below P5
+/USART_TX: IC1.31 to R20.1, front, via below IC1.31, back, via, front

@@ -12,6 +12,13 @@ What each statement means here:
   has no pads; with no inset the part's outline touches the edge from inside, or the
   part is as far in as the rules keep its copper from the edge. Along the
   edge it is centred, unless a second edge makes a corner, where it may lie along either.
+- ``overhang=`` past the edge a part is ``against=``: the part's outline reaches that far
+  past it, or with ``True`` as far as leaves its copper where the rules let it be. The
+  edge is the side of the box around the outline, as for ``against=``, and the part may be
+  over what is cut out of that side, a notch or a rounded corner. It may be off the board
+  nowhere else. Its pads are held to the outline as it is drawn: a distance that puts one
+  off the board, or nearer the edge than the rules say, is a problem that says the most it
+  can be. Which way round the part is has to be said.
 - ``facing=`` an edge: the side of the part that is up in its footprint, as a library
   draws it, is turned to that edge of the board as the front shows it, whichever face
   the part is on.
@@ -67,6 +74,14 @@ What each statement means here:
 - ``keepout`` of an area of a part: no other part's outline reaches into the area, on
   the part's face or on both. It goes where its part goes, and ``Solution.keepouts``
   says where that is, for the copper drawn afterwards.
+- ``label`` of a part or its pins: the part keeps room for what is printed, on its face,
+  a box beside the line of its pins as deep as the longest label. It is where a build
+  would print them with no parts there but those given their place, any placed before it
+  and what is fixed (``pkidl.silk``), so on the side away from the board's edge. A part
+  that looks for a place, or a row beside a part, looks outside that room first. Where
+  it has no place there, or another part then has none, it is placed as if there were no
+  label: the build says which it could not print. A part whose place is given does not
+  move for a label, and a part that has a label looks before those that have none.
 - ``keepout`` of something fixed on the board: the box around its outline, on its face
   or on both, is in ``Solution.keepouts`` for the copper drawn afterwards. It keeps no
   part out: a part is kept off a fixed thing with nothing said, but for one ``on=`` it.
@@ -131,10 +146,11 @@ were added in.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from itertools import combinations
+from typing import TYPE_CHECKING
 
 import numpy as np
 from shapely import intersects_xy, prepare
@@ -142,10 +158,14 @@ from shapely.affinity import rotate, scale, translate
 from shapely.geometry import LineString, Polygon
 from shapely.geometry import Point as _Point
 from shapely.geometry import box as _area
+from shapely.geometry.base import BaseGeometry
+from shapely.ops import unary_union
 from shapely.prepared import prep
 
 from pkidl.circuit import Area, Circuit, Pin, natural
 from pkidl.edge import arc_bounds
+from pkidl.footprint import Placement
+from pkidl.footprint import place as put
 from pkidl.intent import (
     Align,
     Apart,
@@ -154,6 +174,7 @@ from pkidl.intent import (
     Fixed,
     Inside,
     Keepout,
+    Label,
     Path,
     Place,
     Region,
@@ -165,7 +186,11 @@ from pkidl.intent import (
     conflicts,
 )
 from pkidl.sexpr import Node, find, find_all
+from pkidl.silk import Printed, place_labels, strips
 from pkidl.units import Length
+
+if TYPE_CHECKING:
+    from pkidl.layout import Layout
 
 STEP = Length(100_000)  # how finely a place near something is looked for
 
@@ -197,8 +222,26 @@ class Problem:
     statements: tuple[Statement, ...] = ()
 
     def __str__(self) -> str:
-        lines = list(dict.fromkeys(str(s.source) for s in self.statements if s.source))
-        return self.text + (f" ({', '.join(lines)})" if lines else "")
+        return _cited(self.text, self.statements)
+
+
+def _cited(text: str, statements: Iterable[Statement]) -> str:
+    """*text* with the lines its *statements* were written on."""
+    lines = list(dict.fromkeys(str(s.source) for s in statements if s.source))
+    return text + (f" ({', '.join(lines)})" if lines else "")
+
+
+@dataclass(frozen=True)
+class Change:
+    """What a layout that was kept did not keep: the parts, how they are not as they
+    were, why, and the statements that made it so."""
+
+    parts: tuple[str, ...]
+    text: str
+    statements: tuple[Statement, ...] = ()
+
+    def __str__(self) -> str:
+        return _cited(self.text, self.statements)
 
 
 @dataclass(frozen=True)
@@ -215,13 +258,16 @@ class Kept:
 @dataclass(frozen=True)
 class Solution:
     """What ``solve`` found. ``chosen`` lists what it decided where nothing said, and
-    ``keepouts`` where each area kept clear is, for those whose part is placed."""
+    ``keepouts`` where each area kept clear is, for those whose part is placed.
+    ``changes`` is what is not where the layout it started from had it, and why: none
+    where it started from nothing."""
 
     poses: Mapping[str, Pose]
     free: tuple[str, ...]
     problems: tuple[Problem, ...]
     chosen: tuple[str, ...]
     keepouts: tuple[Kept, ...] = ()
+    changes: tuple[Change, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -450,6 +496,16 @@ def _turned(shape: _Shape, rot: float, back: bool) -> _Shape:
 _PASSES = 24  # how many times everything is placed before a placement is said not to settle
 
 
+# Which side of a box is toward an edge, and which way is out of it.
+_SIDE = {Edge.LEFT: (0, -1), Edge.TOP: (1, -1), Edge.RIGHT: (2, 1), Edge.BOTTOM: (3, 1)}
+
+
+def _reach(turned: _Shape, edge: Edge) -> int:
+    """How far a part's outline is past the outermost of its copper, toward *edge*."""
+    i, out = _SIDE[edge]
+    return min(out * (turned.box[i] - box[i]) for _, box in turned.copper)
+
+
 def _listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
@@ -458,6 +514,7 @@ _AT_A_TIME = 4096  # the offsets a place near something is looked for at, at onc
 _FURTHER = Length(30_000_000)  # as far as a place is looked for to say how far off it is
 _EDGE = "the board's edge"
 _AREA = "the edge of its area"
+_Strip = tuple[str, Box, bool]  # a part, the room for its labels on one side, and the face
 _Grid = tuple[list[tuple[int, int, int]], np.ndarray, np.ndarray]
 _Stood = Mapping[str, tuple[_Shape, int, int]]  # each part's shape, and where its origin is
 _SIFT = True  # whether those are sifted all at once first: off, each is tried in turn
@@ -514,6 +571,14 @@ def _overlap(a: Box, b: Box) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+def _past(box: Box, of: Box, toward: Edge | None) -> bool:
+    """Whether *box* is wholly past *of* on its side *toward* an edge, if one is said."""
+    if toward is None:
+        return True
+    return {Edge.TOP: box[3] <= of[1], Edge.BOTTOM: box[1] >= of[3],
+            Edge.LEFT: box[2] <= of[0], Edge.RIGHT: box[0] >= of[2]}[toward]  # fmt: skip
+
+
 def _off(a: Box, b: Box) -> int:
     """How far apart two boxes are: nothing where they touch or overlap."""
     dx, dy = max(a[0] - b[2], b[0] - a[2], 0), max(a[1] - b[3], b[1] - a[3], 0)
@@ -560,19 +625,24 @@ def solve(
     edge: Polygon | None = None,
     fixed: Iterable[Fixed] = (),
     held: Mapping[str, Fixed] | None = None,
+    layout: Layout | None = None,
 ) -> Solution:
     """Place *circuit*'s parts, from footprints in *library*, on a board whose outline
     has the box *extent* (millimetres), as *statements* say. *edge* is the area inside
     the outline, where it is not the whole of that box, and *fixed* what is on the board
     already for parts to keep clear of. *held* is the parts that are among those fixed
     things, by reference, a grounded standoff say: they are where they are fixed, not
-    placed, and a statement that places one does not hold."""
+    placed, and a statement that places one does not hold. *layout* is where the parts
+    were, for what still holds there to be kept (``pkidl.keep``)."""
     statements = canonical(statements)
     if found := conflicts(statements):
         return Solution({}, (), tuple(Problem((c.part,), str(c)) for c in found), ())
     if extent is None:
         raise ValueError("a board is placed on once its outline is drawn")
-    return _Solver(circuit, library, extent, statements, edge, tuple(fixed), held).solution()
+    given = (circuit, library, extent, statements, edge, tuple(fixed), held)
+    from pkidl.keep import afresh, keep  # they are made of the solver here
+
+    return afresh(*given) if layout is None else keep(layout, *given)
 
 
 def _swung(x: int, y: int, rot: float, back: bool) -> tuple[int, int]:
@@ -682,8 +752,13 @@ class _Solver:
         # What places each part: its place statements, then the rows it is in.
         self.rows: dict[str, list[Row]] = {}
         self.said: dict[str, list[Statement]] = {}
+        # The edges each part overhangs, each with the statement that says so.
+        self.past: dict[str, dict[Edge, Place]] = {}
+        self._lands: dict[frozenset[Edge], BaseGeometry] = {}
         for s in statements:
             if isinstance(s, Place):
+                if s.overhang is not False and s.against is not None:
+                    self.past.setdefault(s.part.ref, {})[s.against] = s
                 self.asks.setdefault(s.part.ref, []).append(s)
                 self.said.setdefault(s.part.ref, []).append(s)
         self.unordered: list[Problem] = []  # found once, before anything is placed
@@ -752,6 +827,16 @@ class _Solver:
         self.free = tuple(p.ref for p in circuit.parts()
                           if p.ref not in self.asks and p.ref not in self.held)  # fmt: skip
         self.poses: dict[str, Pose] = {}
+        # Of a layout that is kept (``pkidl.keep``): the parts that stay where it has
+        # them, the poses it has of parts that are placed again and are the same parts,
+        # and the parts that make way for others, which are placed after those: the later
+        # the higher the number.
+        self.stay: dict[str, Pose] = {}
+        self.was: dict[str, Pose] = {}
+        self.yields: dict[str, int] = {}
+        self.brief = (
+            False  # whether a place that is not found is reported without what is in its way
+        )
         self.library = library
         self._shaped: dict[str, list[tuple[str, Polygon]]] = {}
         for ref, f in self.held.items():
@@ -763,6 +848,18 @@ class _Solver:
         self.turns: dict[Row, int] = {}  # the way round each row's parts are, this pass
         # Where each row beside a part has its parts' origins, this pass, or None.
         self.banks: dict[Row, dict[str, tuple[int, int]] | None] = {}
+        # What is printed by each part that has a label, by pin number, and by ``""`` for
+        # the part itself.
+        self.printed = [s for s in statements if isinstance(s, Label)]
+        self.labels: dict[str, dict[str, str]] = {}
+        for s in self.printed:
+            self.labels.setdefault(s.part.ref, {}).update(s.texts())
+        self.outline = edge or extent  # as a build has it, in millimetres
+        self._labelled: dict[tuple[str, bool], tuple[object, list[Printed], list[Box]]] = {}
+        self._nodes: dict[tuple[str, str, Pose], Node] = {}
+        self.strips: list[_Strip] = []  # the room for labels a part being placed keeps out of
+        # Whose room for its labels each part keeps out of: of those before it here.
+        self.rank = {ref: i for i, ref in enumerate(self._order())} if self.labels else {}
 
     def _decouple(self, circuit: Circuit, statements: list[Decouple]) -> None:
         """Give each capacitor that decouples a part one of the part's pins to be near:
@@ -825,13 +922,17 @@ class _Solver:
                     self.pad[id(place)] = {n for n, its in self.nets[cap.ref].items() if its == net}
 
     def solution(self) -> Solution:
-        order = self._order()
+        self._settle(self._order())
+        return self._solved()
+
+    def _settle(self, order: list[str]) -> None:
+        """Place the parts in *order*, until none of them moves."""
         # Which way round a part goes depends on where its neighbours are, so place
         # everything, then again until nothing moves.
         passes: list[tuple[dict, dict, dict, dict]] = []
         before: dict[str, Pose] = {}
         for _ in range(_PASSES):
-            before, done = dict(self.poses), set(self.held)
+            before, done = dict(self.poses), {*self.held, *self.stay}
             self.problems, self.chosen, self.turns, self.banks = {}, {}, {}, {}
             for ref in order:
                 if (pose := self._place(ref, done)) is not None:
@@ -869,13 +970,21 @@ class _Solver:
             self._problem(tuple(moved), f"the placement does not settle: {_listed(moved)} still "
                           f"moved on pass {_PASSES}, each placed by where the others are",
                           *(s for ref in moved for s in self.said[ref]))  # fmt: skip
+
+    def _solved(self) -> Solution:
+        """What is placed, as the solution, with what only shows once it all is."""
         # A part against an edge with no inset that is in from it is there for its copper.
-        for ref in sorted(set(self.poses) - set(self.held) if self.margin else (), key=natural):
+        # One that overhangs it as far as its copper allows is as far out as that leaves it.
+        for ref in sorted(set(self.poses) - set(self.held) if self.margin else self.past.keys()
+                          & self.poses.keys() - self.held.keys(), key=natural):  # fmt: skip
             box = self._box(ref)
             for edge, s in self._edges(ref).items():
                 held = {Edge.LEFT: box[0] - self.board[0], Edge.RIGHT: self.board[2] - box[2],
                         Edge.TOP: box[1] - self.board[1],
                         Edge.BOTTOM: self.board[3] - box[3]}[edge]  # fmt: skip
+                if isinstance(s, Place) and s.overhang is True and held <= 0:
+                    self._chose(f"{ref}: {Length(-held)} past the {edge.value} edge, as far as "
+                                "its copper allows")  # fmt: skip
                 if s.inset is None and held > 0:
                     self._chose(f"{ref}: {Length(held)} in from the {edge.value} edge, to "
                                 f"keep its copper {Length(self.margin)} from it")  # fmt: skip
@@ -914,11 +1023,10 @@ class _Solver:
         """The parts that are placed, each after the parts it is placed by, and one
         that looks for a place near something after those whose place is given: it
         looks with them, and what they keep clear, already there."""
-        needs = {ref: {p.ref for s in asks for p in s.mentions()} - {ref} - self.held.keys()
-                 for ref, asks in self.asks.items() if ref not in self.held}  # fmt: skip
-        looks = {ref: any(s.near is not None or s.after is not None or s.before is not None
-                          for s in asks)
-                 for ref, asks in self.asks.items() if ref not in self.held}  # fmt: skip
+        there = {*self.held, *self.stay}
+        needs = {ref: {p.ref for s in asks for p in s.mentions()} - {ref} - there
+                 for ref, asks in self.asks.items() if ref not in there}  # fmt: skip
+        looks = {ref: self._looks(ref) for ref in needs}
         # A row beside a part looks for its place as one thing, after that part, where
         # the lowest of its references comes among the parts that look for a place: its
         # parts follow one another, and what is placed by one of them waits for all.
@@ -928,9 +1036,8 @@ class _Solver:
                  if row.beside is not None]  # fmt: skip
         for by, members in banks:
             for ref in members & set(needs):
-                if by not in self.held:  # a held part is placed before anything
+                if by not in there:  # what is there is placed before anything
                     needs[ref].add(by)
-                looks[ref] = True
                 first.setdefault(ref, min(members, key=natural))
         # Once every row has said what it is beside, so that the order the rows were
         # said in does not matter: a row beside a part of another row waits for that row.
@@ -938,10 +1045,14 @@ class _Solver:
             for ref, by in needs.items():
                 if ref not in members and by & members:
                     by |= members
+        # With labels on the board, a part that has one, or is in a row with one that has,
+        # looks before those that have none, which then keep out of the room for it.
+        late = {ref: bool(self.labels) and not self.labels.keys() & {ref, *self._mates(ref)}
+                for ref in needs}  # fmt: skip
         order: list[str] = []
         while ready := sorted((r for r in needs if r not in order and needs[r] <= set(order)),
-                              key=lambda r: (looks[r], natural(first.get(r, r)),
-                                             natural(r))):  # fmt: skip
+                              key=lambda r: (looks[r], self.yields.get(r, 0), late[r],
+                                             natural(first.get(r, r)), natural(r))):  # fmt: skip
             order.append(ready[0])
         stuck = sorted(set(needs) - set(order), key=natural)
         for ref in stuck:
@@ -952,6 +1063,77 @@ class _Solver:
                 text = f"{ref} is placed by {', '.join(by)}, which is placed by it in turn"
             self.unordered.append(Problem((ref,), text, tuple(self.said[ref])))
         return order
+
+    def _looks(self, ref: str) -> bool:
+        """Whether *ref* looks for its place, and is not given one."""
+        return (any(s.near or s.after or s.before for s in self.asks.get(ref, ()))
+                or bool(self._mates(ref)))  # fmt: skip
+
+    def _mates(self, ref: str) -> set[str]:
+        """The parts of the rows beside a part that *ref* is in, itself among them."""
+        return {p.ref for row in self.rows.get(ref, ()) if row.beside for p in row.parts}
+
+    def _strips(self, ref: str, done: set[str]) -> list[_Strip]:
+        """The room for labels, of the parts *done*, that *ref* keeps out of: of those
+        placed before it when the board is laid out from nothing.
+
+        Where the labels of a part go is what a build would do with them (``place_labels``)
+        with no parts on the board but those given their place and those before it. The
+        rest keep out of that room, so a build that has them all does the same."""
+        if not self.labels or not (self._mates(ref) or any(s.near for s in self.asks[ref])):
+            return []
+        there = done & self.poses.keys()
+        given = {r for r in there if not self._looks(r)}
+        # Each part's pins, then each part itself, as a build goes through them.
+        turns = [(r, whole) for whole in (False, True) for r in sorted(given, key=natural)]
+        turns += [(r, whole) for r in sorted(there - given, key=lambda r: self.rank.get(r, -1))
+                  for whole in (False, True)]  # fmt: skip
+        found: list[_Strip] = []
+        printed: list[Printed] = []
+        for r, whole in turns:
+            texts = {n: t for n, t in self.labels.get(r, {}).items() if (not n) == whole}
+            if not texts or (r not in given and self.rank.get(r, -1) >= self.rank[ref]):
+                continue
+            by = given | {o for o in there if o in self._mates(r)
+                          or self.rank.get(o, -1) <= self.rank.get(r, -1)}  # fmt: skip
+            key = [(o, self.poses[o]) for o in sorted(by, key=natural)], tuple(printed)
+            kept = self._labelled.get((r, whole))
+            if kept is None or kept[0] != key:
+                fixed = [self._node(f.footprint, f.label, Pose(f.x, f.y, f.rot, f.back))
+                         for f in self.things if f not in self.held.values()]  # fmt: skip
+                nodes = {o: self._node(self.circuit.part(o).footprint, o, pose)
+                         for o, pose in key[0]}  # fmt: skip
+                at, _ = place_labels([*fixed, *nodes.values()], {r: texts}, self.outline,
+                                     there=printed)  # fmt: skip
+                kept = self._labelled[r, whole] = (key, at, [
+                    (math.floor(x0 * 1e6), math.floor(y0 * 1e6),
+                     math.ceil(x1 * 1e6), math.ceil(y1 * 1e6))
+                    for x0, y0, x1, y1 in strips(nodes[r], at)])  # fmt: skip
+            printed += kept[1]
+            found += [(r, box, self.poses[r].back) for box in kept[2]]
+        return found
+
+    def _node(self, footprint: str, ref: str, pose: Pose) -> Node:
+        """A footprint where it is on the board, as a build has it."""
+        key = footprint, ref, pose
+        if key not in self._nodes:
+            self._nodes[key] = put(self.library[footprint], Placement(
+                footprint, ref, "", pose.x.mm, pose.y.mm, pose.rot, pose.back))  # fmt: skip
+        return self._nodes[key]
+
+    def _off_labels[T](self, ref: str, done: set[str], look: Callable[[], T | None]) -> T | None:
+        """What *look* finds for *ref* outside the room for labels, or where that leaves
+        no place, what it finds with none kept: a label never costs a part its place."""
+        self.strips = self._strips(ref, done)
+        if self.strips:
+            told = self.problems, self.chosen, self.brief
+            self.problems, self.chosen, self.brief = dict(told[0]), dict(told[1]), True
+            found = look()
+            self.strips, self.brief = [], told[2]
+            if found is not None:
+                return found
+            self.problems, self.chosen, _ = told
+        return look()
 
     def _place(self, ref: str, done: set[str]) -> Pose | None:
         if ref in self.barred:
@@ -968,23 +1150,9 @@ class _Solver:
         nears = [s for s in asks if s.near is not None]
         betweens = [s for s in asks if s.between]
         if nears:
-            if rows:
-                self._problem((ref,), f"{ref}: near= is solved alone: one near=, and no "
-                              "row() beside it", *self.said[ref])  # fmt: skip
+            if not self._alone(ref):
                 return None
-            if any(s.centre for s in asks):
-                self._problem((ref,), f"{ref}: near= is solved alone: one near=, and no "
-                              "centre=True beside it", *asks)  # fmt: skip
-                return None
-            if len(nears) > 1 or edges or betweens:
-                self._problem((ref,), f"{ref}: near= is solved alone: one near=, and no "
-                              "against= or between= beside it", *asks)  # fmt: skip
-                return None
-            if any(s.at for s in asks):
-                self._problem((ref,), f"{ref}: near= is solved alone: one near=, and no "
-                              "at= or on= beside it", *asks)  # fmt: skip
-                return None
-            return self._near(ref, nears[0], rots, back, done)
+            return self._off_labels(ref, done, lambda: self._near(ref, nears[0], rots, back, done))
         if lost:
             return None
         if banks and len(rows) > 1:
@@ -993,6 +1161,8 @@ class _Solver:
         # Each way round is tried from what was said before any of them: what is said
         # of a way that is not taken is not said of the part, and a way with no place
         # is passed over where another has one.
+        if (was := self.was.get(ref)) is not None and was.rot in rots:
+            rots = (int(was.rot),)  # a way round that was chosen stays chosen
         best, failed = None, None
         problems, chosen = self.problems, self.chosen
         for rot in rots:
@@ -1021,6 +1191,26 @@ class _Solver:
             self._chose(f"{ref}: turned {best[1].rot} degrees, of {ways}, for the "
                                "shortest connections")  # fmt: skip
         return best[1]
+
+    def _alone(self, ref: str) -> bool:
+        """Whether nothing else is said of where *ref* is, which is ``near=`` something:
+        a problem if it is."""
+        asks = self.asks[ref]
+        said: Iterable[Statement] = asks
+        if self.rows.get(ref):
+            other, said = "row()", self.said[ref]
+        elif any(s.centre for s in asks):
+            other = "centre=True"
+        elif (sum(s.near is not None for s in asks) > 1 or self._edges(ref)
+              or any(s.between for s in asks)):  # fmt: skip
+            other = "against= or between="
+        elif any(s.at for s in asks):
+            other = "at= or on="
+        else:
+            return True
+        self._problem((ref,), f"{ref}: near= is solved alone: one near=, and no {other} "
+                      "beside it", *said)  # fmt: skip
+        return False
 
     def _back(self, ref: str) -> bool:
         return any(s.side is Side.BACK for s in self.asks[ref])
@@ -1088,6 +1278,10 @@ class _Solver:
             lies = {ref: self._lie(ref, _lies(row)) for ref in refs}
             ways = [turn for turn in _ROTATIONS
                     if all((lies[r] + turn) % 360 in self._rots(r) for r in refs)]  # fmt: skip
+            # The way round the row was, where all of it is as it was, stays chosen.
+            were = {(self.was[r].rot - lies[r]) % 360 if r in self.was else None for r in refs}
+            if len(were) == 1 and (turn := were.pop()) in ways:
+                ways = [int(turn)]
             # What a turn that is not taken would run into is not a problem to report.
             told = dict(self.problems), dict(self.chosen)
 
@@ -1208,13 +1402,17 @@ class _Solver:
         return ((way, 0) if a == 1 else (0, way)), far
 
     def _bank(self, row: Row, done: set[str]) -> dict[str, tuple[int, int]] | None:
+        """What ``_banked`` finds for a row, looked for once, clear of labels if it can be."""
+        if row not in self.banks:
+            self.banks[row] = self._off_labels(row.parts[0].ref, done,
+                                               lambda: self._banked(row, done))  # fmt: skip
+        return self.banks[row]
+
+    def _banked(self, row: Row, done: set[str]) -> dict[str, tuple[int, int]] | None:
         """Where each part of a row beside a part has its origin, or None with the
-        reason reported, once for the row: the nearest place to the part, on the side
-        said, where every part of the row is clear."""
-        if row in self.banks:
-            return self.banks[row]
+        reason reported: the nearest place to the part, on the side said, where every
+        part of the row is clear."""
         assert row.beside is not None and row.toward is not None
-        self.banks[row] = None
         refs, by = tuple(p.ref for p in row.parts), row.beside.ref
         if by not in self.poses:
             self._problem(refs, f"{_listed(list(refs))} are placed by {by}, which is not "
@@ -1257,6 +1455,7 @@ class _Solver:
                                 or self.poses[other].back == back)]  # fmt: skip
             named[ref] += [(f"{_area_of(s).part.ref}'s {_area_of(s).name} area", kept, 0)
                            for s, kept, on in self._kept(done) if holed or back in on]  # fmt: skip
+            named[ref] += self._in_strips(holed, back)
         b0, b1, b2, b3 = self.board
         blocked: dict[str, int] = {}
 
@@ -1312,8 +1511,10 @@ class _Solver:
                     self._chose(f"{row}: " + (f"{Length(off)} from" if off else "touching")
                                 + f" {by}, " + (f"{Length(abs(along))} {way} " if along else "")
                                 + "level with it")  # fmt: skip
-                    self.banks[row] = {ref: (x + dx, y + dy) for ref, (_, x, y) in stood.items()}
-                    return self.banks[row]
+                    return {ref: (x + dx, y + dy) for ref, (_, x, y) in stood.items()}
+        if self.brief:
+            self._problem(refs, f"{row} has no place within {_FURTHER} of {by}", row)
+            return None
         for start in range(0, len(outs), _AT_A_TIME):
             roughly(start, True)
         most = sorted((name for name, n in blocked.items() if n),
@@ -1420,14 +1621,60 @@ class _Solver:
                betweens: list[Place], done: set[str]) -> tuple[int, int] | None:  # fmt: skip
         """Where the origin goes when edges, rows and neighbours fix it, or None with
         the reason reported."""
+        if (points := self._points(ref, turned, edges, betweens)) is None:
+            return None
+        xs, ys = points
+        x0, y0, x1, y1 = self.board
+        bx0, by0, bx1, by1 = turned.box
+        edged = {"across": [e for e in edges if e in (Edge.LEFT, Edge.RIGHT)],
+                 "along": [e for e in edges if e in (Edge.TOP, Edge.BOTTOM)]}  # fmt: skip
+        at = []
+        for axis, fixes, lo, hi, b0, b1 in (("across", xs, x0, x1, bx0, bx1),
+                                            ("along", ys, y0, y1, by0, by1)):  # fmt: skip
+            values = sorted({v for v, _ in fixes})
+            if len(values) > 1 and values[-1] - values[0] > 1:
+                apart = Length(values[-1] - values[0])
+                self._problem((ref,), f"{ref} is put in two places {apart} apart {axis} the "
+                              "board", *(s for _, s in fixes))  # fmt: skip
+                return None
+            beside = [s for s in self.asks[ref] if (s.after or s.before)
+                      and (s.against in (Edge.TOP, Edge.BOTTOM)) == (axis == "across")]  # fmt: skip
+            if beside:
+                # Looked for along the edge with the other way settled, which the edge
+                # says; and where something else says where along it, held to that.
+                found = self._beside(ref, turned, beside, axis == "across", done,
+                                     at[0] if at else min(v for v, _ in ys),
+                                     values[0] if values else None)  # fmt: skip
+                if found is None:
+                    return None
+                values = [found]
+            if not values:
+                other = edged["along" if axis == "across" else "across"]
+                if not other:
+                    self._problem((ref,), f"{ref} is not placed {axis} the board: nothing "
+                                  "says where", *self.said[ref])  # fmt: skip
+                    return None
+                was = self.was.get(ref) if ref not in self.yields else None
+                old = None if was is None else (was.x.nm if axis == "across" else was.y.nm)
+                if old is not None and lo <= old + b0 and old + b1 <= hi:
+                    values = [old]  # where along the edge was chosen, and stays chosen
+                else:
+                    self._chose(f"{ref}: centred along the {other[0].value} edge")
+                    values = [(lo + hi) // 2 - (b0 + b1) // 2]
+            at.append(values[0])
+        return at[0], at[1]
+
+    def _points(self, ref: str, turned: _Shape, edges: Mapping[Edge, Place | Row],
+                betweens: list[Place]) -> tuple[list[tuple[int, Statement]],
+                                                list[tuple[int, Statement]]] | None:  # fmt: skip
+        """Each place across the board and down it that something said gives the origin,
+        with the statement that does, or None with the reason reported."""
         x0, y0, x1, y1 = self.board
         bx0, by0, bx1, by1 = turned.box
         px = [p[1] for p in turned.pads] or [bx0, bx1]
         py = [p[2] for p in turned.pads] or [by0, by1]
         xs: list[tuple[int, Statement]] = []
         ys: list[tuple[int, Statement]] = []
-        edged = {"across": [e for e in edges if e in (Edge.LEFT, Edge.RIGHT)],
-                 "along": [e for e in edges if e in (Edge.TOP, Edge.BOTTOM)]}  # fmt: skip
         for row in self.rows.get(ref, []):
             if row.beside is not None:
                 # Where the row found its place, this way round, both ways.
@@ -1470,7 +1717,7 @@ class _Solver:
                 ys.append((ay - oy, s))
         # With no inset, against the edge: its outline on the edge, or as near as the
         # rules let its copper be, whichever is further in.
-        cx0, cy0, cx1, cy1 = (
+        held = (
             (min(c[1][0] for c in turned.copper) - self.margin,
              min(c[1][1] for c in turned.copper) - self.margin,
              max(c[1][2] for c in turned.copper) + self.margin,
@@ -1479,14 +1726,25 @@ class _Solver:
         )  # fmt: skip
         for edge, s in edges.items():
             d = None if s.inset is None else s.inset.nm
+            # The line across the part that is on the edge, where no inset says.
+            i, out = _SIDE[edge]
+            line = min(turned.box[i], held[i]) if out < 0 else max(turned.box[i], held[i])
+            if (past := self.past.get(ref, {}).get(edge)) is not None:
+                if past.overhang is True and not turned.copper:
+                    self._problem((ref,), f"{ref} has no pads to say how far past the "
+                                  f"{edge.value} edge it can be: give overhang= a distance",
+                                  past)  # fmt: skip
+                    return None
+                far = past.overhang
+                line = turned.box[i] - out * far.nm if isinstance(far, Length) else held[i]
             if edge is Edge.LEFT:
-                xs.append((x0 - min(bx0, cx0) if d is None else x0 + d - min(px), s))
+                xs.append((x0 - line if d is None else x0 + d - min(px), s))
             elif edge is Edge.RIGHT:
-                xs.append((x1 - max(bx1, cx1) if d is None else x1 - d - max(px), s))
+                xs.append((x1 - line if d is None else x1 - d - max(px), s))
             elif edge is Edge.TOP:
-                ys.append((y0 - min(by0, cy0) if d is None else y0 + d - min(py), s))
+                ys.append((y0 - line if d is None else y0 + d - min(py), s))
             else:
-                ys.append((y1 - max(by1, cy1) if d is None else y1 - d - max(py), s))
+                ys.append((y1 - line if d is None else y1 - d - max(py), s))
         # Where along its edge, where that is said: the middle of the part's outline a
         # share of the edge, or a distance, from the edge's top end or its left end.
         for s in self.asks[ref]:
@@ -1513,36 +1771,7 @@ class _Solver:
                 xs.append(((ax + bx) // 2 - (bx0 + bx1) // 2, s))
             if along:
                 ys.append(((ay + by) // 2 - (by0 + by1) // 2, s))
-        at = []
-        for axis, fixes, lo, hi, b0, b1 in (("across", xs, x0, x1, bx0, bx1),
-                                            ("along", ys, y0, y1, by0, by1)):  # fmt: skip
-            values = sorted({v for v, _ in fixes})
-            if len(values) > 1 and values[-1] - values[0] > 1:
-                apart = Length(values[-1] - values[0])
-                self._problem((ref,), f"{ref} is put in two places {apart} apart {axis} the "
-                              "board", *(s for _, s in fixes))  # fmt: skip
-                return None
-            beside = [s for s in self.asks[ref] if (s.after or s.before)
-                      and (s.against in (Edge.TOP, Edge.BOTTOM)) == (axis == "across")]  # fmt: skip
-            if beside:
-                # Looked for along the edge with the other way settled, which the edge
-                # says; and where something else says where along it, held to that.
-                found = self._beside(ref, turned, beside, axis == "across", done,
-                                     at[0] if at else min(v for v, _ in ys),
-                                     values[0] if values else None)  # fmt: skip
-                if found is None:
-                    return None
-                values = [found]
-            if not values:
-                other = edged["along" if axis == "across" else "across"]
-                if not other:
-                    self._problem((ref,), f"{ref} is not placed {axis} the board: nothing "
-                                  "says where", *self.said[ref])  # fmt: skip
-                    return None
-                self._chose(f"{ref}: centred along the {other[0].value} edge")
-                values = [(lo + hi) // 2 - (b0 + b1) // 2]
-            at.append(values[0])
-        return at[0], at[1]
+        return xs, ys
 
     def _beside(self, ref: str, turned: _Shape, said: list[Place], level: bool,
                 done: set[str], other: int, held: int | None) -> int | None:  # fmt: skip
@@ -1613,8 +1842,10 @@ class _Solver:
 
     def _outside(self, ref: str, box: Box) -> list[tuple[Region, tuple[Inside, ...], int, str]]:
         """Each area *ref* is said to be inside that *box* is not wholly in: the area,
-        the statements that say so, how far past it reaches, and past which side."""
+        the statements that say so, how far past it reaches, and past which side.
+        What of it is past an edge it overhangs is not counted."""
         out = []
+        box = self._inner(ref, box)
         for area, (x0, y0, x1, y1), said in self.areas.get(ref, []):
             past = (x0 - box[0], y0 - box[1], box[2] - x1, box[3] - y1)
             if max(past) > 0:
@@ -1733,6 +1964,40 @@ class _Solver:
                 faces = {False, True} if s.both_sides else {pose.back}
                 yield s, _moved(box, pose.x.nm, pose.y.nm), faces
 
+    def _inner(self, ref: str, box: Box) -> Box:
+        """*box* without what of it is past an edge of the board that *ref* overhangs."""
+        past, (x0, y0, x1, y1) = self.past.get(ref, {}), self.board
+        return (max(box[0], x0) if Edge.LEFT in past else box[0],
+                max(box[1], y0) if Edge.TOP in past else box[1],
+                min(box[2], x1) if Edge.RIGHT in past else box[2],
+                min(box[3], y1) if Edge.BOTTOM in past else box[3])  # fmt: skip
+
+    def _land(self, ref: str) -> BaseGeometry:
+        """Where in the box around the outline *ref* may be: on the board, and over each
+        piece cut out of a side of the box that it overhangs."""
+        assert self.edge is not None
+        past = frozenset(self.past.get(ref, ()))
+        if not past:
+            return self.edge
+        if past not in self._lands:
+            off = _area(*self.board).difference(self.edge)
+            sides = [_SIDE[edge][0] for edge in past]
+            shut = [piece for piece in getattr(off, "geoms", [off])
+                    if all(piece.bounds[i] != self.board[i] for i in sides)]  # fmt: skip
+            self._lands[past] = _area(*self.board).difference(unary_union(shut))
+        return self._lands[past]
+
+    def _fits(self, ref: str, box: Box) -> bool:
+        """Whether *box*, the outline of *ref* somewhere, is on the board but for what is
+        past an edge the part overhangs."""
+        if ref not in self.past:
+            return self._on(box)
+        box = self._inner(ref, box)
+        if not (self.board[0] <= box[0] <= box[2] <= self.board[2]
+                and self.board[1] <= box[1] <= box[3] <= self.board[3]):  # fmt: skip
+            return False
+        return self.edge is None or self._land(ref).covers(_area(*box))
+
     def _on(self, box: Box) -> bool:
         """Whether *box* is inside the board's outline; touching it is inside."""
         if not (self.board[0] <= box[0] and self.board[1] <= box[1]
@@ -1742,11 +2007,12 @@ class _Solver:
             return True
         return self.within.covers(_area(*box))
 
-    def _shy(self, turned: _Shape, x: int, y: int) -> tuple[int, str] | None:
+    def _shy(self, turned: _Shape, x: int, y: int, ref: str = "") -> tuple[int, str] | None:
         """The pad of a part, turned and put there, that is nearer the board's edge than
-        the rules keep copper from it: how near, and which, the nearest."""
+        the rules keep copper from it: how near, and which, the nearest. A pad of a part
+        *ref* that overhangs an edge is on the board whatever the rules say."""
         m = self.margin
-        if not m:
+        if not m and ref not in self.past:
             return None
         box = _moved(turned.box, x, y)
         if self._on((box[0] - m, box[1] - m, box[2] + m, box[3] + m)):
@@ -1762,14 +2028,43 @@ class _Solver:
             else:
                 # By a slanted or rounded edge the box grown by the margin reaches
                 # outside before the pad is that near: the distance itself says.
-                d = round(self.edge.boundary.distance(_area(*pad)))
-                d = d if self.within.covers(_area(*pad)) else 0
-                if d >= m:
+                on = self.within.covers(_area(*pad))
+                d = round(self.edge.boundary.distance(_area(*pad))) if on else 0
+                if on and d >= m:
                     continue
             d = max(d, 0)
             if worst is None or (d, natural(n)) < (worst[0], natural(worst[1])):
                 worst = (d, n)
         return worst
+
+    def _most(self, ref: str, turned: _Shape, x: int, y: int) -> str:
+        """What a problem says of how far *ref*, turned and put there with a pad too near
+        the edge, can overhang: nothing where less of an overhang does not help."""
+        told = ""
+        for edge in self.past[ref] if turned.copper else ():
+            i, out = _SIDE[edge]
+            asked = out * (_moved(turned.box, x, y)[i] - self.board[i])
+
+            def shy(far: int, i: int = i, back: int = -out, asked: int = asked) -> bool:
+                by = back * (asked - far)
+                at = (x, y + by) if i % 2 else (x + by, y)
+                return self._shy(turned, *at, ref) is not None
+
+            # By the side of the box, which is all there is to a board that is its box.
+            most = _reach(turned, edge) - self.margin
+            if self.edge is not None and most > 0 and shy(most):
+                if shy(0):
+                    continue
+                least = 0
+                while most - least > 1:
+                    middle = (least + most) // 2
+                    least, most = (least, middle) if shy(middle) else (middle, most)
+                most = least
+            if most <= 0:
+                told += f": it cannot overhang the {edge.value} edge"
+            elif most < asked:
+                told += f": overhang= can be {Length(most)} at the most"
+        return told
 
     def _over(self, box: Box, back: bool, through: bool, ref: str = "") -> Fixed | None:
         """What is fixed on the board that *box*, on that face, overlaps: the first,
@@ -1869,11 +2164,13 @@ class _Solver:
         that is kept clear, and as far from each of those parts and things as the rules
         keep parts apart. With *at*, the part's shape and where it is, its pads are as
         far from theirs as the rules say as well."""
-        if not self._on(box) or self._over(box, back, through, ref) is not None:
+        if not self._fits(ref, box) or self._over(box, back, through, ref) is not None:
             return False
         if self._close(box, back, through, ref):
             return False
-        if at is not None and self._shy(*at) is not None:
+        if at is not None and self._shy(*at, ref) is not None:
+            return False
+        if any(_overlap(box, kept) for _, kept, _ in self._in_strips(through, back)):
             return False
         for _, kept, faces in self._kept(of if keeps else ()):
             if (through or back in faces) and _overlap(box, kept):
@@ -1892,6 +2189,39 @@ class _Solver:
                 return False
         return True
 
+    def _in_the_way(self, ref: str, back: bool, done: set[str]) -> list[tuple[str, Box, int]]:
+        """What the outline of *ref*, on that face, may not overlap wherever it is tried:
+        what is fixed on the board, and the parts placed that share a face with it. With
+        each, how far off it the outline is kept."""
+        through = self.shapes[ref].through
+        named = [(f.label, taken, room) for f, taken, holed in self.fixed
+                 if (room := self._room(ref, f, through or holed or f.back == back))
+                 is not None]  # fmt: skip
+        named += [(other, self._box(other), self.bodies_apart) for other in done
+                  if other != ref and other in self.poses and other not in self.held
+                  and (through or self.shapes[other].through
+                       or self.poses[other].back == back)]  # fmt: skip
+        return named + self._in_strips(through, back)
+
+    def _in_strips(self, through: bool, back: bool) -> list[tuple[str, Box, int]]:
+        """The room for labels a part on that face, or with holes, is kept out of now, as
+        ``_in_the_way`` has what it may not overlap."""
+        return [(f"{ref}'s labels", box, 0) for ref, box, on in self.strips
+                if through or on == back]  # fmt: skip
+
+    def _targets(self, s: Place) -> list[tuple[int, int, Box]]:
+        """Each pad a part is near by *s*, and what toward= puts it beyond there: the
+        outline of what it is near, but of a held part's pin, the copper of the pad it is
+        by, as what a held part takes from the board is its pieces, not the box round
+        them."""
+        assert s.near is not None
+        target = s.near.part.ref if isinstance(s.near, Pin) else s.near.ref
+        by_pin = target in self.held and isinstance(s.near, Pin)
+        whole = None if by_pin else self._outer_box(target)
+        return [(x, y, whole or c) for (n, x, y), (_, c)
+                in zip(self._pads(target), self._copper_at(target), strict=True)
+                if not isinstance(s.near, Pin) or n == s.near.number]  # fmt: skip
+
     def _near(self, ref: str, s: Place, rots: tuple[int, ...], back: bool,
               done: set[str]) -> Pose | None:  # fmt: skip
         assert s.near is not None and s.within is not None
@@ -1899,14 +2229,7 @@ class _Solver:
         if target not in self.poses:
             self._problem((ref,), f"{ref} is placed by {target}, which is not placed", s)
             return None
-        # Each pad it may be near, and what toward= puts it beyond there: the outline of
-        # what it is near, but of a held part's pin, the copper of the pad it is by, as
-        # what a held part takes from the board is its pieces, not the box round them.
-        by_pin = target in self.held and isinstance(s.near, Pin)
-        whole = None if by_pin else self._outer_box(target)
-        near = [(x, y, whole or c) for (n, x, y), (_, c)
-                in zip(self._pads(target), self._copper_at(target), strict=True)
-                if not isinstance(s.near, Pin) or n == s.near.number]  # fmt: skip
+        near = self._targets(s)
         targets = [(x, y) for x, y, _ in near]
         shape, limit, step = self.shapes[ref], s.within.nm, STEP.nm
         only = self.pad.get(id(s))  # the pads of this part that are to be near, if not any
@@ -1919,13 +2242,6 @@ class _Solver:
                        for number, px, py in turned.pads if only is None or number in only
                        for tx, ty in targets)  # fmt: skip
 
-        def beyond(box: Box, of: Box) -> bool:
-            """On the side of what it is near, *of*, that the statement says."""
-            if s.toward is None:
-                return True
-            return {Edge.TOP: box[3] <= of[1], Edge.BOTTOM: box[1] >= of[3],
-                    Edge.LEFT: box[2] <= of[0], Edge.RIGHT: box[0] >= of[2]}[s.toward]  # fmt: skip
-
         within = _offsets(limit, step)
 
         # Each way the part may be turned, with each of its pads by each pad it is near.
@@ -1934,16 +2250,7 @@ class _Solver:
                 for number, px, py in turned.pads if only is None or number in only
                 for tx, ty, of in near]  # fmt: skip
         through = shape.through
-        # What a box may not overlap wherever it is tried: what is fixed on the board,
-        # and the parts placed that share a face with this one.
-        # With each, how far off it the part's outline is kept.
-        named = [(f.label, taken, room) for f, taken, holed in self.fixed
-                 if (room := self._room(ref, f, through or holed or f.back == back))
-                 is not None]  # fmt: skip
-        named += [(other, self._box(other), self.bodies_apart) for other in done
-                  if other != ref and other in self.poses and other not in self.held
-                  and (through or self.shapes[other].through
-                       or self.poses[other].back == back)]  # fmt: skip
+        named = self._in_the_way(ref, back, done)
         b0, b1, b2, b3 = self.board
 
         # Where each way puts the part's box, before the offset is added.
@@ -2030,7 +2337,7 @@ class _Solver:
                             continue
                         if rooms and self._outside(ref, _moved(turned.box, x, y)):
                             continue
-                        if not (beyond(_moved(turned.box, x, y), of)
+                        if not (_past(_moved(turned.box, x, y), of, s.toward)
                                 and self._clear(ref, _moved(turned.box, x, y), back, through,
                                                 done, keeps, at)):  # fmt: skip
                             continue
@@ -2040,6 +2347,9 @@ class _Solver:
             return (None if best is None else best[1]), found
 
         pose, found = nearest(True)
+        if pose is None and self.brief:
+            self._problem((ref,), f"{ref} has no place within {s.within} of {s.near}", s)
+            return None
         if pose is None:
             # What is kept clear is named only when it is what leaves the part no place.
             kept = [k for k, _, faces in self._kept(done) if shape.through or back in faces]
@@ -2135,7 +2445,8 @@ class _Solver:
             if ref in self.held:
                 self._check_held(ref)
                 continue
-            box = self._box(ref)
+            box, pose = self._box(ref), self.poses[ref]
+            turned = _turned(self.shapes[ref], pose.rot, pose.back)
             if self.circuit.part(ref).way_up_matters and not self._turned(ref):
                 self._problem((ref,), f"{ref}'s way round matters and nothing says it: give "
                               "facing= an edge, or outward= a side of it",
@@ -2147,15 +2458,29 @@ class _Solver:
                               *said, *self.said[ref])  # fmt: skip
             over = (self.board[0] - box[0], self.board[1] - box[1],
                     box[2] - self.board[2], box[3] - self.board[3])  # fmt: skip
+            if ref in self.past:  # what is past an edge it overhangs is not off the board
+                inner = self._inner(ref, box)
+                if inner[0] >= inner[2] or inner[1] >= inner[3]:
+                    self._problem((ref,), f"{ref} is wholly off the board"
+                                  + self._most(ref, turned, pose.x.nm, pose.y.nm),
+                                  *self.said[ref])  # fmt: skip
+                    continue
+                if not (self._turned(ref) or self.circuit.part(ref).way_up_matters):
+                    edges = " and ".join(edge.value for edge in self.past[ref])
+                    self._problem((ref,), f"{ref} overhangs the {edges} edge and nothing says "
+                                  "which way round it is: give outward= the side of it that "
+                                  "does, or facing= an edge", *self.said[ref])  # fmt: skip
+                over = (self.board[0] - inner[0], self.board[1] - inner[1],
+                        inner[2] - self.board[2], inner[3] - self.board[3])  # fmt: skip
             for name, past in zip(names, over, strict=True):
                 if past > 0:
                     self._problem((ref,), f"{ref} does not fit on the board: it reaches "
                                   f"{Length(past)} past the {name} edge",
                                   *self.said[ref])  # fmt: skip
-            if max(over) <= 0 and not self._on(box):
+            if max(over) <= 0 and not self._fits(ref, box):
                 assert self.edge is not None
                 # The point of the part furthest outside the outline, and how far.
-                off = _area(*box).difference(self.edge)
+                off = _area(*self._inner(ref, box)).difference(self._land(ref))
                 rings = [piece.exterior.coords for piece in getattr(off, "geoms", [off])]
                 far, (x, y) = max((self.edge.distance(_area(x, y, x, y)), (x, y))
                                   for ring in rings for x, y in ring)  # fmt: skip
@@ -2163,7 +2488,6 @@ class _Solver:
                 self._problem((ref,), f"{ref} does not fit on the board: it reaches "
                               f"{Length(round(far))} outside the outline at {where}",
                               *self.said[ref])  # fmt: skip
-            pose = self.poses[ref]
             if (f := self._over(box, pose.back, self.shapes[ref].through, ref)) is not None:
                 self._problem((ref,), f"{ref} is over {f.label}", *self.said[ref])
             for f, d, far, said in self._close(box, pose.back, self.shapes[ref].through, ref):
@@ -2175,14 +2499,21 @@ class _Solver:
                 self._problem((ref,), f"{ref} is {Length(d)} from {f.label}, and the rules "
                               f"keep parts {Length(self.bodies_apart)} apart",
                               *self.said[ref], *self.rules)  # fmt: skip
-            turned = _turned(self.shapes[ref], pose.rot, pose.back)
             if (
                 max(over) <= 0
-                and self._on(box)
-                and (shy := self._shy(turned, pose.x.nm, pose.y.nm)) is not None
+                and self._fits(ref, box)
+                and (shy := self._shy(turned, pose.x.nm, pose.y.nm, ref)) is not None
             ):
                 d, n = shy
                 pad = f"{ref}.{n}" if n else f"a hole of {ref}"
+                if ref in self.past:
+                    where = f"{Length(d)} from" if d else "on or past"
+                    rule = (f", and the rules keep copper {Length(self.margin)} from it"
+                            if self.margin else "")  # fmt: skip
+                    self._problem((ref,), f"{pad} is {where} the board's edge{rule}"
+                                  + self._most(ref, turned, pose.x.nm, pose.y.nm),
+                                  *self.said[ref], *self.rules)  # fmt: skip
+                    continue
                 self._problem((ref,), f"{pad} is {Length(d)} from the board's edge, and the "
                               f"rules keep copper {Length(self.margin)} from it",
                               *self.said[ref], *self.rules)  # fmt: skip

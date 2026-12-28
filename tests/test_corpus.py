@@ -352,6 +352,28 @@ def test_the_t0_board_file_is_routed_by_freerouting_with_nothing_left(tmp_path):
     assert sum(1 for s in find_all(made, "segment") if find(s, "net")[1] == "GND") < 4  # type: ignore[index]
 
 
+@pytest.mark.slow
+def test_the_t0_board_with_its_pour_kept_whole_has_more_of_it_and_nothing_left(tmp_path):
+    """The T0 board file with ``whole=True`` on its pour, where Freerouting is installed."""
+    try:
+        router_command()
+    except RouterError as e:
+        pytest.skip(str(e))
+    said = (T0 / "board.py").read_text()
+    whole = said.replace('layer="B.Cu")', 'layer="B.Cu", whole=True)')
+    assert whole != said
+    made = {"__file__": str(T0 / "board.py")}
+    exec(whole, made)
+    built = made["board"].build(tmp_path)  # type: ignore[attr-defined]
+    assert built.routed is not None and built.routed.unmade == 0
+    assert built.routed.cut == () and built.routed.left == ()
+    # As the board file is, the back has 69.5 mm of track, and 52% of it is copper.
+    ((net, layer, share, tracks),) = [
+        (k.net, k.layer, k.share, sum(mm for _, mm in k.tracks)) for k in built.whole
+    ]
+    assert (net, layer) == ("GND", "B.Cu") and share > 0.65 and 0 < tracks < 35
+
+
 def test_what_does_not_fit_on_the_t0_board_is_said():
     """The same lines with the headers 0.05 inch in and the straps on the front, as the
     board file was first sketched: neither holds on this board, and both are reported."""

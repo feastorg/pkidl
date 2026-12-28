@@ -8,12 +8,16 @@ Run on a board whose zones KiCad has filled (``kicad-cli pcb drc --refill-zones
 
 from __future__ import annotations
 
+import math
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from shapely.geometry import Point, Polygon
+from shapely.ops import unary_union
 
+from pkidl.fill import _layers, fills
 from pkidl.footprint import pad_at
 from pkidl.sexpr import Node, find, find_all, parse
 
@@ -25,6 +29,81 @@ class Regions:
 
     pieces: dict[str, int]
     count: int
+
+
+@dataclass(frozen=True)
+class Kept:
+    """What is left of a pour whose layer was to be kept for it: the *share* of its
+    outline that is copper, by pkidl's model of the fill, and how many millimetres of
+    track each other net has on the layer (*tracks*), the most first."""
+
+    net: str
+    layer: str
+    share: float
+    tracks: tuple[tuple[str, float], ...]
+
+    def __str__(self) -> str:
+        left = f"{self.net} is copper over {self.share:.1%} of its pour on {self.layer}, kept whole"
+        if not self.tracks:
+            return f"{left}: no other net has a track there"
+        each = ", ".join(f"{net} {mm:g} mm" for net, mm in self.tracks)
+        return f"{left} but for {sum(mm for _, mm in self.tracks):g} mm of track: {each}"
+
+
+def left_of(items: Sequence[Node], net: str, layer: str, inside: Polygon, edge: float,
+         clearances: dict[str, float] | None = None) -> Kept:  # fmt: skip
+    """What a board's *items* leave of *net*'s pour over the whole of *layer*, where the
+    board is the area *inside*. Other arguments as for ``pkidl.fill.fills``."""
+    pieces = [piece for of, on, piece in fills(list(items), inside, edge, clearances)
+              if (of, on) == (net, layer)]  # fmt: skip
+    tracks: dict[str, float] = {}
+    for item in items:
+        if str(item[0]) != "segment":
+            continue
+        of, on, a, b = (find(item, key) for key in ("net", "layer", "start", "end"))
+        assert of is not None and on is not None and a is not None and b is not None
+        if str(on[1]) == layer and str(of[-1]) != net:
+            long = math.dist((float(a[1]), float(a[2])), (float(b[1]), float(b[2])))
+            tracks[str(of[-1])] = tracks.get(str(of[-1]), 0.0) + long
+    most = sorted(((of, round(mm, 1)) for of, mm in tracks.items()), key=lambda t: (-t[1], t[0]))
+    return Kept(net, layer, unary_union(pieces).area / inside.area, tuple(most))
+
+
+def shares(board: Node, inside: Polygon | None = None) -> dict[tuple[str, str], float]:
+    """For each net and layer *board* (filled) has a pour on, the share of the pour's
+    outline that is copper, of the part of the outline that is *inside* the board where
+    that is given. A teardrop is not a pour."""
+    outlines: dict[tuple[str, str], list[Polygon]] = {}
+    copper: dict[tuple[str, str], float] = {}
+    for zone in _pours(board):
+        net = str((find(zone, "net_name") or find(zone, "net") or [""])[-1])
+        for pts in (find(polygon, "pts") for polygon in find_all(zone, "polygon")):
+            assert pts is not None
+            ring = Polygon([(float(p[1]), float(p[2])) for p in find_all(pts, "xy")]).buffer(0)
+            for layer in _layers(zone):
+                outlines.setdefault((net, layer), []).append(ring)
+        for layer, piece in filled(zone):
+            copper[net, layer] = copper.get((net, layer), 0.0) + piece.area
+    found = {}
+    for key, rings in sorted(outlines.items()):
+        outline = unary_union(rings)
+        area = (outline if inside is None else outline.intersection(inside)).area
+        if area > 0:
+            found[key] = copper.get(key, 0.0) / area
+    return found
+
+
+def _pours(board: Node) -> list[Node]:
+    """The zones of *board* that are pours of a net: no keepout, and no teardrop, which
+    KiCad saves as a zone."""
+    found = []
+    for z in find_all(board, "zone"):
+        n, attr = find(z, "net_name") or find(z, "net"), find(z, "attr")
+        if find(z, "keepout") is not None or n is None or not str(n[-1]):
+            continue
+        if attr is None or find(attr, "teardrop") is None:
+            found.append(z)
+    return found
 
 
 def filled(zone: Node) -> list[tuple[str, Polygon]]:
@@ -41,16 +120,11 @@ def filled(zone: Node) -> list[tuple[str, Polygon]]:
 
 
 def regions(board: Node, nets: set[str] | None = None) -> dict[str, Regions]:
-    """Each net's pour regions on *board* (filled), or only *nets*'. A teardrop, which
-    KiCad saves as a zone, is not a pour."""
+    """Each net's pour regions on *board* (filled), or only *nets*'. A teardrop is not a
+    pour."""
     pieces: dict[str, list[tuple[str, Polygon]]] = {}
-    for z in find_all(board, "zone"):
-        n = find(z, "net_name") or find(z, "net")
-        if find(z, "keepout") is not None or n is None or not str(n[-1]):
-            continue
-        if (attr := find(z, "attr")) is not None and find(attr, "teardrop") is not None:
-            continue
-        net = str(n[-1])
+    for z in _pours(board):
+        net = str((find(z, "net_name") or find(z, "net") or [""])[-1])
         if nets is not None and net not in nets:
             continue
         pieces.setdefault(net, []).extend(filled(z))

@@ -1,0 +1,64 @@
+REPLACEMENT CONTROLLER, LEOPOLD FC980C KEYBOARD
+[?] = inferred from the parts; check on a real keyboard.
+
+PURPOSE
+Takes the original controller's place in the case, so the owner can
+run QMK or other firmware. Factory assembled;
+the owner fits it, flashes over USB.
+
+SUPPLY
+Only USB 5 V, through the USB board; no battery.
+- 500 mA fuse, then 5 V to key-switch board, regulator, shifter.
+- 3.3 V for MCU, EEPROM and key-switch board, even from a low USB
+  supply (about 4.4 V) less the fuse drop.
+- Total within the USB current declared.
+- SWD 3.3 V pin: a probe feeding it with USB off must harm nothing.
+
+CONNECTORS (first two given: part, order, side, place)
+USB: JST PH, 5 way, 2.0 mm, side entry, cable to USB board.
+  1 frame ground, 2 GND, 3 D-, 4 D+, 5 VBUS [?].
+  If reversed, 5 V meets ground: prove pin 1 by meter.
+  Full speed, 3.3 V; D+/D- short, paired, over ground;
+  ESD part near connector.
+Key-switch board: Hirose DF14, 20 way, 1.25 mm [?]:
+  1-3 LEDs scroll, caps, num (out)
+  4 key enable, 5-7 row select, 8-11 column select (out)
+  12 SDA, 13 SCL: pulled up to 5 V on that board
+  14 key state (in, perhaps 5 V); 15 hysteresis (out)
+  16 +5 V, 17 +3.3 V, 18-19 GND, 20 frame ground
+  Its inputs must take 3.3 V as high. Pin 1 must match the
+  original's end, or 5 V lands on logic.
+SWD (optional, 2.54 mm): reset, 3.3 V, SWDIO, SWCLK, GND.
+
+MAIN PARTS
+STM32F401CB, 48 pin: scans keys, speaks USB. VDD 1.7-3.6 V.
+  I/O 5 V tolerant as digital inputs, internal pulls off.
+  100 nF per supply pin plus bulk; low-ESR capacitor on VCAP1
+  (4.7 uF); exposed pad grounded.
+  Fixed pins: D- PA11, D+ PA12, SWDIO PA13, SWCLK PA14.
+  BOOT0 low to run, high at reset for the ROM USB loader, with
+  BOOT1 (PB2) low.
+8 MHz crystal: USB needs its accuracy. Load capacitors to suit its
+  20 pF rating: each 2 x (20 pF - stray).
+PCA9306: joins 3.3 V and 5 V I2C. VREF1 3.3 V; VREF2 and EN tied
+  together, 200k to 5 V. Pull-ups on both sides.
+M24C64 (optional): stores settings, 3.3 V side; address must not
+  clash with the key-switch board's; writes enabled.
+
+FIT AND REACH
+Outline, holes, connector places and heights must copy the original.
+BOOT0 button on the bottom, hand soldered, pressable in place; it
+and SWD header must clear the case. Cables must reach.
+Other parts on one side; two layers.
+
+ON PURPOSE
+The original ties 5 V I2C straight to its 3.3 V MCU; here a shifter
+is added. EEPROM and SWD may be left off.
+
+TO ASK
+- Measured outline, mounting, height limits, button access?
+- Both pinouts, measured on the original?
+- Key-switch board current on 5 V and on 3.3 V?
+- LED polarity and current?
+- I2C addresses and pull-ups there?
+- Key-state level and timing; safe line states at reset?

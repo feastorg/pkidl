@@ -28,19 +28,25 @@ board, stop by stop, and how much of it. It places nothing. The tracks of each n
 goes through are as wide as its current needs, and the copper between each two stops
 is measured on the board that is routed.
 
+``label(header.pin(1), "5V")`` prints a text on the board by a pin, or by a part, wherever
+it is placed.
+
 ``rules(track=0.25 * mm, clearance=0.2 * mm)`` and ``route()`` are about the board, not
 a part: the widths its copper is held to, and that it is routed when it is built.
 ``rules(rise=20 * degC)`` is how much a track may warm with the current it carries.
 ``pour("GND", layer="B.Cu")`` is about the board as well: a net's copper over all of a
 layer. It is said by a board, which knows its nets (``Board.pour``).
+``stitch("GND")`` is said by a board too (``Board.stitch``): vias that join a net's pours
+on the two faces.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, fields
 from enum import Enum
 from fractions import Fraction
@@ -160,6 +166,7 @@ class Place(Statement):
     at: tuple[Length, Length] | None = None
     of: Pin | None = None
     on: Fixed | None = None
+    overhang: Length | bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.part, Part):
@@ -247,6 +254,17 @@ class Place(Statement):
             raise ValueError(f"{self.part}: inset= is measured from an edge: give against=")
         if self.inset is not None and self.inset < Length(0):
             raise ValueError(f"{self.part}: inset= {self.inset} is outside the board")
+        if not isinstance(self.overhang, bool | Length):
+            raise TypeError(f"{self.part}: overhang= takes a distance, such as 7 * mm, or True, "
+                            f"not {self.overhang!r}")  # fmt: skip
+        if self.overhang is not False:
+            if self.against is None:
+                raise ValueError(f"{self.part}: overhang= is past an edge: give against=")
+            if self.inset is not None:
+                raise ValueError(f"{self.part}: inset= is in from the edge and overhang= is "
+                                 "past it: give one")  # fmt: skip
+            if isinstance(self.overhang, Length) and self.overhang <= Length(0):
+                raise ValueError(f"{self.part}: overhang= {self.overhang} is not past the edge")
         if (self.near is None) != (self.within is None):
             raise ValueError(f"{self.part}: near= and within= go together: what it is near, "
                              "and how near")  # fmt: skip
@@ -275,8 +293,8 @@ class Place(Statement):
             object.__setattr__(self, "between", tuple(sorted(pair, key=_by_ref)))
 
     def _said(self) -> Iterator[tuple[str, Any]]:
-        for name in ("on", "at", "of", "against", "inset", "between", "facing", "near",
-                     "within", "side", "toward", "centre", "outward", "along", "after",
+        for name in ("on", "at", "of", "against", "inset", "overhang", "between", "facing",
+                     "near", "within", "side", "toward", "centre", "outward", "along", "after",
                      "before", "at_least"):  # fmt: skip
             if (value := getattr(self, name)) is not None and value is not False:
                 yield name, value
@@ -293,7 +311,10 @@ class Place(Statement):
     def claims(self) -> dict[tuple[str, str], object]:
         claims: dict[tuple[str, str], object] = {}
         if self.against is not None:
-            claims[self.part.ref, f"inset from the {self.against.value} edge"] = self.inset
+            # One aspect: a part is in from an edge or past it.
+            how = (self.inset if self.overhang is False else "as far past it as its copper allows"
+                   if self.overhang is True else f"{self.overhang} past it")  # fmt: skip
+            claims[self.part.ref, f"inset from the {self.against.value} edge"] = how
         if self.facing is not None:
             claims[self.part.ref, "facing"] = self.facing
         if self.along is not None:
@@ -575,6 +596,55 @@ class Apart(Statement):
 
 
 @dataclass(frozen=True)
+class Label(Statement):
+    """What is printed on the board by a part, or by pins of it. Made with ``label``."""
+
+    part: Part
+    text: str | None = None
+    pins: tuple[tuple[Pin, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        for text in (*([] if self.text is None else [self.text]), *(t for _, t in self.pins)):
+            if not isinstance(text, str) or not text.strip() or "\n" in text:
+                raise ValueError(f"label({self.part}): {text!r} is not a line of text to print")
+        object.__setattr__(self, "pins", tuple(sorted(self.pins, key=lambda p: _by_pin(p[0]))))
+
+    def __str__(self) -> str:
+        if self.text is not None:
+            return f"label({self.part}, {_shown(self.text)})"
+        if len(self.pins) == 1:
+            return f"label({self.pins[0][0]}, {_shown(self.pins[0][1])})"
+        pins = ", ".join(f"{pin.number}: {_shown(text)}" for pin, text in self.pins)
+        return f"label({self.part}, {{{pins}}})"
+
+    def texts(self) -> dict[str, str]:
+        """What it prints, by pin number, or by ``""`` for the part itself."""
+        return {pin.number: text for pin, text in self.pins} if self.text is None else {
+            "": self.text}  # fmt: skip
+
+    def mentions(self) -> tuple[Part, ...]:
+        return (self.part,)
+
+    def claims(self) -> dict[tuple[str, str], object]:
+        ref = self.part.ref
+        said: dict[tuple[str, str], object] = {
+            (ref, f"label of pin {pin.number}"): text for pin, text in self.pins
+        }
+        return said if self.text is None else {(ref, "label"): self.text}
+
+    def data(self) -> dict[str, Any]:
+        if self.text is not None:
+            return {"label": self.part.ref, "text": self.text}
+        return {"label": self.part.ref, "pins": {pin.number: text for pin, text in self.pins}}
+
+    def check(self, circuit: Circuit) -> None:
+        for pin, _ in self.pins or [(None, "")]:
+            part = circuit.part(self.part.ref)
+            if pin is not None:
+                part.pin(pin.number)
+
+
+@dataclass(frozen=True)
 class Stretch:
     """One net of a path between two of its stops, and its two ends, each taken as one
     point: the pins the stop names, and every pin on the net of a part it names whole.
@@ -850,6 +920,7 @@ ASSEMBLED = {"hand": (Length(1_270_000), Length(500_000)), "machine": (Length(0)
 OUNCE = Length(35_000)  # how thick the outer copper is where nothing says: 1 oz
 RISE = Rise(10_000)  # how much a track may warm with its current where nothing says
 PLATING = Length(20_000)  # how thick a via's plating is where nothing says
+EVERY = Length(5_000_000)  # how far apart stitching vias are where nothing says
 
 
 @dataclass(frozen=True)
@@ -938,7 +1009,10 @@ class Rules(Statement):
 class Pour(Statement):
     """A net poured over the whole of a layer. Made with ``Board.pour``: lengths are in
     millimetres, as ``Board.zone`` takes them, and a clearance or thermal gap that is None
-    was not said, and is the board's rules' to give."""
+    was not said, and is the board's rules' to give. One kept *whole* has its layer to
+    itself, as far as a router can leave it that. One said *around* parts and pins is
+    poured round the pads of its net on those, and drawn when they are placed
+    (``pkidl.around``)."""
 
     net: Net
     layer: str
@@ -948,9 +1022,15 @@ class Pour(Statement):
     thermal_bridge: float = 0.5
     priority: int = 0
     solid: bool = False
+    whole: bool = False
+    around: tuple[Part | Pin, ...] = ()
 
     def __post_init__(self) -> None:
         poured_on(self.layer)
+        # The same ones in any order, and each once.
+        object.__setattr__(self, "around", tuple(sorted(dict.fromkeys(self.around), key=_by_pin)))
+        if not isinstance(self.whole, bool):
+            raise TypeError(f"pour(): whole= {self.whole!r} is not True or False")
         for name in ("clearance", "min_thickness", "thermal_gap", "thermal_bridge"):
             value = getattr(self, name)
             if value is None and name in ("clearance", "thermal_gap"):
@@ -962,27 +1042,78 @@ class Pour(Statement):
         """What it says of the pour beyond its net and layer, where that is not what one
         that says nothing has."""
         return {f.name: getattr(self, f.name) for f in fields(self)
-                if f.name not in ("source", "net", "layer")
+                if f.name not in ("source", "net", "layer", "around")
                 and getattr(self, f.name) != f.default}  # fmt: skip
+
+    def _where(self) -> str:
+        return f", around=[{', '.join(map(str, self.around))}]" if self.around else ""
 
     def __str__(self) -> str:
         said = "".join(f", {k}={v}" for k, v in self._said().items())
-        return f"pour({self.net}, layer={_shown(self.layer)}{said})"
+        return f"pour({self.net}, layer={_shown(self.layer)}{self._where()}{said})"
+
+    def mentions(self) -> tuple[Part, ...]:
+        return tuple(dict.fromkeys(_part_of(of) for of in self.around))
+
+    def claims(self) -> dict[tuple[str, str], object]:
+        said = ", ".join(f"{k}={v}" for k, v in self._said().items())
+        claims: dict[tuple[str, str], object] = {
+            (
+                BOARD,
+                f"pour of {self.net} on {self.layer}"
+                + (f" around {', '.join(map(str, self.around))}" if self.around else ""),
+            ): said or "plain"
+        }
+        if self.whole:
+            claims[(BOARD, f"the pour {self.layer} is kept whole for")] = self.net
+        return claims
+
+    def data(self) -> dict[str, Any]:
+        said = {k: round(v * 1_000_000) if k not in ("priority", "solid", "whole") else v
+                for k, v in self._said().items()}  # fmt: skip
+        if self.around:
+            said["around"] = [of.ref if isinstance(of, Part) else {"pin": [of.part.ref, of.number]}
+                              for of in self.around]  # fmt: skip
+        return {"pour": self.net.name, "layer": self.layer, **said}
+
+    def check(self, circuit: Circuit) -> None:
+        super().check(circuit)
+        if circuit.nets():  # a board drawn with no circuit has no nets to know
+            circuit.net(self.net)
+        for of in self.around:
+            part = circuit.part(_part_of(of).ref)
+            pins = part.pins() if isinstance(of, Part) else (part.pin(of.number),)
+            if not any(pin.net == self.net for pin in pins):
+                raise LookupError(f"{of} {'has no pad' if isinstance(of, Part) else 'is not'} "
+                                  f"on {self.net}")  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Stitch(Statement):
+    """A net's pours on the two faces joined by vias. Made with ``Board.stitch``."""
+
+    net: Net
+    every: Length = EVERY
+
+    def __post_init__(self) -> None:
+        if self.every <= Length(0):
+            raise ValueError(f"stitch(): every= {self.every} is not a distance between vias")
+
+    def __str__(self) -> str:
+        said = "" if self.every == EVERY else f", every={self.every}"
+        return f"stitch({self.net}{said})"
 
     def mentions(self) -> tuple[Part, ...]:
         return ()
 
     def claims(self) -> dict[tuple[str, str], object]:
-        said = ", ".join(f"{k}={v}" for k, v in self._said().items())
-        return {(BOARD, f"pour of {self.net} on {self.layer}"): said or "plain"}
+        return {(BOARD, f"distance between the vias that stitch {self.net}"): self.every}
 
     def data(self) -> dict[str, Any]:
-        said = {k: round(v * 1_000_000) if k not in ("priority", "solid") else v
-                for k, v in self._said().items()}  # fmt: skip
-        return {"pour": self.net.name, "layer": self.layer, **said}
+        return {"stitch": self.net.name, "every": self.every.nm}
 
     def check(self, circuit: Circuit) -> None:
-        if circuit.nets():  # a board drawn with no circuit has no nets to know
+        if circuit.nets():  # as for a pour
             circuit.net(self.net)
 
 
@@ -1027,12 +1158,14 @@ def place(
     at: tuple[Length | str, Length | str] | None = None,
     of: Pin | None = None,
     on: Fixed | None = None,
+    overhang: Length | str | bool = False,
 ) -> Place:
     """Say where *part* goes: *at* a point of the board, two lengths across and down
     from its top left corner, where the footprint's origin goes, or the pin *of* the
     part that is named; *on* something fixed on the board, as ``board.fixed`` gives it,
     *at* a point of that thing in its own footprint's coordinates, and free to overlap
-    it; *against* an edge of the board, *inset* from it, with the
+    it; *against* an edge of the board, *inset* from it, or with its outline an
+    *overhang* past it, ``True`` for as far as its copper may go, with the
     side of it named *outward* to that edge (``annotate(sides=)`` names a part's sides),
     and *along* the edge by a share of it, ``1 / 3``, or a distance, ``12 * mm``, from
     its top end or its left end to the part's middle, or *after* or *before* another
@@ -1053,7 +1186,9 @@ def place(
                  length(along) if isinstance(along, str)
                  else float(along) if isinstance(along, Fraction) else along,
                  after, before, None if at_least is None else length(at_least),
-                 at=at, of=of, on=on, source=_written_at())  # type: ignore[arg-type]  # fmt: skip
+                 at=at, of=of, on=on,  # type: ignore[arg-type]
+                 overhang=length(overhang) if isinstance(overhang, str) else overhang,
+                 source=_written_at())  # fmt: skip
 
 
 def align(*parts: Part, grid: Length | str) -> Align:
@@ -1154,6 +1289,55 @@ def apart(parts: Part | Iterable[Part], thing: Fixed, distance: Length | str) ->
     the one held."""
     return Apart((parts,) if isinstance(parts, Part) else tuple(parts), thing,
                  length(distance), source=_written_at())  # fmt: skip
+
+
+def label(what: Part | Pin, text: str | Mapping[int | str, str] | None = None) -> Label:
+    """Say what is printed on the board by a pin, ``label(header.pin(1), "5V")``, or by a
+    part, ``label(led, "PWR")``. A part's pins are labelled together by their numbers,
+    or their names where the board file named them: ``label(header, {1: "5V", 2: "GND"})``.
+    With no text, a pin, or each pin of a part that is on a net, has its net's name:
+    ``label(header)``. Of a net on a sheet, ``/power/5V``, that is the last of it, ``5V``.
+
+    The label is on the part's face of the board by what it labels, wherever that is
+    placed: off pads, holes, other text, other parts and the board's edge. The labels
+    of a line of pins are in a line on one side of it, each by its own pin. It is 1 mm
+    high, or as little as 0.8 mm where that is what fits. Labels get their places before
+    the parts' references do, and one with no clear place is not printed and is in the
+    build's result (``Built.unprinted``)."""
+    source = _written_at()
+    if not isinstance(what, Part | Pin):
+        raise TypeError("label() takes a pin or a part, such as header.pin(1), not "
+                        f"{what!r}")  # fmt: skip
+    if text is None:
+        pins = [p for p in _pins(what) if p.net is not None
+                and not p.net.name.startswith("unconnected-(")]  # fmt: skip
+        if not pins:
+            raise ValueError(f"label({what}) has no net to name it by: say what it is to read")
+        return Label(_part_of(what), pins=tuple((p, _net_name(p)) for p in pins), source=source)
+    if isinstance(text, Mapping):
+        if isinstance(what, Pin):
+            raise TypeError(f"label({what}) is of one pin: give it one text")
+        if not text:
+            raise ValueError(f"label({what}) names no pins")
+        said: dict[Pin, str] = {}
+        for number, words in text.items():
+            if said.setdefault(pin := what.pin(number), words) != words:
+                raise ValueError(f"label({what}): pin {pin.number} is given two texts, "
+                                 f"{said[pin]!r} and {words!r}")  # fmt: skip
+        return Label(what, pins=tuple(said.items()), source=source)
+    if isinstance(what, Pin):
+        return Label(what.part, pins=((what, text),), source=source)
+    return Label(what, text, source=source)
+
+
+def _net_name(pin: Pin) -> str:
+    """The name of a pin's net as a person would print it by the pin."""
+    name = str(pin.net)
+    # What KiCad and Eagle call a net that nobody named.
+    if re.match(r"Net-\(|N-\d+$|N\$\d+$", name):
+        raise ValueError(f"label(): {pin} is on {name}, which is no name to print: say what "
+                         f"{pin} is to read, or name the net with name_nets first")  # fmt: skip
+    return name.rpartition("/")[2] or name
 
 
 def path(*stops: Part | Pin | Net | str | Iterable[Part | Pin], current: Current) -> Path:

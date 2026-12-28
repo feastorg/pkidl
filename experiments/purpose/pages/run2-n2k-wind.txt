@@ -1,0 +1,67 @@
+MASTHEAD WIND SENSOR TO NMEA 2000
+(* = from general knowledge or copied test sheets; confirm)
+
+PURPOSE
+Reads a sailing boat's analogue masthead unit, sends wind angle
+and speed on NMEA 2000. The owner solders it, trims it once, sets
+it up by Bluetooth, then leaves it below deck, on with the bus.
+
+SUPPLY
+-Bus only (normal): 12 V, working from 9 to 16 V*; should survive
+  reversed leads and transients.
+-Sensor 8 V: a 7808 needs about 10.5 V in*. Below that readings
+  must stay usable or be flagged.
+-5 V for the transceiver, up to 70 mA while driving*. 3.3 V for
+  module (75 mA with radio on, peaks higher) and logic.
+-Linear regulators stay cool at 16 V.
+-USB only: module runs, bus is not fed.
+-USB and bus: neither back-feeds the other. Seeed asks for a
+  diode into the module's 5 V pin.
+-None: must not disturb the bus. No battery.
+
+CONNECTORS
+Bus: 4-way JST EH to a drop cable, max 6 m*, 250 kbit/s*. Far end
+is Micro-C: 1 shield, 2 +12 V red, 3 0 V black, 4 CANH white,
+5 CANL blue. The 4-way order differs, so mark every pin. Shield
+stays off ground here*.
+Sensor: five Keystone tabs, VCC, GND, SIN, COS, SPEED. Likely mate
+is a Raymarine/Autohelm type*:
+  red          8 V supply, from this board
+  screen       0 V
+  green, blue  angle, about 2-6 V, centred near 4 V
+  yellow       speed, pulses 0 to 5 V, two per turn
+Which of green/blue is SIN must be stated or settable.
+AUX: 4-way JST EH, GND, 3.3 V, two module pins, 3.3 V levels only.
+Mark its order. USB-C on the module: programming.
+
+MAIN PARTS
+-XIAO ESP32-C3: angle on ADC1 pins (D0-D2; D3 is unreliable),
+  never above 3.3 V, best below 2.5 V*. GPIO2, 8, 9 are boot
+  straps: nothing outside may hold them wrong at reset.
+-Trimmers: bring 6 V plus margin into ADC range; match channels.
+-Schmitt gate: clean speed pulses; 3.3 V supply, input within
+  limits with either sensor supply.
+-MCP2562: VDD 4.5-5.5 V, VIO 3.3 V, not in standby, decoupled.
+-NUP2105L: clamps CANH/CANL, close to the connector.
+-120 ohm: fitted by jumper only if this node ends the backbone.
+-Switching regulator, 6-36 V in: 3.3 V with little heat.
+-Input capacitor: rated 25 V or more.
+
+FIT AND REACH
+-Reachable when mounted: trimmer screws, jumpers, USB, tabs, plugs.
+-Jumpers labelled; 5 V/8 V choice hard to get wrong, since 8 V may
+  harm a 5 V sensor.
+-Antenna clear of metal; regulators clear of plastic.
+-SOT parts on generous pads; polarity and pin 1 marked.
+
+ON PURPOSE
+Almost all through-hole, for hand soldering.
+
+TO ASK
+-Which masthead unit; its current; speed output open-collector or
+  driven; pulses per knot?
+-Note "6.2k at 6 V / 4.7k at 7 V / 3.9k at 8 V": for what?
+-Must it work below 10.5 V? Fuse where?
+-How much mast-cable surge must it survive?
+-Enclosure, mounting, moisture, temperature?
+-What are the spare pins for?

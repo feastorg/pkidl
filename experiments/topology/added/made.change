@@ -1,0 +1,12 @@
+# A small chip that A and B go through, and its capacitor.
+part U5, BUFFER, Housings_SOT-23_SOT-143_TSOT-6:SOT-23-6: 1 A, 2 GND, 3 B, 4 B_OUT, 5 +3V3, 6 A_OUT
+part C5, 100nF, Capacitors_SMD:C_0805_HandSoldering: 1 +3V3, 2 GND
+pad J2.2: A_OUT
+pad J2.3: B_OUT
+place U5: must between J1 and J2, U5.1 facing left, below R1
+place C5: near U5.5 within 5 mm, right of U5
+A: J1.2 to U5.1, front
+B: J1.3 to U5.3, front
+A_OUT: U5.6 to J2.2, front, past C5 on its right
+B_OUT: U5.4 to J2.3, front, past C5 on its left
++3V3: C5.1 to U5.5, front

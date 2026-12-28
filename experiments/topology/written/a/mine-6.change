@@ -1,0 +1,26 @@
+# The two parts, with the net of each pad as the circuit gives them. The rest is yours.
+part U2, USBLC6-2SC6, Housings_SOT-23_SOT-143_TSOT-6:SOT-23-6: 1 USB_D-, 2 GND, 3 USB_D+, 4 USB_D+, 5 Net-(C2-Pad1), 6 USB_D-
+part C6, 100nF, Capacitors_SMD:C_0805_HandSoldering: 1 Net-(C2-Pad1), 2 GND
+
+# the chip stands in the two lines, D- on top as at the plug, plug side pins 1 2 3
+place U2: between P1 and U1, must right of P1.2, must left of U1, U2.1 facing left, near P1.2 within 4 mm
+place C6: must near U2.5 within 4 mm, must above U2, must below C2, must C6.1 facing FB1.1
+
+take out USB_D-: P1.2 to U1.16
+take out USB_D+: P1.3 to U1.15
+USB_D-: P1.2 to U2.1, front
+USB_D-: U2.1 to U2.6, front
+USB_D-: U2.6 to U1.16, front
+USB_D+: P1.3 to U2.3, front
+USB_D+: U2.3 to U2.4, front
+USB_D+: U2.4 to U1.15, front
+
+# 5 V: from the plug's side to the capacitor, from there to pin 5, which the two lines shut in
+Net-(C2-Pad1): FB1.1 to C6.1, front, 0.3 mm
+Net-(C2-Pad1): C6.1 to C2.1, front, 0.3 mm, past right of FB1
+Net-(C2-Pad1): U2.5 to C6.1, front, 0.3 mm, via right of U2, back, via near C6.1 within 2 mm, front
+GND: U2.2 to the pour, front, 0.4 mm, via left of U2
+
+# the filtered 5 V goes over C2 as it did, and down between the pads of both capacitors
++5V: +5V:branch:FB1.2+R2.1+U1.20 to FB1.2, front, past C2.1 on its left; edge.3 on its right
++5V: +5V:branch:FB1.2+R2.1+U1.20 to U1.20, front, past C2.2 on its left; C2.1 on its right; C6.2 on its left; C6.1 on its right
